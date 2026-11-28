@@ -930,8 +930,8 @@ def search_custom_cluster():
     {
         "query": str (required) - The search query text
         "distance": float (optional, default: 1.1) - Euclidean distance radius
-        "conferences": list[str] (optional) - Exactly one conference, defaults to config
-        "years": list[int] (optional) - Exactly one year, defaults to config
+        "conference": str (optional) - Single conference, defaults to config
+        "year": int (optional) - Single year, defaults to config
         "locations": list[str] (optional) - Filter by presentation locations
     }
 
@@ -958,23 +958,19 @@ def search_custom_cluster():
         minimum=0.0,
         maximum=_MAX_DISTANCE,
     )
-    conferences = coerce_str_list(data.get("conferences"), "conferences", max_items=_MAX_FILTER_ITEMS)
-    years = coerce_int_list(data.get("years"), "years", max_items=_MAX_FILTER_ITEMS)
+    conference_value = coerce_text(data.get("conference"), "conference", max_length=200).strip()
+    year_value = data.get("year")
     locations = coerce_str_list(data.get("locations"), "locations", max_items=_MAX_FILTER_ITEMS) or None
 
     config = services.get_config()
-    if conferences:
-        if len(conferences) != 1:
-            raise ApiError("Exactly one conference is required", 400)
-        conference: Optional[str] = conferences[0]
-    else:
-        conference = config.default_conference or None
-    if years:
-        if len(years) != 1:
-            raise ApiError("Exactly one year is required", 400)
-        year: Optional[int] = years[0]
-    else:
+    conference = conference_value or (config.default_conference or "").strip() or None
+    if year_value in (None, ""):
         year = config.default_year or None
+    else:
+        try:
+            year = int(year_value)
+        except (TypeError, ValueError) as exc:
+            raise ApiError("year must be an integer", 400) from exc
     if not conference:
         raise ApiError("A single conference is required", 400)
     if not year:

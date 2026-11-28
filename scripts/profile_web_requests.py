@@ -306,8 +306,8 @@ def build_scenarios(args: argparse.Namespace, context: Dict[str, Any]) -> List[S
                     json_body={
                         "query": "reinforcement learning",
                         "distance": DEFAULT_DISTANCE,
-                        "conferences": [conference],
-                        "years": [year],
+                        "conference": conference,
+                        "year": year,
                     },
                 ),
                 Scenario(

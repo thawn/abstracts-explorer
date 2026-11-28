@@ -1036,8 +1036,8 @@ class TestWebUIErrorHandlingPaths:
         search_data = {
             "query": "machine learning",
             "distance": 150.0,
-            "conferences": ["NeurIPS"],
-            "years": [2017],
+            "conference": "NeurIPS",
+            "year": 2017,
         }
 
         response = requests.post(f"{base_url}/api/clusters/search", json=search_data, timeout=30)

@@ -746,10 +746,10 @@ describe('Clustering Module', () => {
             await searchCustomCluster();
 
             const requestBody = JSON.parse(global.fetch.mock.calls[global.fetch.mock.calls.length - 1][1].body);
-            expect(requestBody.years).toEqual([2025]);
+            expect(requestBody.year).toBe(2025);
             // Conference filter is optional - it's only included if it has a value
-            if (requestBody.conferences) {
-                expect(requestBody.conferences).toEqual(['NeurIPS']);
+            if (requestBody.conference) {
+                expect(requestBody.conference).toBe('NeurIPS');
             }
         });
 

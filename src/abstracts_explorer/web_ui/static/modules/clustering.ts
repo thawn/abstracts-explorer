@@ -1209,12 +1209,12 @@ export async function searchCustomCluster() {
         
         // Add year filter if selected
         if (selectedYear) {
-            requestBody.years = [parseInt(selectedYear)];
+            requestBody.year = parseInt(selectedYear);
         }
         
         // Add conference filter if selected
         if (selectedConference) {
-            requestBody.conferences = [selectedConference];
+            requestBody.conference = selectedConference;
         }
 
         const selectedLocation = getSelectedLocation();

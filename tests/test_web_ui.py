@@ -3024,8 +3024,8 @@ class TestClusteringEndpoint:
                         json={
                             "query": "Uncertainty quantification",
                             "distance": 150,
-                            "conferences": ["NeurIPS"],
-                            "years": [2025],
+                            "conference": "NeurIPS",
+                            "year": 2025,
                         },
                     )
 
@@ -3069,27 +3069,14 @@ class TestClusteringEndpoint:
                         assert call.kwargs["conferences"] == ["NeurIPS"]
                         assert call.kwargs["years"] == [2024]
 
-    def test_search_custom_cluster_rejects_multiple_conferences(self):
-        """Test custom cluster search rejects multiple conferences."""
+    def test_search_custom_cluster_rejects_invalid_year(self):
+        """Test custom cluster search rejects a non-integer year."""
         from abstracts_explorer.web_ui.app import app
 
         with app.test_client() as client:
             response = client.post(
                 "/api/clusters/search",
-                json={"query": "Test query", "conferences": ["NeurIPS", "ICLR"], "years": [2024]},
-            )
-
-            assert response.status_code == 400
-            assert "conference" in response.get_json()["error"].lower()
-
-    def test_search_custom_cluster_rejects_multiple_years(self):
-        """Test custom cluster search rejects multiple years."""
-        from abstracts_explorer.web_ui.app import app
-
-        with app.test_client() as client:
-            response = client.post(
-                "/api/clusters/search",
-                json={"query": "Test query", "conferences": ["NeurIPS"], "years": [2024, 2025]},
+                json={"query": "Test query", "conference": "NeurIPS", "year": "not-a-year"},
             )
 
             assert response.status_code == 400
@@ -3140,7 +3127,7 @@ class TestClusteringEndpoint:
 
                     response = client.post(
                         "/api/clusters/search",
-                        json={"query": "Test query", "conferences": ["NeurIPS"], "years": [2025]},
+                        json={"query": "Test query", "conference": "NeurIPS", "year": 2025},
                     )
 
                     assert response.status_code == 200
@@ -3167,7 +3154,7 @@ class TestClusteringEndpoint:
 
                     response = client.post(
                         "/api/clusters/search",
-                        json={"query": "Test query", "distance": 100, "conferences": ["NeurIPS"], "years": [2025]},
+                        json={"query": "Test query", "distance": 100, "conference": "NeurIPS", "year": 2025},
                     )
 
                     # Returns 500 since EmbeddingsError is raised and caught as general exception
@@ -3186,7 +3173,7 @@ class TestClusteringEndpoint:
             ):
                 response = client.post(
                     "/api/clusters/search",
-                    json={"query": "Test query", "distance": 100, "conferences": ["NeurIPS"], "years": [2025]},
+                    json={"query": "Test query", "distance": 100, "conference": "NeurIPS", "year": 2025},
                 )
 
                 assert response.status_code == 500
@@ -4001,7 +3988,7 @@ class TestWebInputHardeningAndRateLimits:
         mock_db = MagicMock()
         mock_db.find_paper_ids_within_distance.return_value = []
         mock_config = Mock(web_rate_limit_per_minute=2)
-        payload = {"query": "test", "conferences": ["NeurIPS"], "years": [2025]}
+        payload = {"query": "test", "conference": "NeurIPS", "year": 2025}
 
         with patch("abstracts_explorer.web_ui.rate_limit.get_config", return_value=mock_config):
             with patch.object(
@@ -4023,7 +4010,7 @@ class TestWebInputHardeningAndRateLimits:
         mock_db = MagicMock()
         mock_db.find_paper_ids_within_distance.return_value = []
         mock_config = Mock(web_rate_limit_per_minute=0)
-        payload = {"query": "test", "conferences": ["NeurIPS"], "years": [2025]}
+        payload = {"query": "test", "conference": "NeurIPS", "year": 2025}
 
         with patch("abstracts_explorer.web_ui.rate_limit.get_config", return_value=mock_config):
             with patch.object(
