@@ -1759,54 +1759,15 @@ def _execute_topic_evolution(mock_em, mock_db, topic: str = "transformers") -> s
         return execute_mcp_tool("get_topic_evolution", {"topic_keywords": topic, "conferences": ["NeurIPS"]})
 
 
-class TestTopicEvolutionResultCache:
-    """Process-global topic-evolution result cache behavior."""
+class TestTopicEvolutionWithoutResultCache:
+    """Topic evolution recomputes instead of using a whole-result cache."""
 
-    def test_cache_hit(self):
+    def test_repeated_call_recomputes(self):
         mock_em, mock_db = _topic_evolution_mocks()
 
         first = _execute_topic_evolution(mock_em, mock_db)
         second = _execute_topic_evolution(mock_em, mock_db)
 
         assert first == second
-        mock_em.query_ids_within_distance.assert_called_once()
-        mock_db.get_years.assert_called_once()
-
-    def test_different_topic_misses(self):
-        mock_em, mock_db = _topic_evolution_mocks()
-
-        _execute_topic_evolution(mock_em, mock_db, "transformers")
-        _execute_topic_evolution(mock_em, mock_db, "attention")
-
         assert mock_em.query_ids_within_distance.call_count == 2
-
-    def test_ttl_expiry(self, monkeypatch):
-        from abstracts_explorer import cache as cache_module
-        from tests.test_cache import FakeClock
-
-        clock = FakeClock()
-        monkeypatch.setattr(
-            cache_module,
-            "TOPIC_EVOLUTION_RESULT_CACHE",
-            cache_module.TtlLruCache(max_entries=10, clock=clock),
-        )
-        mock_em, mock_db = _topic_evolution_mocks()
-
-        _execute_topic_evolution(mock_em, mock_db)
-        _execute_topic_evolution(mock_em, mock_db)
-        assert mock_em.query_ids_within_distance.call_count == 1
-
-        clock.advance(10**9)
-        _execute_topic_evolution(mock_em, mock_db)
-        assert mock_em.query_ids_within_distance.call_count == 2
-
-    def test_invalidation(self):
-        from abstracts_explorer import cache as cache_module
-
-        mock_em, mock_db = _topic_evolution_mocks()
-
-        _execute_topic_evolution(mock_em, mock_db)
-        cache_module.invalidate_result_caches()
-        _execute_topic_evolution(mock_em, mock_db)
-
-        assert mock_em.query_ids_within_distance.call_count == 2
+        assert mock_db.get_years.call_count == 2

@@ -115,9 +115,8 @@ class Config:
     max_context_papers : int
         Default number of papers for RAG context.
     metadata_cache_ttl : int
-        Time-to-live in seconds for the PostgreSQL metadata cache. ``0``
-        disables the cache.  Also used as the time-to-live for semantic search
-        and topic-evolution result caches.
+        Time-to-live in seconds for metadata and filter-scope UID caches.
+        ``0`` disables the caches.
     query_embedding_cache_max_entries : int
         Maximum number of normalized query embeddings kept in the
         process-global LRU cache (default: 1024).

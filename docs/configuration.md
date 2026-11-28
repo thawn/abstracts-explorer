@@ -136,7 +136,7 @@ For container deployments, see [Docker: Create PostgreSQL search indexes](docker
   - The cache is process-local. Restart `serve web` after external imports so it
     reloads metadata immediately; otherwise entries expire after the TTL.
   - Local writes (adding or deleting papers) invalidate cached metadata and
-    result entries immediately.
+    scope→UID entries immediately.
   - ORCID public-record lookups and generated ORCID search terms are also
     cached with this TTL.
 
@@ -150,13 +150,14 @@ For container deployments, see [Docker: Create PostgreSQL search indexes](docker
     cached.
   - The cache is bypassed when the embedding backend URL or model name changes.
 
-##### Search and topic-evolution result cache
+##### Filter-scope UID cache
 
-- Cached semantic-search and topic-evolution results use `METADATA_CACHE_TTL`
-  and a 1024-entry LRU per process.
-  - Caches are process-local and thread-safe. Local database or embedding writes
-    invalidate them immediately; writes from another process may remain stale
-    until the TTL expires. Restart the web server after external imports.
+- Paper UID lists resolved for a conference/year/filter scope use
+  `METADATA_CACHE_TTL` and a 1024-entry LRU per process. Semantic search and
+  topic-evolution results are not cached as whole responses.
+  - Caches are process-local and thread-safe. Local database writes invalidate
+    them immediately; writes from another process may remain stale until the
+    TTL expires. Restart the web server after external imports.
 
 #### Embedding Database
 

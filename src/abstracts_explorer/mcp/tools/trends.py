@@ -204,34 +204,14 @@ def get_topic_evolution(
 
         with resources._get_mcp_resources(collection_name) as (em, db):
             assert em is not None
-            from abstracts_explorer.cache import (
-                build_result_cache_key,
-                cache_key_text,
-                get_or_compute_topic_evolution_result,
-                normalize_query_text,
-            )
-
-            cache_key = build_result_cache_key(
-                getattr(db, "database_url", ""),
+            result = _compute_topic_evolution(
                 em,
-                normalize_query_text(topic_keywords),
-                cache_key_text(conferences),
+                db,
+                topic_keywords,
+                conferences,
                 start_year,
                 end_year,
-                float(distance_threshold),
-            )
-
-            result = get_or_compute_topic_evolution_result(
-                cache_key,
-                lambda: _compute_topic_evolution(
-                    em,
-                    db,
-                    topic_keywords,
-                    conferences,
-                    start_year,
-                    end_year,
-                    distance_threshold,
-                ),
+                distance_threshold,
             )
             return json.dumps(result, indent=2)
 

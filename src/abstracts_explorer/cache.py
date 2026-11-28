@@ -58,34 +58,6 @@ def cache_key_text(value: Any) -> str:
     return json.dumps(value, sort_keys=True, default=str)
 
 
-def build_result_cache_key(database_url: Any, embeddings_manager: Any, *parts: Any) -> Tuple[Any, ...]:
-    """
-    Build a shared result-cache key from database and embedding signature.
-
-    Parameters
-    ----------
-    database_url : Any
-        Database URL or identifier.
-    embeddings_manager : Any
-        Object exposing ``collection_name``, ``model_name``, and
-        ``backend_url`` attributes.
-    *parts : Any
-        Additional key components.
-
-    Returns
-    -------
-    tuple
-        Cache key.
-    """
-    return (
-        str(database_url),
-        str(getattr(embeddings_manager, "collection_name", "")),
-        str(getattr(embeddings_manager, "model_name", "")),
-        str(getattr(embeddings_manager, "backend_url", "")),
-        *parts,
-    )
-
-
 class _Flight:
     """In-flight marker for a single-flight computation."""
 
@@ -336,17 +308,10 @@ class TtlLruCache:
             return len(self._entries)
 
 
-def _new_result_cache() -> TtlLruCache:
-    """Build a result cache using current configuration."""
-    return TtlLruCache(max_entries=DEFAULT_MAX_ENTRIES)
-
-
 QUERY_EMBEDDING_CACHE = TtlLruCache(
     max_entries=max(1, get_config().query_embedding_cache_max_entries),
     default_ttl=None,
 )
-SEARCH_RESULT_CACHE = _new_result_cache()
-TOPIC_EVOLUTION_RESULT_CACHE = _new_result_cache()
 SCOPE_UID_CACHE = TtlLruCache(max_entries=DEFAULT_MAX_ENTRIES)
 
 _QUERY_EMBEDDING_SIGNATURE: Optional[Tuple[str, str]] = None
@@ -388,47 +353,9 @@ def get_or_compute_query_embedding(
     return QUERY_EMBEDDING_CACHE.get_or_compute(key, compute, ttl_seconds=None)
 
 
-def _result_cache_ttl() -> int:
-    """Return the configured result-cache TTL in seconds."""
+def _scope_uid_cache_ttl() -> int:
+    """Return the configured scope-UID cache TTL in seconds."""
     return max(0, int(get_config().metadata_cache_ttl))
-
-
-def get_or_compute_search_result(key: Hashable, compute: Callable[[], Any]) -> Any:
-    """
-    Return a cached semantic-search result or compute it once.
-
-    Parameters
-    ----------
-    key : hashable
-        Search cache key.
-    compute : callable
-        Zero-argument callable that runs the search.
-
-    Returns
-    -------
-    Any
-        Deep copy of the semantic-search result.
-    """
-    return SEARCH_RESULT_CACHE.get_or_compute(key, compute, ttl_seconds=_result_cache_ttl())
-
-
-def get_or_compute_topic_evolution_result(key: Hashable, compute: Callable[[], Any]) -> Any:
-    """
-    Return a cached topic-evolution result or compute it once.
-
-    Parameters
-    ----------
-    key : hashable
-        Topic-evolution cache key.
-    compute : callable
-        Zero-argument callable that computes the parsed result.
-
-    Returns
-    -------
-    Any
-        Deep copy of the parsed topic-evolution result.
-    """
-    return TOPIC_EVOLUTION_RESULT_CACHE.get_or_compute(key, compute, ttl_seconds=_result_cache_ttl())
 
 
 def get_or_compute_scope_uids(key: Hashable, compute: Callable[[], list[str]]) -> list[str]:
@@ -454,32 +381,26 @@ def get_or_compute_scope_uids(key: Hashable, compute: Callable[[], list[str]]) -
     return SCOPE_UID_CACHE.get_or_compute(
         key,
         compute,
-        ttl_seconds=_result_cache_ttl(),
+        ttl_seconds=_scope_uid_cache_ttl(),
         store_predicate=lambda value: len(value) <= MAX_CACHED_SCOPE_UIDS,
     )
 
 
-def invalidate_result_caches(database_url: Optional[str] = None) -> None:
+def invalidate_scope_uid_cache(database_url: Optional[str] = None) -> None:
     """
-    Invalidate result caches after a write.
+    Invalidate cached filter-scope UID lists after a database write.
 
     Parameters
     ----------
     database_url : str, optional
         When provided, only entries for this database are removed. When
-        omitted (for example after an embedding-store write), all result
-        caches are cleared.
+        omitted, all scope UID entries are cleared.
     """
     if database_url is None:
-        SEARCH_RESULT_CACHE.clear()
-        TOPIC_EVOLUTION_RESULT_CACHE.clear()
         SCOPE_UID_CACHE.clear()
         return
 
-    prefix = (database_url,)
-    SEARCH_RESULT_CACHE.invalidate_prefix(prefix)
-    TOPIC_EVOLUTION_RESULT_CACHE.invalidate_prefix(prefix)
-    SCOPE_UID_CACHE.invalidate_prefix(prefix)
+    SCOPE_UID_CACHE.invalidate_prefix((database_url,))
 
 
 def reset_query_embedding_cache() -> None:
@@ -491,14 +412,12 @@ def reset_query_embedding_cache() -> None:
         _QUERY_EMBEDDING_SIGNATURE = None
 
 
-def reset_result_caches() -> None:
-    """Clear the semantic-search, topic-evolution, and scope UID result caches."""
-    SEARCH_RESULT_CACHE.clear()
-    TOPIC_EVOLUTION_RESULT_CACHE.clear()
+def reset_scope_uid_cache() -> None:
+    """Clear the filter-scope UID cache."""
     SCOPE_UID_CACHE.clear()
 
 
 def reset_all_caches() -> None:
     """Clear all process-global caches."""
     reset_query_embedding_cache()
-    reset_result_caches()
+    reset_scope_uid_cache()

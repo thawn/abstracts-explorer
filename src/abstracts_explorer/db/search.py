@@ -5,7 +5,7 @@ Keyword and semantic search methods.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple, TypedDict
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, TypedDict
 
 from abstracts_explorer.db.errors import DatabaseError
 from abstracts_explorer.db.filters import _filter_has_key
@@ -29,32 +29,6 @@ class _SearchFilterKwargs(TypedDict, total=False):
 
 
 logger = logging.getLogger(__name__)
-
-
-def _search_result_cache_key(
-    database_url: str,
-    embeddings_manager: Any,
-    query: str,
-    filters: _SearchFilterKwargs,
-    distance_threshold: float,
-    limit: int,
-) -> Tuple[Any, ...]:
-    """Build the process-global semantic-search cache key."""
-    from abstracts_explorer.cache import build_result_cache_key, cache_key_text, normalize_query_text
-
-    return build_result_cache_key(
-        database_url,
-        embeddings_manager,
-        normalize_query_text(query),
-        cache_key_text(filters.get("conferences")),
-        cache_key_text(filters.get("years")),
-        cache_key_text(filters.get("sessions")),
-        cache_key_text(filters.get("locations")),
-        cache_key_text(filters.get("where_filters")),
-        cache_key_text(filters.get("field_filters")),
-        float(distance_threshold),
-        int(limit),
-    )
 
 
 class SearchMixin(PapersMixin):
@@ -440,29 +414,16 @@ class SearchMixin(PapersMixin):
         owns_manager = embeddings_manager is None
         em = embeddings_manager or EmbeddingsManager()
         try:
-            from abstracts_explorer.cache import get_or_compute_search_result
             from abstracts_explorer.embeddings.query import QueryEmbedding
 
-            cache_key = _search_result_cache_key(
-                self.database_url,
-                em,
-                query,
-                filters,
+            query_embedding = QueryEmbedding(remaining_query, em)
+            matches = self.find_paper_ids_within_distance(
+                query_embedding,
                 distance_threshold,
-                limit,
+                limit=limit,
+                **filters,
             )
-
-            def _compute() -> List[Dict[str, Any]]:
-                query_embedding = QueryEmbedding(remaining_query, em)
-                matches = self.find_paper_ids_within_distance(
-                    query_embedding,
-                    distance_threshold,
-                    limit=limit,
-                    **filters,
-                )
-                return self.group_papers_by_content(self.get_result_details(matches, slice(0, limit)))
-
-            return get_or_compute_search_result(cache_key, _compute)
+            return self.group_papers_by_content(self.get_result_details(matches, slice(0, limit)))
         finally:
             if owns_manager:
                 em.close()
