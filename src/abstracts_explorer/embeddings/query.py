@@ -239,8 +239,6 @@ class QueryMixin:
         """
         if ids is not None and not ids:
             return []
-        if self.collection.count() == 0:
-            return []
 
         # ChromaDB has no distance-threshold parameter: it returns the nearest
         # neighbors first. Request exactly `limit` candidates and accept that

@@ -4,7 +4,6 @@ from sqlalchemy import update
 
 from abstracts_explorer.db_models import Paper
 from abstracts_explorer.keywords.generation import (
-    GENERATOR_VERSION,
     generate_keywords_for_scope,
 )
 from abstracts_explorer.plugin import LightweightPaper
@@ -135,7 +134,3 @@ class TestGenerateKeywordsForScope:
         rows = raw_query(connected_db, "SELECT year, generated_keywords FROM papers ORDER BY year")
         assert rows[0]["generated_keywords"] is None
         assert rows[1]["generated_keywords"]
-
-    def test_version_constant_exists(self):
-        assert isinstance(GENERATOR_VERSION, str)
-        assert GENERATOR_VERSION

@@ -40,12 +40,11 @@ def _search_result_cache_key(
     limit: int,
 ) -> Tuple[Any, ...]:
     """Build the process-global semantic-search cache key."""
-    from abstracts_explorer.cache import cache_key_text, normalize_query_text
+    from abstracts_explorer.cache import build_result_cache_key, cache_key_text, normalize_query_text
 
-    return (
+    return build_result_cache_key(
         database_url,
-        str(getattr(embeddings_manager, "collection_name", "")),
-        str(getattr(embeddings_manager, "model_name", "")),
+        embeddings_manager,
         normalize_query_text(query),
         cache_key_text(filters.get("conferences")),
         cache_key_text(filters.get("years")),

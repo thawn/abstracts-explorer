@@ -89,8 +89,9 @@ package. Plain `postgresql://` URLs select this driver automatically; no
 
 Keyword search uses `ILIKE '%term%'` predicates on `title`, `abstract`,
 `keywords`, and `authors`. These predicates cannot use ordinary B-tree indexes,
-so PostgreSQL may scan the `papers` table. For larger databases, create the
-managed trigram and composite indexes:
+so PostgreSQL may scan the `papers` table. Missing managed trigram and composite
+indexes are created automatically after `download` and `registry pull`. They can
+also be managed explicitly:
 
 ```bash
 uv run python scripts/migrate_pg_search_indexes.py --paper-db "$PAPER_DB" --dry-run
@@ -105,10 +106,11 @@ The migration:
   `(conference, year, session)`,
 - runs `ANALYZE papers`.
 
-It is manual and idempotent. There is no automatic migration at application
-startup. Rerunning the script skips valid indexes and recreates invalid ones.
-After deploying a new release, verify the composite indexes exist on staging
-with the `--dry-run` command shown above.
+The script is idempotent and can be run repeatedly. Automatic creation after
+ingest is best-effort and does not fail a download or pull. Rerunning the script
+skips valid indexes and recreates invalid ones. After deploying a new release,
+verify the composite indexes exist on staging with the `--dry-run` command shown
+above.
 
 Indexes preserve existing substring search semantics. They increase disk usage
 and add write/import overhead; this is usually acceptable for a read-heavy
@@ -150,10 +152,8 @@ For container deployments, see [Docker: Create PostgreSQL search indexes](docker
 
 ##### Search and topic-evolution result cache
 
-- **SEARCH_CACHE_MAX_BYTES**: Total-byte cap for cached semantic-search and
-  topic-evolution results in each process (default: `268435456`, 256 MiB).
-  - Entries use `METADATA_CACHE_TTL` and a 1024-entry LRU. Individual results
-    larger than about 1 MiB are not cached. Set to `0` to disable the byte cap.
+- Cached semantic-search and topic-evolution results use `METADATA_CACHE_TTL`
+  and a 1024-entry LRU per process.
   - Caches are process-local and thread-safe. Local database or embedding writes
     invalidate them immediately; writes from another process may remain stale
     until the TTL expires. Restart the web server after external imports.

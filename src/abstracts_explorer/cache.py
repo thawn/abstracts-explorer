@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import copy
 import json
-import pickle
 import threading
 import time
 from collections import OrderedDict
@@ -19,8 +18,6 @@ from typing import Any, Callable, Hashable, Optional, Tuple
 from abstracts_explorer.config import get_config
 
 DEFAULT_MAX_ENTRIES = 1024
-DEFAULT_MAX_ENTRY_BYTES = 1024 * 1024
-DEFAULT_SCOPE_UID_MAX_BYTES = 64 * 1024 * 1024
 MAX_CACHED_SCOPE_UIDS = 50_000
 
 _MISSING = object()
@@ -61,15 +58,32 @@ def cache_key_text(value: Any) -> str:
     return json.dumps(value, sort_keys=True, default=str)
 
 
-def _estimate_size(value: Any) -> int:
-    """Return an approximate in-memory size for *value* in bytes."""
-    try:
-        return len(pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL))
-    except Exception:
-        try:
-            return len(repr(value).encode("utf-8"))
-        except Exception:
-            return 1
+def build_result_cache_key(database_url: Any, embeddings_manager: Any, *parts: Any) -> Tuple[Any, ...]:
+    """
+    Build a shared result-cache key from database and embedding signature.
+
+    Parameters
+    ----------
+    database_url : Any
+        Database URL or identifier.
+    embeddings_manager : Any
+        Object exposing ``collection_name``, ``model_name``, and
+        ``backend_url`` attributes.
+    *parts : Any
+        Additional key components.
+
+    Returns
+    -------
+    tuple
+        Cache key.
+    """
+    return (
+        str(database_url),
+        str(getattr(embeddings_manager, "collection_name", "")),
+        str(getattr(embeddings_manager, "model_name", "")),
+        str(getattr(embeddings_manager, "backend_url", "")),
+        *parts,
+    )
 
 
 class _Flight:
@@ -83,18 +97,12 @@ class _Flight:
 
 class TtlLruCache:
     """
-    Thread-safe bounded cache with TTL, LRU eviction, and byte caps.
+    Thread-safe bounded cache with TTL and LRU eviction.
 
     Parameters
     ----------
     max_entries : int, optional
         Maximum number of entries, by default 1024.
-    max_total_bytes : int, optional
-        Maximum total approximate bytes across all entries. ``None`` disables
-        the total-byte cap.
-    max_entry_bytes : int, optional
-        Entries larger than this are not cached. ``None`` disables the
-        per-entry limit.
     clock : callable, optional
         Monotonic clock used for expiry checks.
     default_ttl : float or None, optional
@@ -112,20 +120,15 @@ class TtlLruCache:
     def __init__(
         self,
         max_entries: int = DEFAULT_MAX_ENTRIES,
-        max_total_bytes: Optional[int] = None,
-        max_entry_bytes: Optional[int] = None,
         clock: Callable[[], float] = time.monotonic,
         default_ttl: Optional[float] = None,
     ) -> None:
-        self._entries: "OrderedDict[Hashable, Tuple[Optional[float], int, Any]]" = OrderedDict()
+        self._entries: "OrderedDict[Hashable, Tuple[Optional[float], Any]]" = OrderedDict()
         self._inflight: dict[Hashable, _Flight] = {}
         self._lock = threading.RLock()
         self._clock = clock
         self._max_entries = max(1, max_entries)
-        self._max_total_bytes = max_total_bytes
-        self._max_entry_bytes = max_entry_bytes
         self._default_ttl = default_ttl
-        self._total_bytes = 0
 
     def _resolve_ttl(self, ttl_seconds: Any) -> Optional[float]:
         """Return the TTL to use for an operation."""
@@ -144,10 +147,9 @@ class TtlLruCache:
         if entry is None:
             return _MISSING
 
-        expires_at, size, value = entry
+        expires_at, value = entry
         if expires_at is not None and self._clock() >= expires_at:
             del self._entries[key]
-            self._total_bytes -= size
             return _MISSING
 
         self._entries.move_to_end(key)
@@ -157,41 +159,15 @@ class TtlLruCache:
         self,
         key: Hashable,
         value: Any,
-        size: int,
         ttl_seconds: Optional[float],
     ) -> None:
         """Store a value while the lock is held."""
-        if self._max_entry_bytes is not None and size > self._max_entry_bytes:
-            return
-        if self._max_total_bytes is not None and size > self._max_total_bytes:
-            return
-
         now = self._clock()
-        existing = self._entries.pop(key, None)
-        if existing is not None:
-            self._total_bytes -= existing[1]
-
-        expired_keys = [
-            entry_key
-            for entry_key, (expires_at, _, _) in self._entries.items()
-            if expires_at is not None and now >= expires_at
-        ]
-        for entry_key in expired_keys:
-            _, entry_size, _ = self._entries.pop(entry_key)
-            self._total_bytes -= entry_size
-
+        self._entries.pop(key, None)
         while len(self._entries) >= self._max_entries:
-            _, entry = self._entries.popitem(last=False)
-            self._total_bytes -= entry[1]
-
-        if self._max_total_bytes is not None:
-            while self._entries and self._total_bytes + size > self._max_total_bytes:
-                _, entry = self._entries.popitem(last=False)
-                self._total_bytes -= entry[1]
-
+            self._entries.popitem(last=False)
         expires_at = None if ttl_seconds is None else now + ttl_seconds
-        self._entries[key] = (expires_at, size, value)
-        self._total_bytes += size
+        self._entries[key] = (expires_at, value)
 
     def get(self, key: Hashable, ttl_seconds: Any = _UNSET) -> Optional[Any]:
         """
@@ -239,9 +215,8 @@ class TtlLruCache:
         if self._ttl_disabled(ttl):
             return
 
-        size = _estimate_size(value)
         with self._lock:
-            self._store_locked(key, value, size, ttl)
+            self._store_locked(key, copy.deepcopy(value), ttl)
 
     def get_or_compute(
         self,
@@ -312,22 +287,22 @@ class TtlLruCache:
                     pending.event.set()
             raise
 
-        size = _estimate_size(result)
-        with self._lock:
-            if store_predicate is None or store_predicate(result):
-                self._store_locked(key, result, size, ttl)
-            pending = self._inflight.pop(key, None)
-            if pending is not None:
-                pending.event.set()
+        try:
+            with self._lock:
+                if store_predicate is None or store_predicate(result):
+                    self._store_locked(key, copy.deepcopy(result), ttl)
+        finally:
+            with self._lock:
+                pending = self._inflight.pop(key, None)
+                if pending is not None:
+                    pending.event.set()
 
-        return copy.deepcopy(result)
+        return result
 
     def invalidate(self, key: Hashable) -> None:
         """Remove *key* from the cache."""
         with self._lock:
-            entry = self._entries.pop(key, None)
-            if entry is not None:
-                self._total_bytes -= entry[1]
+            self._entries.pop(key, None)
 
     def invalidate_prefix(self, prefix: Tuple[Any, ...]) -> None:
         """
@@ -347,15 +322,13 @@ class TtlLruCache:
                 if isinstance(key, tuple) and len(key) >= len(prefix) and key[: len(prefix)] == prefix
             ]
             for key in keys:
-                _, size, _ = self._entries.pop(key)
-                self._total_bytes -= size
+                self._entries.pop(key, None)
 
     def clear(self) -> None:
         """Remove all cache entries."""
         with self._lock:
             self._entries.clear()
             self._inflight.clear()
-            self._total_bytes = 0
 
     def __len__(self) -> int:
         """Return the number of stored entries."""
@@ -365,11 +338,7 @@ class TtlLruCache:
 
 def _new_result_cache() -> TtlLruCache:
     """Build a result cache using current configuration."""
-    return TtlLruCache(
-        max_entries=DEFAULT_MAX_ENTRIES,
-        max_total_bytes=max(0, get_config().search_cache_max_bytes),
-        max_entry_bytes=DEFAULT_MAX_ENTRY_BYTES,
-    )
+    return TtlLruCache(max_entries=DEFAULT_MAX_ENTRIES)
 
 
 QUERY_EMBEDDING_CACHE = TtlLruCache(
@@ -378,11 +347,7 @@ QUERY_EMBEDDING_CACHE = TtlLruCache(
 )
 SEARCH_RESULT_CACHE = _new_result_cache()
 TOPIC_EVOLUTION_RESULT_CACHE = _new_result_cache()
-SCOPE_UID_CACHE = TtlLruCache(
-    max_entries=DEFAULT_MAX_ENTRIES,
-    max_total_bytes=DEFAULT_SCOPE_UID_MAX_BYTES,
-    max_entry_bytes=DEFAULT_MAX_ENTRY_BYTES * 8,
-)
+SCOPE_UID_CACHE = TtlLruCache(max_entries=DEFAULT_MAX_ENTRIES)
 
 _QUERY_EMBEDDING_SIGNATURE: Optional[Tuple[str, str]] = None
 _QUERY_EMBEDDING_SIGNATURE_LOCK = threading.Lock()

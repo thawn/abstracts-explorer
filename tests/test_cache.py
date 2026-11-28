@@ -28,7 +28,7 @@ class FakeClock:
 
 
 class TestTtlLruCache:
-    """Tests for TTL, LRU, byte-cap, and copy semantics."""
+    """Tests for TTL, LRU, and copy semantics."""
 
     def test_ttl_expiry_with_injected_clock(self):
         clock = FakeClock()
@@ -52,21 +52,6 @@ class TestTtlLruCache:
         assert cache.get("b") is None
         assert cache.get("a") == 1
         assert cache.get("c") == 3
-
-    def test_byte_cap_evicts_lru(self):
-        cache = TtlLruCache(max_entries=10, max_total_bytes=200, max_entry_bytes=1000, default_ttl=60)
-        cache.set("a", b"a" * 100)
-        cache.set("b", b"b" * 100)
-
-        assert cache.get("a") is None
-        assert cache.get("b") == b"b" * 100
-
-    def test_oversized_entry_skipped(self):
-        cache = TtlLruCache(max_entries=10, max_entry_bytes=50, default_ttl=60)
-        cache.set("big", b"x" * 200)
-
-        assert cache.get("big") is None
-        assert len(cache) == 0
 
     def test_get_returns_deep_copy(self):
         cache = TtlLruCache(default_ttl=60)

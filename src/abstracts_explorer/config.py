@@ -121,9 +121,6 @@ class Config:
     query_embedding_cache_max_entries : int
         Maximum number of normalized query embeddings kept in the
         process-global LRU cache (default: 1024).
-    search_cache_max_bytes : int
-        Maximum total approximate bytes for semantic search and
-        topic-evolution result caches (default: 256 MiB).
     warmup_embeddings : bool
         Warm the configured ChromaDB collection at web server startup
         (default: ``True``). Set ``WARMUP_EMBEDDINGS=0`` to skip it.
@@ -357,7 +354,6 @@ class Config:
         self.query_embedding_cache_max_entries = max(
             1, self._get_env_int("QUERY_EMBEDDING_CACHE_MAX_ENTRIES", default=1024)
         )
-        self.search_cache_max_bytes = max(0, self._get_env_int("SEARCH_CACHE_MAX_BYTES", default=256 * 1024 * 1024))
         self.warmup_embeddings = self._get_env_bool("WARMUP_EMBEDDINGS", default=True)
         self.rag_max_parallel_tools = max(1, self._get_env_int("RAG_MAX_PARALLEL_TOOLS", default=8))
         self.rag_request_limit = max(1, self._get_env_int("RAG_REQUEST_LIMIT", default=50))
@@ -591,7 +587,6 @@ class Config:
             "max_context_papers": self.max_context_papers,
             "metadata_cache_ttl": self.metadata_cache_ttl,
             "query_embedding_cache_max_entries": self.query_embedding_cache_max_entries,
-            "search_cache_max_bytes": self.search_cache_max_bytes,
             "warmup_embeddings": self.warmup_embeddings,
             "rag_max_parallel_tools": self.rag_max_parallel_tools,
             "rag_request_limit": self.rag_request_limit,

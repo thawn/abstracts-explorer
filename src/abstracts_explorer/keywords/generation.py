@@ -19,9 +19,6 @@ from abstracts_explorer.plugin import serialize_keywords_to_string
 
 logger = logging.getLogger(__name__)
 
-GENERATOR_VERSION = "tfidf-v1"
-
-_MIN_KEYWORDS = 5
 _MAX_KEYWORDS = 8
 _MAX_FEATURES = 2000
 _NGRAM_RANGE: Tuple[int, int] = (1, 2)
@@ -148,12 +145,15 @@ def _clean_terms(terms: Sequence[str], max_keywords: int) -> List[str]:
     return kept
 
 
-def _vectorizer(document_count: int):
+def _vectorizer(document_count: int, *, fallback: bool = False):
     """Build a TF-IDF vectorizer sized for the corpus."""
     from sklearn.feature_extraction.text import TfidfVectorizer
 
-    min_df = 1 if document_count < 5 else 2
-    max_df = 1.0 if document_count < 5 else 0.95
+    if fallback:
+        min_df, max_df = 1, 1.0
+    else:
+        min_df = 1 if document_count < 5 else 2
+        max_df = 1.0 if document_count < 5 else 0.95
     return TfidfVectorizer(
         max_features=_MAX_FEATURES,
         min_df=min_df,
@@ -188,21 +188,11 @@ def top_terms_for_documents(
 
     matrix: Any
     try:
-        from sklearn.feature_extraction.text import TfidfVectorizer
-
         vectorizer = _vectorizer(len(documents))
         matrix = vectorizer.fit_transform(documents)
     except ValueError:
         try:
-            from sklearn.feature_extraction.text import TfidfVectorizer
-
-            vectorizer = TfidfVectorizer(
-                max_features=_MAX_FEATURES,
-                min_df=1,
-                max_df=1.0,
-                stop_words="english",
-                ngram_range=_NGRAM_RANGE,
-            )
+            vectorizer = _vectorizer(len(documents), fallback=True)
             matrix = vectorizer.fit_transform(documents)
         except ValueError:
             return [[] for _ in documents]
@@ -238,25 +228,23 @@ def _fetch_scope_rows(
     force: bool,
 ) -> List[Dict[str, Any]]:
     """Read the rows for a scope, filtering existing keywords unless forced."""
-    stmt = text(
+    stmt = (
         "SELECT uid, title, abstract, generated_keywords FROM papers "
-        "WHERE conference = :conference AND year = :year ORDER BY uid"
+        "WHERE conference = :conference AND year = :year"
     )
-    rows = db.session.execute(stmt, {"conference": conference, "year": year}).all()
-    result: List[Dict[str, Any]] = []
-    for row in rows:
-        existing = row.generated_keywords
-        if not force and existing and str(existing).strip():
-            continue
-        result.append(
-            {
-                "uid": str(row.uid),
-                "title": row.title,
-                "abstract": row.abstract,
-                "generated_keywords": existing,
-            }
-        )
-    return result
+    if not force:
+        stmt += " AND (generated_keywords IS NULL OR TRIM(generated_keywords) = '')"
+    stmt += " ORDER BY uid"
+    rows = db.session.execute(text(stmt), {"conference": conference, "year": year}).all()
+    return [
+        {
+            "uid": str(row.uid),
+            "title": row.title,
+            "abstract": row.abstract,
+            "generated_keywords": row.generated_keywords,
+        }
+        for row in rows
+    ]
 
 
 def generate_keywords_for_scope(

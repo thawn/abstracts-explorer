@@ -2818,24 +2818,6 @@ class TestSemanticSearchResultCache:
 
         assert em.query_ids_within_distance.call_count == 3
 
-    def test_oversized_entry_skipped(self, connected_db, sample_paper, monkeypatch):
-        from abstracts_explorer import cache as cache_module
-
-        uid = connected_db.add_paper(sample_paper)
-        em = Mock()
-        em.query_ids_within_distance.return_value = [(uid, 0.2)]
-
-        monkeypatch.setattr(
-            cache_module,
-            "SEARCH_RESULT_CACHE",
-            cache_module.TtlLruCache(max_entries=10, max_entry_bytes=1),
-        )
-
-        connected_db.search("transformer", limit=5, use_embeddings=True, embeddings_manager=em)
-        connected_db.search("transformer", limit=5, use_embeddings=True, embeddings_manager=em)
-
-        assert em.query_ids_within_distance.call_count == 2
-
     def test_single_flight_concurrency(self, connected_db, monkeypatch):
         from concurrent.futures import ThreadPoolExecutor
 

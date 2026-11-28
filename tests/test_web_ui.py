@@ -2836,7 +2836,7 @@ class TestClusteringEndpoint:
                 with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
                     mock_config.return_value = Mock(embedding_model="test-model")
                     mock_db = Mock()
-                    mock_db.get_clustering_cache_entry.return_value = {"id": 42, "results": cached_results}
+                    mock_db.get_clustering_cache.return_value = cached_results
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
@@ -2848,8 +2848,8 @@ class TestClusteringEndpoint:
                     data = response.get_json()
                     assert data == cached_results
                     # Verify cache was queried with fixed parameters
-                    mock_db.get_clustering_cache_entry.assert_called_once()
-                    call_kwargs = mock_db.get_clustering_cache_entry.call_args[1]
+                    mock_db.get_clustering_cache.assert_called_once()
+                    call_kwargs = mock_db.get_clustering_cache.call_args[1]
                     assert call_kwargs["clustering_method"] == "bertopic-agglomerative"
                     assert call_kwargs["reduction_method"] == "umap"
                     assert call_kwargs["n_components"] == 2
@@ -2894,7 +2894,7 @@ class TestClusteringEndpoint:
                 with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
                     mock_config.return_value = Mock(embedding_model="test-model")
                     mock_db = Mock()
-                    mock_db.get_clustering_cache_entry.return_value = {"id": 42, "results": cached_results}
+                    mock_db.get_clustering_cache.return_value = cached_results
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
@@ -2925,7 +2925,7 @@ class TestClusteringEndpoint:
                 with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
                     mock_config.return_value = Mock(embedding_model="test-model")
                     mock_db = Mock()
-                    mock_db.get_clustering_cache_entry.return_value = {"id": 42, "results": cached_results}
+                    mock_db.get_clustering_cache.return_value = cached_results
                     mock_get_db.return_value = mock_db
 
                     response = client.post("/api/clusters/compute", json={})
@@ -2953,7 +2953,7 @@ class TestClusteringEndpoint:
                 with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
                     mock_config.return_value = Mock(embedding_model="test-model")
                     mock_db = Mock()
-                    mock_db.get_clustering_cache_entry.return_value = {"id": 42, "results": cached_results}
+                    mock_db.get_clustering_cache.return_value = cached_results
                     mock_get_db.return_value = mock_db
 
                     response = client.post("/api/clusters/compute", json={})
@@ -2970,10 +2970,7 @@ class TestClusteringEndpoint:
                 with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
                     mock_config.return_value = Mock(embedding_model="test-model")
                     mock_db = Mock()
-                    mock_db.get_clustering_cache_entry.return_value = {
-                        "id": 42,
-                        "results": {"points": [], "statistics": {}},
-                    }
+                    mock_db.get_clustering_cache.return_value = {"points": [], "statistics": {}}
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
@@ -2993,7 +2990,7 @@ class TestClusteringEndpoint:
                 with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
                     mock_config.return_value = Mock(embedding_model="test-model")
                     mock_db = Mock()
-                    mock_db.get_clustering_cache_entry.return_value = None
+                    mock_db.get_clustering_cache.return_value = None
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
@@ -3022,7 +3019,7 @@ class TestClusteringEndpoint:
                 with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
                     mock_config.return_value = Mock(embedding_model="test-model")
                     mock_db = Mock()
-                    mock_db.get_clustering_cache_entry.return_value = {"id": 42, "results": cached_results}
+                    mock_db.get_clustering_cache.return_value = cached_results
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
@@ -3034,7 +3031,7 @@ class TestClusteringEndpoint:
                     )
 
                     assert response.status_code == 200
-                    call_kwargs = mock_db.get_clustering_cache_entry.call_args[1]
+                    call_kwargs = mock_db.get_clustering_cache.call_args[1]
                     assert call_kwargs["conference"] == "NeurIPS"
                     assert call_kwargs["year"] == 2024
                     # conferences/years should NOT be in clustering_params
@@ -4118,7 +4115,7 @@ class TestHttpCaching:
     @staticmethod
     def _mock_compute_db(payload: dict, row_id: int = 42) -> Mock:
         mock_db = Mock()
-        mock_db.get_clustering_cache_entry.return_value = {"id": row_id, "results": payload}
+        mock_db.get_clustering_cache.return_value = payload
         return mock_db
 
     def _post_compute(self, client, mock_db, payload=None, headers=None):
@@ -4153,45 +4150,6 @@ class TestHttpCaching:
 
         assert response.status_code == 200
         assert response.headers.get("Content-Encoding") is None
-
-    def test_compute_etag_returns_304(self, client):
-        mock_db = self._mock_compute_db(self._cluster_payload(10))
-        first = self._post_compute(client, mock_db)
-        etag = first.headers.get("ETag")
-
-        assert first.status_code == 200
-        assert etag
-
-        second = self._post_compute(client, mock_db, headers={"If-None-Match": etag})
-        assert second.status_code == 304
-        assert second.headers.get("ETag") == etag
-        assert second.data == b""
-
-    def test_compute_etag_varies_with_request_params(self, client):
-        first = self._post_compute(
-            client, self._mock_compute_db(self._cluster_payload(10)), payload={"hierarchy_levels": 1}
-        )
-        second = self._post_compute(
-            client,
-            self._mock_compute_db(self._cluster_payload(10)),
-            payload={"hierarchy_levels": 2, "hierarchy_level_scale": "log"},
-        )
-
-        assert first.headers.get("ETag") != second.headers.get("ETag")
-
-    def test_compute_etag_varies_with_locations(self, client):
-        first = self._post_compute(
-            client,
-            self._mock_compute_db(self._cluster_payload(10)),
-            payload={"locations": ["Poster"]},
-        )
-        second = self._post_compute(
-            client,
-            self._mock_compute_db(self._cluster_payload(10)),
-            payload={"locations": ["Oral"]},
-        )
-
-        assert first.headers.get("ETag") != second.headers.get("ETag")
 
     def test_metadata_endpoint_sets_ttl_and_etag(self, client):
         mock_db = Mock()

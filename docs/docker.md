@@ -339,8 +339,10 @@ re-run.
 #### Create PostgreSQL search indexes
 
 Search performance on PostgreSQL can be improved with trigram indexes for
-`ILIKE` searches and composite indexes for conference/year/session lookups. The
-index migration is manual and idempotent. It is not run automatically at startup.
+`ILIKE` searches and composite indexes for conference/year/session lookups.
+Missing indexes are created automatically after `download` and `registry pull`.
+The migration script below remains available for explicit runs, dry runs, and
+rollbacks.
 
 Run the script with the [helper-script recipe](#run-repository-helper-scripts),
 passing `--dry-run` to preview, no argument to apply, or `--drop` to roll back:

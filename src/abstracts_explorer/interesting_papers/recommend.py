@@ -19,7 +19,7 @@ from abstracts_explorer.interesting_papers.loading import (
     load_interesting_papers,
 )
 from abstracts_explorer.interesting_papers.summary import _paper_record
-from abstracts_explorer.paper_utils import extract_top_keywords
+from abstracts_explorer.paper_utils import extract_top_keywords, top_keywords_from_papers
 
 logger = logging.getLogger(__name__)
 
@@ -166,20 +166,13 @@ def _fallback_recommendations(
     reason: str,
 ) -> Dict[str, Any]:
     """Metadata/keyword-only fallback when embeddings are unavailable."""
-    keyword_counts: Counter[str] = Counter()
-    for paper in seed_papers:
-        for keyword in paper.get("generated_keywords") or []:
-            cleaned = str(keyword).strip()
-            if cleaned:
-                keyword_counts[cleaned] += 1
-
-    if not keyword_counts:
-        for keyword in extract_top_keywords(seed_papers, n_keywords=8):
-            keyword_counts[keyword] += 1
+    keywords = top_keywords_from_papers(seed_papers, n_keywords=8)
+    if not keywords:
+        keywords = extract_top_keywords(seed_papers, n_keywords=8)
 
     candidates: Dict[str, Dict[str, Any]] = {}
     match_counts: Counter[str] = Counter()
-    for keyword, _ in keyword_counts.most_common(8):
+    for keyword in keywords:
         matches = database.keyword_search(
             keyword=keyword,
             conferences=list(conferences) if conferences else None,
