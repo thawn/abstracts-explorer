@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 from abstracts_explorer.db.errors import normalize_model_name
+from abstracts_explorer.db.search_indexes import missing_pg_search_indexes
 from abstracts_explorer.embeddings.hashing import hash_text
 
 logger = logging.getLogger(__name__)
@@ -471,6 +472,31 @@ def _check_collections(
             )
 
 
+def _check_search_indexes(database: Any, report: ConsistencyReport) -> None:
+    """
+    Report missing or invalid PostgreSQL search indexes.
+
+    Parameters
+    ----------
+    database : DatabaseManager
+        Connected paper database manager.
+    report : ConsistencyReport
+        Report to append findings to.
+    """
+    missing = missing_pg_search_indexes(getattr(database, "engine", None))
+    if not missing:
+        return
+    sample = ", ".join(missing[:5])
+    report.add(
+        ConsistencyIssue(
+            category="search-index",
+            severity=WARNING,
+            message=(f"{len(missing)} PostgreSQL search index(es) are missing or invalid (e.g. {sample})"),
+            fix="uv run python scripts/migrate_pg_search_indexes.py",
+        )
+    )
+
+
 def check_consistency(
     database: Any,
     embeddings_manager: Any,
@@ -564,6 +590,9 @@ def check_consistency(
         embedding_model,
         progress,
     )
+    _emit_progress(progress, "Checking search indexes", 0, 1)
+    _check_search_indexes(database, report)
+    _emit_progress(progress, "Checking search indexes", 1, 1)
     _emit_progress(progress, "Checking collections", 0, 1)
     _check_collections(embeddings_manager, report, collection_name)
     _emit_progress(progress, "Checking collections", 1, 1)

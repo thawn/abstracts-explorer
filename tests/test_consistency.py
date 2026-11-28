@@ -333,6 +333,36 @@ class TestCacheIntegrity:
         assert report.fix_cache_ids == []
 
 
+class TestSearchIndexChecks:
+    def test_missing_indexes_are_a_warning(self, setup, mocker):
+        db, em, *_ = setup
+        mocker.patch(
+            "abstracts_explorer.consistency.missing_pg_search_indexes",
+            return_value=["ix_papers_title_trgm", "ix_papers_conference_year"],
+        )
+
+        report = check_consistency(db, em, embedding_model="test-model")
+
+        assert any(issue.category == "search-index" for issue in report.warnings)
+        assert report.errors == []
+        assert any("missing or invalid" in issue.message.lower() for issue in report.warnings)
+
+    def test_all_indexes_present_has_no_index_warning(self, setup, mocker):
+        db, em, *_ = setup
+        mocker.patch("abstracts_explorer.consistency.missing_pg_search_indexes", return_value=[])
+
+        report = check_consistency(db, em, embedding_model="test-model")
+
+        assert "search-index" not in _categories(report)
+
+    def test_sqlite_database_skips_index_check(self, setup):
+        db, em, *_ = setup
+
+        report = check_consistency(db, em, embedding_model="test-model")
+
+        assert "search-index" not in _categories(report)
+
+
 class TestReportSerialization:
     def test_to_dict_round_trips(self, setup):
         db, em, *_ = setup

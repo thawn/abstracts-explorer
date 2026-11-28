@@ -72,6 +72,10 @@ usage: abstracts-explorer data download [-h] [--output OUTPUT]
 The plugin list is printed dynamically by `--list-plugins` (includes aaai,
 aistats, agu, chi, haicon, iclr, icml, igarss, ieeevis, ml4ps, and neurips).
 
+When the paper database is PostgreSQL, missing search indexes (trigram and
+composite) are created automatically after the download commits. Failures are
+reported as warnings and do not fail the download.
+
 **Examples:**
 
 ```bash
@@ -147,6 +151,8 @@ The command reports:
   match the paper database, points from other scopes, and cache rows built from
   a different collection
 - ChromaDB collections other than the active `COLLECTION_NAME`
+- missing or invalid PostgreSQL search indexes (trigram and composite); the
+  check is skipped for SQLite databases
 
 Use `--fix` to delete duplicate clustering cache rows (keeping the newest row
 per scope), cache rows for scopes without papers, and orphan embeddings without
@@ -743,6 +749,10 @@ usage: abstracts-explorer registry pull [-h] [--repository REPOSITORY]
 | `--embedding-model EMBEDDING_MODEL` | Embedding model for tag derivation (defaults to local DB metadata / `EMBEDDING_MODEL` env var) |
 | `--yes, -y` | Skip confirmation prompt |
 | `--ignore-embedding-model-mismatch` | Proceed despite an embedding-model mismatch (updates local model metadata afterwards) |
+
+After a successful pull into a PostgreSQL paper database, missing search
+indexes are created automatically. Failures are reported as warnings and do not
+fail the pull.
 
 ```bash
 abstracts-explorer registry pull --conference neurips --year 2024 \

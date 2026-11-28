@@ -883,6 +883,90 @@ class TestCLIRegistryDispatch:
         assert result == 0
         mock_instance.download_all.assert_called_once()
 
+    def test_download_command_creates_search_indexes(self, tmp_path, mocker):
+        """registry_download_command ensures search indexes after a successful download."""
+        import argparse
+
+        from abstracts_explorer.cli import registry_download_command
+
+        set_test_db(tmp_path / "test.db")
+
+        args = argparse.Namespace(
+            repository="ghcr.io/thawn/abstracts-data",
+            token="test-token",
+            conference="neurips",
+            year=2024,
+            tag=None,
+            yes=True,
+            embedding_model="model-a",
+        )
+        ensure = mocker.patch("abstracts_explorer.cli.registry.ensure_pg_search_indexes")
+
+        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+            mock_instance = MockClient.return_value
+            mock_instance.download.return_value = {"paper_count": 1, "embedding_count": 1, "years": [2024]}
+
+            result = registry_download_command(args)
+
+        assert result == 0
+        ensure.assert_called_once()
+
+    def test_download_all_creates_search_indexes(self, tmp_path, mocker):
+        """registry_download_command ensures search indexes after download_all."""
+        import argparse
+
+        from abstracts_explorer.cli import registry_download_command
+
+        set_test_db(tmp_path / "test.db")
+
+        args = argparse.Namespace(
+            repository="ghcr.io/thawn/abstracts-data",
+            token="test-token",
+            conference="all",
+            year=None,
+            tag=None,
+            yes=True,
+            embedding_model=None,
+        )
+        ensure = mocker.patch("abstracts_explorer.cli.registry.ensure_pg_search_indexes")
+
+        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+            MockClient.return_value.download_all.return_value = []
+            result = registry_download_command(args)
+
+        assert result == 0
+        ensure.assert_called_once()
+
+    def test_download_index_failure_is_non_fatal(self, tmp_path, mocker):
+        """A search-index failure after a registry pull does not fail the command."""
+        import argparse
+
+        from abstracts_explorer.cli import registry_download_command
+
+        set_test_db(tmp_path / "test.db")
+
+        args = argparse.Namespace(
+            repository="ghcr.io/thawn/abstracts-data",
+            token="test-token",
+            conference="neurips",
+            year=2024,
+            tag=None,
+            yes=True,
+            embedding_model="model-a",
+        )
+        mocker.patch(
+            "abstracts_explorer.cli.registry.ensure_pg_search_indexes",
+            side_effect=RuntimeError("boom"),
+        )
+
+        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+            mock_instance = MockClient.return_value
+            mock_instance.download.return_value = {"paper_count": 1, "embedding_count": 1, "years": [2024]}
+
+            result = registry_download_command(args)
+
+        assert result == 0
+
     def test_upload_command_conference_case_insensitive(self, tmp_path):
         """registry_upload_command normalises 'NeurIPS' → treated as lower for 'all' check."""
         import argparse

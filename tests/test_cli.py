@@ -376,6 +376,115 @@ class TestCLI:
         assert rc == 0
         assert completed == []
 
+    def test_download_command_creates_search_indexes(self, tmp_path, mocker):
+        """download_command ensures PostgreSQL search indexes after a successful unit."""
+        output_db = tmp_path / "test.db"
+        set_test_db(output_db)
+
+        mock_plugin = Mock()
+        mock_plugin.plugin_name = "neurips"
+        mock_plugin.plugin_description = "NeurIPS Test Plugin"
+        mock_plugin.supported_years = [2025]
+        mock_plugin.download.return_value = [
+            LightweightPaper(
+                title="Paper 1",
+                abstract="Abstract 1",
+                authors=["Author 1"],
+                session="Session 1",
+                poster_position="P1",
+                year=2025,
+                conference="NeurIPS",
+            )
+        ]
+        ensure = mocker.patch("abstracts_explorer.cli.download.ensure_pg_search_indexes")
+
+        args = argparse.Namespace(
+            conference="neurips",
+            year=2025,
+            output=str(output_db),
+            force=True,
+            list_plugins=False,
+            max_workers=20,
+            input_file=None,
+            verbose=0,
+        )
+
+        with patch("abstracts_explorer.cli.download.get_plugin", return_value=mock_plugin):
+            rc = download_command(args)
+
+        assert rc == 0
+        ensure.assert_called_once()
+
+    def test_download_command_index_failure_is_non_fatal(self, tmp_path, mocker):
+        """A search-index failure does not fail the download command."""
+        output_db = tmp_path / "test.db"
+        set_test_db(output_db)
+
+        mock_plugin = Mock()
+        mock_plugin.plugin_name = "neurips"
+        mock_plugin.plugin_description = "NeurIPS Test Plugin"
+        mock_plugin.supported_years = [2025]
+        mock_plugin.download.return_value = [
+            LightweightPaper(
+                title="Paper 1",
+                abstract="Abstract 1",
+                authors=["Author 1"],
+                session="Session 1",
+                poster_position="P1",
+                year=2025,
+                conference="NeurIPS",
+            )
+        ]
+        mocker.patch(
+            "abstracts_explorer.cli.download.ensure_pg_search_indexes",
+            side_effect=RuntimeError("boom"),
+        )
+
+        args = argparse.Namespace(
+            conference="neurips",
+            year=2025,
+            output=str(output_db),
+            force=True,
+            list_plugins=False,
+            max_workers=20,
+            input_file=None,
+            verbose=0,
+        )
+
+        with patch("abstracts_explorer.cli.download.get_plugin", return_value=mock_plugin):
+            rc = download_command(args)
+
+        assert rc == 0
+
+    def test_download_command_skips_indexes_when_no_papers(self, tmp_path, mocker):
+        """No search-index work is done when nothing was downloaded."""
+        output_db = tmp_path / "test.db"
+        set_test_db(output_db)
+
+        mock_plugin = Mock()
+        mock_plugin.plugin_name = "neurips"
+        mock_plugin.plugin_description = "NeurIPS Test Plugin"
+        mock_plugin.supported_years = [2025]
+        mock_plugin.download.return_value = []
+        ensure = mocker.patch("abstracts_explorer.cli.download.ensure_pg_search_indexes")
+
+        args = argparse.Namespace(
+            conference="neurips",
+            year=2025,
+            output=str(output_db),
+            force=True,
+            list_plugins=False,
+            max_workers=20,
+            input_file=None,
+            verbose=0,
+        )
+
+        with patch("abstracts_explorer.cli.download.get_plugin", return_value=mock_plugin):
+            rc = download_command(args)
+
+        assert rc == 0
+        ensure.assert_not_called()
+
     def test_download_reports_failed_urls_sidecar(self, tmp_path, capsys):
         """A failed-URL sidecar is reported with automatic retry guidance."""
         output_db = tmp_path / "test.db"

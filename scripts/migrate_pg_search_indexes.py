@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Create PostgreSQL search indexes for the papers table.
 
-This is a manual migration script.  It is intentionally host-only: do not copy
-it into the runtime image and do not run it automatically at application
-startup.
+Index creation is normally automatic: ``download`` and ``registry pull``
+invoke the shared helpers in :mod:`abstracts_explorer.db.search_indexes` after
+new data is committed.  This script remains for explicit manual runs, index
+drops, and dry runs.
 
 The migration is idempotent and can be run repeatedly.  It:
 
@@ -31,39 +32,17 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from dataclasses import dataclass
-from typing import Dict, List, Sequence
+from typing import List
 
-from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Connection
 
 from abstracts_explorer.database import DatabaseError, DatabaseManager
-
-
-@dataclass(frozen=True)
-class IndexDefinition:
-    """
-    A single index managed by this migration.
-
-    Attributes
-    ----------
-    name : str
-        Index name.
-    target : str
-        SQL target clause, e.g. ``papers USING gin (title gin_trgm_ops)``.
-    """
-
-    name: str
-    target: str
-
-
-INDEXES: tuple[IndexDefinition, ...] = (
-    IndexDefinition("ix_papers_title_trgm", "papers USING gin (title gin_trgm_ops)"),
-    IndexDefinition("ix_papers_abstract_trgm", "papers USING gin (abstract gin_trgm_ops)"),
-    IndexDefinition("ix_papers_keywords_trgm", "papers USING gin (keywords gin_trgm_ops)"),
-    IndexDefinition("ix_papers_authors_trgm", "papers USING gin (authors gin_trgm_ops)"),
-    IndexDefinition("ix_papers_conference_year", "papers (conference, year)"),
-    IndexDefinition("ix_papers_conference_year_session", "papers (conference, year, session)"),
+from abstracts_explorer.db.search_indexes import (
+    INDEXES,
+    create_statement,
+    drop_statement,
+    ensure_trgm_extension,
+    read_index_status,
 )
 
 
@@ -109,134 +88,6 @@ def parse_args() -> argparse.Namespace:
         help="Print per-index progress.",
     )
     return parser.parse_args()
-
-
-def create_statement(index: IndexDefinition, concurrently: bool = True) -> str:
-    """
-    Build a CREATE INDEX statement.
-
-    Parameters
-    ----------
-    index : IndexDefinition
-        Index to create.
-    concurrently : bool, optional
-        Whether to use ``CONCURRENTLY``.  Defaults to ``True``.
-
-    Returns
-    -------
-    str
-        SQL statement.
-    """
-    concurrent = "CONCURRENTLY " if concurrently else ""
-    return f"CREATE INDEX {concurrent}IF NOT EXISTS {index.name} ON {index.target}"
-
-
-def drop_statement(index: IndexDefinition, concurrently: bool = True) -> str:
-    """
-    Build a DROP INDEX statement.
-
-    Parameters
-    ----------
-    index : IndexDefinition
-        Index to drop.
-    concurrently : bool, optional
-        Whether to use ``CONCURRENTLY``.  Defaults to ``True``.
-
-    Returns
-    -------
-    str
-        SQL statement.
-    """
-    concurrent = "CONCURRENTLY " if concurrently else ""
-    return f"DROP INDEX {concurrent}IF EXISTS {index.name}"
-
-
-def read_index_status(connection: Connection, names: Sequence[str]) -> Dict[str, bool]:
-    """
-    Read the validity of managed indexes.
-
-    Parameters
-    ----------
-    connection : Connection
-        PostgreSQL connection.
-    names : sequence of str
-        Index names to check.
-
-    Returns
-    -------
-    dict
-        Mapping of existing index name to ``indisvalid``.
-    """
-    if not names:
-        return {}
-
-    statement = text("""
-        SELECT c.relname, i.indisvalid
-        FROM pg_index i
-        JOIN pg_class c ON c.oid = i.indexrelid
-        WHERE c.relname IN :names
-        """).bindparams(bindparam("names", expanding=True))
-    result = connection.execute(statement, {"names": list(names)})
-    return {str(row[0]): bool(row[1]) for row in result}
-
-
-def ensure_trgm_extension(
-    connection: Connection,
-    *,
-    dry_run: bool,
-    skip_extension: bool,
-    verbose: bool,
-) -> List[str]:
-    """
-    Ensure the ``pg_trgm`` extension is installed.
-
-    Parameters
-    ----------
-    connection : Connection
-        Autocommit PostgreSQL connection.
-    dry_run : bool
-        Only print the planned statement.
-    skip_extension : bool
-        Assume the extension is installed by a DBA.
-    verbose : bool
-        Print progress.
-
-    Returns
-    -------
-    list of str
-        Statements that were executed or planned.
-
-    Raises
-    ------
-    DatabaseError
-        If the extension cannot be created.
-    """
-    if skip_extension:
-        if verbose:
-            print("Skipping pg_trgm extension check (--skip-extension)")
-        return []
-
-    installed = connection.scalar(text("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'"))
-    if installed:
-        return []
-
-    statement = "CREATE EXTENSION IF NOT EXISTS pg_trgm"
-    if dry_run:
-        print(statement)
-        return [statement]
-
-    try:
-        connection.exec_driver_sql(statement)
-    except Exception as exc:
-        raise DatabaseError(
-            "Failed to create the pg_trgm extension. Install it as a database superuser "
-            "with 'CREATE EXTENSION pg_trgm;', or rerun with --skip-extension after a DBA "
-            "installs it."
-        ) from exc
-
-    if verbose:
-        print("Created pg_trgm extension")
-    return [statement]
 
 
 def _execute(connection: Connection, statement: str, *, dry_run: bool) -> None:
