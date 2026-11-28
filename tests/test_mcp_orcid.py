@@ -9,6 +9,7 @@ import pytest
 
 from abstracts_explorer.mcp.errors import ToolError
 from abstracts_explorer.mcp_server import suggest_search_terms_from_orcid
+from abstracts_explorer.mcp_tools import execute_mcp_tool
 from abstracts_explorer.orcid import OrcidError
 from tests.helpers import ORCID_FIXTURE_ID
 
@@ -71,3 +72,18 @@ def test_uses_recorded_orcid_fixture(orcid_fixture_cache):
     assert result["source"] == "llm"
     assert result["suggested_terms"]
     assert all(item["source"] == "llm" for item in result["suggested_terms"])
+
+
+def test_profiler_orcid_case_contract(orcid_fixture_cache):
+    """The profiler's ORCID case arguments work against the recorded fixture."""
+    result = json.loads(
+        execute_mcp_tool(
+            "suggest_search_terms_from_orcid",
+            {"orcid": ORCID_FIXTURE_ID, "max_terms": 15},
+        )
+    )
+
+    assert "error" not in result
+    assert result["orcid"] == ORCID_FIXTURE_ID
+    assert result["suggested_terms"]
+    assert len(result["suggested_terms"]) <= 15

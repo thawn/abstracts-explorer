@@ -2,7 +2,10 @@
 Tests for the SQL profiling utilities.
 """
 
+import importlib.util
 import json
+import sys
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -13,6 +16,18 @@ from abstracts_explorer.profiling import (
     normalize_sql,
     suppress_profiling,
 )
+
+_PROFILE_DB_ACCESS_PATH = Path(__file__).resolve().parents[1] / "scripts" / "profile_db_access.py"
+
+
+def _load_profile_db_access():
+    """Load the profiler script as a module without running main()."""
+    spec = importlib.util.spec_from_file_location("profile_db_access", _PROFILE_DB_ACCESS_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 @pytest.fixture
@@ -225,3 +240,42 @@ class TestProfilingSession:
 
         with profile_span("noop", "other", value=1):
             pass
+
+
+class TestProfileDbAccessScript:
+    """Tests for the profile_db_access.py benchmark cases."""
+
+    def test_default_orcid_constant(self):
+        """The profiler uses the documented default ORCID iD."""
+        script = _load_profile_db_access()
+        assert script.DEFAULT_ORCID == "0000-0002-2315-9247"
+
+    def test_mcp_cases_includes_orcid_case(self):
+        """The ORCID tool is profiled with max_terms=15 and an LLM requirement."""
+        script = _load_profile_db_access()
+        scope = script.Scope(conference="NeurIPS", year=2025, topic="transformers")
+
+        cases = {
+            label: (tool_name, arguments, requirements)
+            for label, tool_name, arguments, requirements in script.mcp_cases(scope)
+        }
+
+        tool_name, arguments, requirements = cases["mcp:suggest_search_terms_from_orcid"]
+        assert tool_name == "suggest_search_terms_from_orcid"
+        assert arguments == {"orcid": script.DEFAULT_ORCID, "max_terms": 15}
+        assert requirements == {"llm"}
+
+    def test_mcp_cases_is_memoized(self):
+        """Repeated calls for the same scope return the same cached list."""
+        script = _load_profile_db_access()
+        scope = script.Scope(conference="NeurIPS", year=2025, topic="transformers")
+
+        assert script.mcp_cases(scope) is script.mcp_cases(scope)
+
+    def test_mcp_cases_rebuilds_for_different_scope(self):
+        """A different scope produces a fresh list."""
+        script = _load_profile_db_access()
+        first = script.Scope(conference="NeurIPS", year=2025, topic="transformers")
+        second = script.Scope(conference="ICLR", year=2024, topic="diffusion")
+
+        assert script.mcp_cases(first) is not script.mcp_cases(second)

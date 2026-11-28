@@ -51,7 +51,11 @@ except ImportError:  # pragma: no cover - defensive
 
 
 DEFAULT_TOPIC = "transformers"
+DEFAULT_ORCID = "0000-0002-2315-9247"
 CLUSTERING_PARAMS = {"linkage": "ward", "distance_threshold": 150.0}
+
+McpCase = Tuple[str, str, Dict[str, Any], Set[str]]
+_MCP_CASES_MEMO: Optional[Tuple["Scope", List[McpCase]]] = None
 
 
 @dataclass
@@ -469,9 +473,12 @@ def raw_cases(db: DatabaseManager, scope: Scope, args: argparse.Namespace) -> Li
     return cases
 
 
-def mcp_cases(scope: Scope) -> List[Tuple[str, str, Dict[str, Any], Set[str]]]:
+def mcp_cases(scope: Scope) -> List[McpCase]:
     """
     Build MCP tool benchmark cases.
+
+    The result is memoized per scope instance so repeated calls (tool
+    selection and execution) build the list only once.
 
     Parameters
     ----------
@@ -483,11 +490,15 @@ def mcp_cases(scope: Scope) -> List[Tuple[str, str, Dict[str, Any], Set[str]]]:
     list of (label, tool_name, arguments, requirements)
         Each requirement is one of ``llm``, ``chroma``, or ``cache``.
     """
+    global _MCP_CASES_MEMO
+    if _MCP_CASES_MEMO is not None and _MCP_CASES_MEMO[0] is scope:
+        return _MCP_CASES_MEMO[1]
+
     conference = scope.conference
     year = scope.year
     uid = scope.paper_uids[0] if scope.paper_uids else ""
     years = [year] if year is not None else None
-    cases: List[Tuple[str, str, Dict[str, Any], Set[str]]] = []
+    cases: List[McpCase] = []
 
     if uid:
         cases.append(("mcp:get_paper_details.uid", "get_paper_details", {"paper_id": uid}, set()))
@@ -546,6 +557,14 @@ def mcp_cases(scope: Scope) -> List[Tuple[str, str, Dict[str, Any], Set[str]]]:
     )
     cases.append(
         (
+            "mcp:suggest_search_terms_from_orcid",
+            "suggest_search_terms_from_orcid",
+            {"orcid": DEFAULT_ORCID, "max_terms": 15},
+            {"llm"},
+        )
+    )
+    cases.append(
+        (
             "mcp:get_topic_evolution",
             "get_topic_evolution",
             {
@@ -585,6 +604,7 @@ def mcp_cases(scope: Scope) -> List[Tuple[str, str, Dict[str, Any], Set[str]]]:
             {"cache"},
         )
     )
+    _MCP_CASES_MEMO = (scope, cases)
     return cases
 
 

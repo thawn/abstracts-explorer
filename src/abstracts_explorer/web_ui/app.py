@@ -764,6 +764,7 @@ def chat():
         {
             "response": response,
             "message": message,
+            "metadata": response.get("metadata", {}),
         }
     )
 

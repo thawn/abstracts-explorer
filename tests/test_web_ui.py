@@ -965,6 +965,44 @@ class TestChatEndpoint:
         data = response.get_json()
         assert data["response"]["response"] == "I can only help with conference abstracts."
         assert data["response"]["metadata"]["guard"]["blocked"] is True
+        assert data["metadata"]["guard"]["blocked"] is True
+
+    def test_chat_returns_full_metadata(self):
+        """The full metadata object from rag.query is returned at the top level."""
+        from abstracts_explorer.web_ui.app import app
+
+        metadata = {
+            "n_papers": 2,
+            "model": "test-model",
+            "used_tools": True,
+            "tools_executed": ["suggest_search_terms_from_orcid", "search_papers"],
+        }
+
+        with app.test_client() as client:
+            with patch("abstracts_explorer.web_ui.request_services.get_rag_chat") as mock_get_rag:
+                with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_get_config:
+                    mock_config = Mock()
+                    mock_config.max_context_papers = 3
+                    mock_get_config.return_value = mock_config
+
+                    mock_rag = Mock()
+                    mock_rag.query.return_value = {
+                        "response": "Suggested terms",
+                        "papers": [],
+                        "visualizations": [],
+                        "metadata": metadata,
+                    }
+                    mock_get_rag.return_value = mock_rag
+
+                    response = client.post("/api/chat", json={"message": "Find my ORCID works"})
+
+        assert response.status_code == 200
+        data = response.get_json()
+        assert data["metadata"] == metadata
+        assert data["metadata"]["tools_executed"] == [
+            "suggest_search_terms_from_orcid",
+            "search_papers",
+        ]
 
 
 class TestPaperEndpoint:
@@ -1229,6 +1267,7 @@ class TestWebUIChatEndpointSuccess:
                     assert "response" in data
                     assert "message" in data
                     assert data["message"] == "What is a transformer?"
+                    assert data["metadata"] == {"n_papers": 1}
 
                     # Verify query was called
                     mock_rag.query.assert_called_once()
