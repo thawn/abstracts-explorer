@@ -3010,34 +3010,19 @@ class TestClusteringEndpoint:
                     mock_em.generate_query_embedding.return_value = [0.1] * 100
                     mock_db = Mock()
 
-                    # Mock the find_paper_ids_within_distance method directly
-                    cluster_papers = [
-                        {
-                            "uid": "paper1",
-                            "title": "Paper 1",
-                            "abstract": "Abstract for paper1",
-                            "year": 2025,
-                            "authors": ["Author 1"],
-                            "distance": 0.5,
-                        },
-                        {
-                            "uid": "paper2",
-                            "title": "Paper 2",
-                            "abstract": "Abstract for paper2",
-                            "year": 2025,
-                            "authors": ["Author 2"],
-                            "distance": 1.0,
-                        },
-                    ]
                     mock_db.find_paper_ids_within_distance.return_value = [("paper1", 0.5), ("paper2", 1.0)]
-                    mock_db.get_result_details.return_value = cluster_papers
-                    mock_db.group_papers_by_content.side_effect = lambda papers: papers
 
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
-                        "/api/clusters/search", json={"query": "Uncertainty quantification", "distance": 150}
+                        "/api/clusters/search",
+                        json={
+                            "query": "Uncertainty quantification",
+                            "distance": 150,
+                            "conferences": ["NeurIPS"],
+                            "years": [2025],
+                        },
                     )
 
                     assert response.status_code == 200
@@ -3045,14 +3030,79 @@ class TestClusteringEndpoint:
 
                     assert data["query"] == "Uncertainty quantification"
                     assert data["distance"] == 150
-                    assert "query_embedding" in data
-                    assert "papers" in data
+                    assert "query_embedding" not in data
+                    assert data["papers"] == [
+                        {"uid": "paper1", "distance": 0.5},
+                        {"uid": "paper2", "distance": 1.0},
+                    ]
                     assert data["count"] == 2
 
-                    # Check papers are sorted by distance
-                    if len(data["papers"]) > 1:
-                        for i in range(len(data["papers"]) - 1):
-                            assert data["papers"][i]["distance"] <= data["papers"][i + 1]["distance"]
+                    call = mock_db.find_paper_ids_within_distance.call_args
+                    assert call.kwargs["limit"] == 1000
+                    assert call.kwargs["conferences"] == ["NeurIPS"]
+                    assert call.kwargs["years"] == [2025]
+                    mock_db.get_result_details.assert_not_called()
+                    mock_db.group_papers_by_content.assert_not_called()
+
+    def test_search_custom_cluster_uses_configured_defaults(self):
+        """Test custom cluster search falls back to configured defaults."""
+        from abstracts_explorer.web_ui.app import app
+
+        with app.test_client() as client:
+            with patch("abstracts_explorer.web_ui.request_services.get_embeddings_manager") as mock_get_em:
+                with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
+                    with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_get_config:
+                        mock_get_em.return_value = Mock(generate_query_embedding=Mock(return_value=[0.1] * 100))
+                        mock_db = Mock()
+                        mock_db.find_paper_ids_within_distance.return_value = []
+                        mock_get_db.return_value = mock_db
+                        mock_get_config.return_value = Mock(default_conference="NeurIPS", default_year=2024)
+
+                        response = client.post("/api/clusters/search", json={"query": "Test query"})
+
+                        assert response.status_code == 200
+                        call = mock_db.find_paper_ids_within_distance.call_args
+                        assert call.kwargs["conferences"] == ["NeurIPS"]
+                        assert call.kwargs["years"] == [2024]
+
+    def test_search_custom_cluster_rejects_multiple_conferences(self):
+        """Test custom cluster search rejects multiple conferences."""
+        from abstracts_explorer.web_ui.app import app
+
+        with app.test_client() as client:
+            response = client.post(
+                "/api/clusters/search",
+                json={"query": "Test query", "conferences": ["NeurIPS", "ICLR"], "years": [2024]},
+            )
+
+            assert response.status_code == 400
+            assert "conference" in response.get_json()["error"].lower()
+
+    def test_search_custom_cluster_rejects_multiple_years(self):
+        """Test custom cluster search rejects multiple years."""
+        from abstracts_explorer.web_ui.app import app
+
+        with app.test_client() as client:
+            response = client.post(
+                "/api/clusters/search",
+                json={"query": "Test query", "conferences": ["NeurIPS"], "years": [2024, 2025]},
+            )
+
+            assert response.status_code == 400
+            assert "year" in response.get_json()["error"].lower()
+
+    def test_search_custom_cluster_rejects_ambiguous_defaults(self):
+        """Test custom cluster search fails when configured defaults are missing."""
+        from abstracts_explorer.web_ui.app import app
+
+        with app.test_client() as client:
+            with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_get_config:
+                mock_get_config.return_value = Mock(default_conference="", default_year=0)
+
+                response = client.post("/api/clusters/search", json={"query": "Test query"})
+
+                assert response.status_code == 400
+                assert "conference" in response.get_json()["error"].lower()
 
     def test_search_custom_cluster_missing_query(self):
         """Test custom cluster search with missing query parameter."""
@@ -3080,14 +3130,13 @@ class TestClusteringEndpoint:
 
                     # Mock find_paper_ids_within_distance to return no matches
                     mock_db.find_paper_ids_within_distance.return_value = []
-                    mock_db.get_result_details.return_value = []
-                    mock_db.group_papers_by_content.side_effect = lambda papers: papers
 
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
-                        "/api/clusters/search", json={"query": "Test query"}  # No distance specified
+                        "/api/clusters/search",
+                        json={"query": "Test query", "conferences": ["NeurIPS"], "years": [2025]},
                     )
 
                     assert response.status_code == 200
@@ -3112,7 +3161,10 @@ class TestClusteringEndpoint:
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
 
-                    response = client.post("/api/clusters/search", json={"query": "Test query", "distance": 100})
+                    response = client.post(
+                        "/api/clusters/search",
+                        json={"query": "Test query", "distance": 100, "conferences": ["NeurIPS"], "years": [2025]},
+                    )
 
                     # Returns 500 since EmbeddingsError is raised and caught as general exception
                     assert response.status_code == 500
@@ -3128,7 +3180,10 @@ class TestClusteringEndpoint:
                 "abstracts_explorer.web_ui.request_services.get_embeddings_manager",
                 side_effect=Exception("Test error"),
             ):
-                response = client.post("/api/clusters/search", json={"query": "Test query", "distance": 100})
+                response = client.post(
+                    "/api/clusters/search",
+                    json={"query": "Test query", "distance": 100, "conferences": ["NeurIPS"], "years": [2025]},
+                )
 
                 assert response.status_code == 500
                 data = response.get_json()
@@ -3658,7 +3713,7 @@ class TestPaperCardDisplayFieldsUnit:
 
         with patch.object(web_services, "get_database") as mock_get_db:
             mock_db = Mock()
-            mock_db.get_paper_by_uid.side_effect = lambda uid: paper_map.get(uid)
+            mock_db.get_papers_by_uids.side_effect = lambda uids: [paper_map[uid] for uid in uids if uid in paper_map]
             mock_get_db.return_value = mock_db
 
             response = client.post(
@@ -3676,6 +3731,32 @@ class TestPaperCardDisplayFieldsUnit:
             assert isinstance(
                 paper.get("authors"), list
             ), f"Batch endpoint must return authors as list, got {type(paper.get('authors')).__name__}"
+
+    def test_batch_endpoint_preserves_order_and_skips_unknown(self, app_client):
+        """Batch endpoint preserves input order and omits unknown UIDs."""
+        client, app_module = app_client
+
+        batch_papers = [
+            {"uid": "batch-uid-1", "title": "First", "authors": [], "conference": "NeurIPS", "year": 2024},
+            {"uid": "batch-uid-2", "title": "Second", "authors": [], "conference": "ICLR", "year": 2024},
+        ]
+        paper_map = {p["uid"]: p for p in batch_papers}
+
+        with patch.object(web_services, "get_database") as mock_get_db:
+            mock_db = Mock()
+            mock_db.get_papers_by_uids.side_effect = lambda uids: [paper_map[uid] for uid in uids if uid in paper_map]
+            mock_get_db.return_value = mock_db
+
+            response = client.post(
+                "/api/papers/batch",
+                json={"paper_ids": ["batch-uid-2", "missing-uid", "batch-uid-1"]},
+            )
+
+        assert response.status_code == 200
+        data = response.get_json()
+        assert [paper["uid"] for paper in data["papers"]] == ["batch-uid-2", "batch-uid-1"]
+        mock_db.get_papers_by_uids.assert_called_once_with(["batch-uid-2", "missing-uid", "batch-uid-1"])
+        mock_db.get_paper_by_uid.assert_not_called()
 
 
 class TestPapersPerYearEndpoint:
@@ -3915,9 +3996,8 @@ class TestWebInputHardeningAndRateLimits:
     def test_expensive_endpoint_rate_limit_returns_429(self, client):
         mock_db = MagicMock()
         mock_db.find_paper_ids_within_distance.return_value = []
-        mock_db.get_result_details.return_value = []
-        mock_db.group_papers_by_content.side_effect = lambda papers: papers
         mock_config = Mock(web_rate_limit_per_minute=2)
+        payload = {"query": "test", "conferences": ["NeurIPS"], "years": [2025]}
 
         with patch("abstracts_explorer.web_ui.rate_limit.get_config", return_value=mock_config):
             with patch.object(
@@ -3926,9 +4006,9 @@ class TestWebInputHardeningAndRateLimits:
                 return_value=Mock(generate_query_embedding=Mock(return_value=[])),
             ):
                 with patch.object(web_services, "get_database", return_value=mock_db):
-                    first = client.post("/api/clusters/search", json={"query": "test"})
-                    second = client.post("/api/clusters/search", json={"query": "test"})
-                    third = client.post("/api/clusters/search", json={"query": "test"})
+                    first = client.post("/api/clusters/search", json=payload)
+                    second = client.post("/api/clusters/search", json=payload)
+                    third = client.post("/api/clusters/search", json=payload)
 
         assert first.status_code == 200
         assert second.status_code == 200
@@ -3938,9 +4018,8 @@ class TestWebInputHardeningAndRateLimits:
     def test_rate_limit_zero_disables_limiting(self, client):
         mock_db = MagicMock()
         mock_db.find_paper_ids_within_distance.return_value = []
-        mock_db.get_result_details.return_value = []
-        mock_db.group_papers_by_content.side_effect = lambda papers: papers
         mock_config = Mock(web_rate_limit_per_minute=0)
+        payload = {"query": "test", "conferences": ["NeurIPS"], "years": [2025]}
 
         with patch("abstracts_explorer.web_ui.rate_limit.get_config", return_value=mock_config):
             with patch.object(
@@ -3949,7 +4028,7 @@ class TestWebInputHardeningAndRateLimits:
                 return_value=Mock(generate_query_embedding=Mock(return_value=[])),
             ):
                 with patch.object(web_services, "get_database", return_value=mock_db):
-                    responses = [client.post("/api/clusters/search", json={"query": "test"}) for _ in range(5)]
+                    responses = [client.post("/api/clusters/search", json=payload) for _ in range(5)]
 
         assert all(response.status_code == 200 for response in responses)
 

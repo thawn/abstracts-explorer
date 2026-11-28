@@ -1239,8 +1239,7 @@ export async function searchCustomCluster() {
             query: data.query,
             distance: data.distance,
             papers: data.papers,
-            count: data.count,
-            queryEmbedding: data.query_embedding
+            count: data.count
         };
         
         customQueryClusters.push(customCluster);

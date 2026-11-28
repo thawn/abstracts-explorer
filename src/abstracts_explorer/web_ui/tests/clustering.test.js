@@ -654,9 +654,8 @@ describe('Clustering Module', () => {
                 json: async () => ({
                     query: 'test query',
                     distance: 0.5,
-                    papers: [{ uid: '1', title: 'Paper 1' }],
-                    count: 1,
-                    query_embedding: [0.1, 0.2, 0.3]
+                    papers: [{ uid: '1', distance: 0.1 }],
+                    count: 1
                 })
             });
 
@@ -694,8 +693,7 @@ describe('Clustering Module', () => {
                         { uid: '2', title: 'Paper 2', distance: 0.1 },
                         { uid: '3', title: 'Paper 3', distance: 0.1 }
                     ],
-                    count: 3,
-                    query_embedding: [0.1, 0.2]
+                    count: 3
                 })
             });
 

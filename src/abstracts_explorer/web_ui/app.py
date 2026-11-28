@@ -13,7 +13,7 @@ import sys
 import logging
 import json
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 from flask import Flask, Response, render_template, request, jsonify, send_file, abort
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -77,7 +77,7 @@ _MAX_PRIORITY_ENTRIES = 1000
 _MAX_SEARCH_TERM_LENGTH = 500
 _MAX_TRANSCRIPT_MESSAGES = 200
 _MAX_TRANSCRIPT_CHARS = 20000
-_MAX_CLUSTER_RESULTS = 500
+_MAX_CLUSTER_RESULTS = 1000
 _MAX_DISTANCE = 10000.0
 _EXPORT_SORT_ORDERS = {"search-rating-poster", "rating-poster-search", "poster-search-rating"}
 
@@ -600,20 +600,7 @@ def get_papers_batch():
         raise ApiError("Too many paper IDs (maximum 1000)", 400)
 
     database = services.get_database()
-    papers = []
-
-    for paper_uid in paper_ids:
-        try:
-            # Convert to string if needed (JavaScript might send as string or int)
-            paper_uid_str = str(paper_uid)
-            paper = database.get_paper_by_uid(paper_uid_str)
-            if paper is not None:
-                papers.append(paper)
-            else:
-                logger.warning(f"Paper {paper_uid} not found in database")
-        except Exception as e:
-            logger.warning(f"Error fetching paper {paper_uid}: {e}")
-            continue
+    papers = database.get_papers_by_uids([str(paper_uid) for paper_uid in paper_ids])
 
     return jsonify({"papers": papers})
 
@@ -825,8 +812,9 @@ def search_custom_cluster():
     {
         "query": str (required) - The search query text
         "distance": float (optional, default: 1.1) - Euclidean distance radius
-        "conferences": list[str] (optional) - Filter by conferences
-        "years": list[int] (optional) - Filter by years
+        "conferences": list[str] (optional) - Exactly one conference, defaults to config
+        "years": list[int] (optional) - Exactly one year, defaults to config
+        "locations": list[str] (optional) - Filter by presentation locations
     }
 
     Returns
@@ -834,9 +822,8 @@ def search_custom_cluster():
     dict
         {
             "query": str - The search query
-            "query_embedding": list[float] - The generated embedding for the query
             "distance": float - The distance threshold used
-            "papers": list[dict] - Papers within the distance radius with their distances
+            "papers": list[dict] - Papers within the distance radius as {uid, distance}
             "count": int - Number of papers found
         }
     """
@@ -853,9 +840,27 @@ def search_custom_cluster():
         minimum=0.0,
         maximum=_MAX_DISTANCE,
     )
-    conferences = coerce_str_list(data.get("conferences"), "conferences", max_items=_MAX_FILTER_ITEMS) or None
-    years = coerce_int_list(data.get("years"), "years", max_items=_MAX_FILTER_ITEMS) or None
+    conferences = coerce_str_list(data.get("conferences"), "conferences", max_items=_MAX_FILTER_ITEMS)
+    years = coerce_int_list(data.get("years"), "years", max_items=_MAX_FILTER_ITEMS)
     locations = coerce_str_list(data.get("locations"), "locations", max_items=_MAX_FILTER_ITEMS) or None
+
+    config = services.get_config()
+    if conferences:
+        if len(conferences) != 1:
+            raise ApiError("Exactly one conference is required", 400)
+        conference: Optional[str] = conferences[0]
+    else:
+        conference = config.default_conference or None
+    if years:
+        if len(years) != 1:
+            raise ApiError("Exactly one year is required", 400)
+        year: Optional[int] = years[0]
+    else:
+        year = config.default_year or None
+    if not conference:
+        raise ApiError("A single conference is required", 400)
+    if not year:
+        raise ApiError("A single year is required", 400)
 
     # Get embeddings manager and database
     enforce_client_rate_limit(_client_id())
@@ -866,15 +871,15 @@ def search_custom_cluster():
     matches = database.find_paper_ids_within_distance(
         query_embedding,
         distance_threshold,
-        conferences=conferences,
-        years=years,
+        conferences=[conference],
+        years=[year],
         locations=locations,
+        limit=_MAX_CLUSTER_RESULTS,
     )
-    papers = database.group_papers_by_content(database.get_result_details(matches, slice(0, _MAX_CLUSTER_RESULTS)))
+    papers = [{"uid": uid, "distance": distance} for uid, distance in matches]
     return jsonify(
         {
             "query": query,
-            "query_embedding": query_embedding.embedding,
             "distance": distance_threshold,
             "papers": papers,
             "count": len(papers),

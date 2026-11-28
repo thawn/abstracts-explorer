@@ -1033,7 +1033,12 @@ class TestWebUIErrorHandlingPaths:
         host, port, base_url = web_server
 
         # Test the custom cluster search with a query
-        search_data = {"query": "machine learning", "distance": 150.0}
+        search_data = {
+            "query": "machine learning",
+            "distance": 150.0,
+            "conferences": ["NeurIPS"],
+            "years": [2017],
+        }
 
         response = requests.post(f"{base_url}/api/clusters/search", json=search_data, timeout=30)
 
@@ -1048,7 +1053,7 @@ class TestWebUIErrorHandlingPaths:
         assert "distance" in data
         assert "papers" in data
         assert "count" in data
-        assert "query_embedding" in data
+        assert "query_embedding" not in data
 
         # Verify values
         assert data["query"] == "machine learning"
@@ -1057,9 +1062,9 @@ class TestWebUIErrorHandlingPaths:
         assert isinstance(data["count"], int)
         assert data["count"] == len(data["papers"])
 
-        # All papers should have a distance field
+        # Papers should expose only uid and distance
         for paper in data["papers"]:
-            assert "distance" in paper
+            assert set(paper) == {"uid", "distance"}
             assert isinstance(paper["distance"], (int, float))
             assert paper["distance"] <= 150.0
 
