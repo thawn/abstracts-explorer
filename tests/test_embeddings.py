@@ -28,7 +28,7 @@ from tests.helpers import FakeTime
 
 def _search_semantic(db, query, **kwargs):
     """Run a semantic search through the unified DatabaseManager.search()."""
-    papers, _ = db.search(query, use_embeddings=True, **kwargs)
+    papers = db.search(query, use_embeddings=True, **kwargs)
     return papers
 
 
@@ -1855,13 +1855,13 @@ class TestDistanceHelpers:
         assert result == [("paper-a", 0.1), ("paper-b", 0.2)]
         assert manager._collection.query.call_args.kwargs["include"] == ["distances"]
 
-    def test_query_ids_within_distance_overfetches_for_limit(self):
-        """limit applies after threshold filtering, so Chroma gets limit * 2 candidates."""
+    def test_query_ids_within_distance_requests_exact_limit(self):
+        """Chroma is queried for exactly limit candidates; threshold filtering may return fewer."""
         manager = self._make_manager()
         manager._collection.count.return_value = 100
         manager._collection.query.return_value = {
-            "ids": [["paper-a", "paper-b", "paper-c", "paper-d"]],
-            "distances": [[0.1, 0.2, 0.3, 0.9]],
+            "ids": [["paper-a", "paper-b"]],
+            "distances": [[0.1, 0.9]],
         }
 
         result = manager.query_ids_within_distance(
@@ -1870,8 +1870,8 @@ class TestDistanceHelpers:
             limit=2,
         )
 
-        assert result == [("paper-a", 0.1), ("paper-b", 0.2)]
-        assert manager._collection.query.call_args.kwargs["n_results"] == 4
+        assert result == [("paper-a", 0.1)]
+        assert manager._collection.query.call_args.kwargs["n_results"] == 2
 
     def test_query_ids_within_distance_reuses_query_embedding(self):
         manager = self._make_manager()

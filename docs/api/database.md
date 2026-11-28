@@ -95,12 +95,11 @@ matches = db.find_paper_ids_within_distance(
 papers = db.get_result_details(matches, slice(0, 10))
 total_matches = len(matches)
 
-# High-level unified search: (papers, total_similar)
-papers, total_similar = db.search(
+# High-level unified search: bounded list of papers
+papers = db.search(
     "graph neural networks",
     limit=10,
     use_embeddings=True,
-    include_total=True,
     embeddings_manager=embeddings_manager,
 )
 ```

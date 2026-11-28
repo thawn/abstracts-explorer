@@ -38,7 +38,6 @@ def _search_result_cache_key(
     filters: _SearchFilterKwargs,
     distance_threshold: float,
     limit: int,
-    include_total: bool,
 ) -> Tuple[Any, ...]:
     """Build the process-global semantic-search cache key."""
     from abstracts_explorer.cache import cache_key_text, normalize_query_text
@@ -56,7 +55,6 @@ def _search_result_cache_key(
         cache_key_text(filters.get("field_filters")),
         float(distance_threshold),
         int(limit),
-        bool(include_total),
     )
 
 
@@ -363,8 +361,7 @@ class SearchMixin(PapersMixin):
         use_embeddings: bool = False,
         distance_threshold: float = 1.1,
         embeddings_manager: Optional[Any] = None,
-        include_total: bool = False,
-    ) -> Tuple[List[Dict[str, Any]], Optional[int]]:
+    ) -> List[Dict[str, Any]]:
         """
         Perform a user-query search, optionally using semantic embeddings.
 
@@ -395,18 +392,12 @@ class SearchMixin(PapersMixin):
         embeddings_manager : EmbeddingsManager, optional
             Connected embeddings manager.  A temporary manager is created when
             omitted.
-        include_total : bool, optional
-            When ``True``, return the total number of semantic matches before
-            the limit in the second tuple element.  This requires a full match
-            query.  When ``False`` (default), only the top results are fetched
-            and the total is ``None``.
 
         Returns
         -------
-        tuple
-            ``(papers, total_similar)``.  ``total_similar`` is the number of
-            semantic matches before limiting, or ``None`` for keyword,
-            field-filter-only, and implicit-author searches.
+        list of dict
+            Matching papers.  Semantic searches return at most ``limit``
+            results and hydrate only the top matches.
 
         Raises
         ------
@@ -431,12 +422,12 @@ class SearchMixin(PapersMixin):
                 limit=limit,
                 **filters,
             )
-            return self.group_papers_by_content(papers), None
+            return self.group_papers_by_content(papers)
 
         if field_filters and not remaining_query:
             uids = self._resolve_filter_ids(**filters) or []
             papers = self.get_papers_by_uids(uids[:limit] if limit else uids)
-            return self.group_papers_by_content(papers), None
+            return self.group_papers_by_content(papers)
 
         if not field_filters:
             author_filters: _SearchFilterKwargs = {
@@ -445,7 +436,7 @@ class SearchMixin(PapersMixin):
             }
             author_uids = self._resolve_filter_ids(**author_filters) or []
             if author_uids:
-                return self.group_papers_by_content(self.get_papers_by_uids(author_uids[:limit])), None
+                return self.group_papers_by_content(self.get_papers_by_uids(author_uids[:limit]))
 
         owns_manager = embeddings_manager is None
         em = embeddings_manager or EmbeddingsManager()
@@ -460,22 +451,17 @@ class SearchMixin(PapersMixin):
                 filters,
                 distance_threshold,
                 limit,
-                include_total,
             )
 
-            def _compute() -> Tuple[List[Dict[str, Any]], Optional[int]]:
+            def _compute() -> List[Dict[str, Any]]:
                 query_embedding = QueryEmbedding(remaining_query, em)
                 matches = self.find_paper_ids_within_distance(
                     query_embedding,
                     distance_threshold,
-                    limit=None if include_total else limit,
+                    limit=limit,
                     **filters,
                 )
-                total_similar = len(matches) if include_total else None
-                return (
-                    self.group_papers_by_content(self.get_result_details(matches, slice(0, limit))),
-                    total_similar,
-                )
+                return self.group_papers_by_content(self.get_result_details(matches, slice(0, limit)))
 
             return get_or_compute_search_result(cache_key, _compute)
         finally:

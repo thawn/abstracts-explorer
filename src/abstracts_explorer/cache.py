@@ -442,7 +442,7 @@ def get_or_compute_search_result(key: Hashable, compute: Callable[[], Any]) -> A
     Returns
     -------
     Any
-        Deep copy of the ``(papers, total_similar)`` result.
+        Deep copy of the semantic-search result.
     """
     return SEARCH_RESULT_CACHE.get_or_compute(key, compute, ttl_seconds=_result_cache_ttl())
 

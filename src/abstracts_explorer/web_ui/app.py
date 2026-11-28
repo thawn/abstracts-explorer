@@ -525,7 +525,7 @@ def search():
 
     database = services.get_database()
     embeddings_manager = services.get_embeddings_manager() if use_embeddings else None
-    papers, total_similar = database.search(
+    papers = database.search(
         query=query,
         limit=limit,
         sessions=sessions,
@@ -535,7 +535,6 @@ def search():
         use_embeddings=use_embeddings,
         distance_threshold=distance_threshold,
         embeddings_manager=embeddings_manager,
-        include_total=use_embeddings,
     )
 
     related_topics = top_keywords_from_papers(papers)
@@ -549,8 +548,6 @@ def search():
         "use_embeddings": use_embeddings,
         "related_topics": related_topics,
     }
-    if total_similar is not None:
-        response_data["total_similar"] = total_similar
 
     return jsonify(response_data)
 

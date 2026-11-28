@@ -243,11 +243,9 @@ class QueryMixin:
             return []
 
         # ChromaDB has no distance-threshold parameter: it returns the nearest
-        # neighbors first. Request 2x the requested match limit so distance
-        # filtering still has enough candidates to return up to `limit` matches.
-        request_limit = None if limit is None else limit * 2
-
+        # neighbors first. Request exactly `limit` candidates and accept that
+        # distance filtering may return fewer than `limit` matches.
         with translate_errors("Failed to query papers within distance"):
-            result = self._query_embeddings(query, ids=ids, limit=request_limit)
+            result = self._query_embeddings(query, ids=ids, limit=limit)
             matches = list(takewhile(lambda pair: pair[1] <= distance_threshold, result))
             return matches[:limit] if limit is not None else matches

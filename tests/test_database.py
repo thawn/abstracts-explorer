@@ -999,7 +999,7 @@ class TestSearchPapersFieldFilters:
 
     def test_search_papers_keyword_author_syntax(self, db_with_papers):
         """Test search_papers_keyword with authors:"Name" syntax."""
-        results, _ = db_with_papers.search(query='authors:"Vaswani"', limit=10)
+        results = db_with_papers.search(query='authors:"Vaswani"', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "Attention is All You Need"
         # Authors should be parsed into a list
@@ -1007,109 +1007,107 @@ class TestSearchPapersFieldFilters:
 
     def test_search_papers_keyword_author_with_keyword(self, db_with_papers):
         """Test search_papers_keyword with authors and keyword combined."""
-        results, _ = db_with_papers.search(query='authors:"Devlin" BERT', limit=10)
+        results = db_with_papers.search(query='authors:"Devlin" BERT', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "BERT Paper"
 
     def test_search_papers_keyword_author_no_match_keyword(self, db_with_papers):
         """Test authors matches but keyword doesn't."""
-        results, _ = db_with_papers.search(query='authors:"Vaswani" BERT', limit=10)
+        results = db_with_papers.search(query='authors:"Vaswani" BERT', limit=10)
         assert len(results) == 0
 
     def test_search_by_award(self, db_with_papers):
         """Test search_papers_keyword with award field filter."""
-        results, _ = db_with_papers.search(query='award:"Best Paper"', limit=10)
+        results = db_with_papers.search(query='award:"Best Paper"', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "Attention is All You Need"
 
     def test_search_by_conference(self, db_with_papers):
         """Test search_papers_keyword with conference field filter."""
-        results, _ = db_with_papers.search(query='conference:"ICLR"', limit=10)
+        results = db_with_papers.search(query='conference:"ICLR"', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "ResNet Paper"
 
     def test_search_by_multiple_fields(self, db_with_papers):
         """Test search_papers_keyword with multiple field filters."""
-        results, _ = db_with_papers.search(query='authors:"Vaswani" conference:"NeurIPS"', limit=10)
+        results = db_with_papers.search(query='authors:"Vaswani" conference:"NeurIPS"', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "Attention is All You Need"
 
     def test_search_by_keywords_field(self, db_with_papers):
         """Test search_papers_keyword with keywords field filter."""
-        results, _ = db_with_papers.search(query='keywords:"computer vision"', limit=10)
+        results = db_with_papers.search(query='keywords:"computer vision"', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "ResNet Paper"
 
     def test_author_alias_in_keyword_search(self, db_with_papers):
         """Test that 'author' alias works the same as 'authors'."""
-        results, _ = db_with_papers.search(query='author:"Vaswani"', limit=10)
+        results = db_with_papers.search(query='author:"Vaswani"', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "Attention is All You Need"
         assert isinstance(results[0]["authors"], list)
 
-    def test_search_papers_keyword_with_total_semantic(self, db_with_papers):
-        """Semantic search returns top papers and the pre-limit match count."""
+    def test_search_semantic_uses_bounded_path(self, db_with_papers):
+        """Semantic search returns a list and queries Chroma with the result limit."""
         uid = db_with_papers.get_paper({"title": "Attention is All You Need"})[0]["uid"]
         em = Mock()
         em.query_ids_within_distance.return_value = [(uid, 0.2)]
 
-        papers, total = db_with_papers.search(
+        papers = db_with_papers.search(
             "transformer",
             limit=5,
             use_embeddings=True,
             embeddings_manager=em,
-            include_total=True,
         )
 
-        assert total == 1
         assert [paper["uid"] for paper in papers] == [uid]
         em.query_ids_within_distance.assert_called_once()
+        assert em.query_ids_within_distance.call_args.kwargs["limit"] == 5
 
     def test_search_papers_keyword_with_total_field_only(self, db_with_papers):
         """Field-filter-only semantic searches skip the embedding query."""
         em = Mock()
 
-        papers, total = db_with_papers.search(
+        papers = db_with_papers.search(
             'authors:"Vaswani"',
             use_embeddings=True,
             embeddings_manager=em,
         )
 
-        assert total is None
         assert [paper["title"] for paper in papers] == ["Attention is All You Need"]
         em.query_ids_within_distance.assert_not_called()
 
-    def test_search_semantic_without_total_uses_top_n_query(self, db_with_papers):
-        """Semantic searches without include_total use the top-N query path."""
+    def test_search_semantic_returns_results_without_total(self, db_with_papers):
+        """Semantic search results are returned as a plain list."""
         uid = db_with_papers.get_paper({"title": "Attention is All You Need"})[0]["uid"]
         em = Mock()
         em.query_ids_within_distance.return_value = [(uid, 0.2)]
 
-        papers, total = db_with_papers.search(
+        papers = db_with_papers.search(
             "transformer",
             limit=5,
             use_embeddings=True,
             embeddings_manager=em,
         )
 
-        assert total is None
+        assert isinstance(papers, list)
         assert [paper["uid"] for paper in papers] == [uid]
         em.query_ids_within_distance.assert_called_once()
 
     def test_case_insensitive_field_name_parsing(self, db_with_papers):
         """Test that field names in field:\"value\" syntax are case-insensitive."""
         # Uppercase
-        results, _ = db_with_papers.search(query='AUTHOR:"Vaswani"', limit=10)
+        results = db_with_papers.search(query='AUTHOR:"Vaswani"', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "Attention is All You Need"
 
         # Title case
-        results, _ = db_with_papers.search(query='Author:"Vaswani"', limit=10)
+        results = db_with_papers.search(query='Author:"Vaswani"', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "Attention is All You Need"
 
         # Mixed case field with keyword
-        results, _ = db_with_papers.search(query='Authors:"Devlin" BERT', limit=10)
+        results = db_with_papers.search(query='Authors:"Devlin" BERT', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "BERT Paper"
 
@@ -2760,16 +2758,11 @@ class TestSemanticSearchResultCache:
         em = Mock()
         em.query_ids_within_distance.return_value = [(uid, 0.2)]
 
-        first, first_total = connected_db.search(
-            "transformer", limit=5, use_embeddings=True, embeddings_manager=em, include_total=True
-        )
-        second, second_total = connected_db.search(
-            "transformer", limit=5, use_embeddings=True, embeddings_manager=em, include_total=True
-        )
+        first = connected_db.search("transformer", limit=5, use_embeddings=True, embeddings_manager=em)
+        second = connected_db.search("transformer", limit=5, use_embeddings=True, embeddings_manager=em)
 
         assert [paper["uid"] for paper in first] == [uid]
         assert first == second
-        assert first_total == second_total == 1
         em.query_ids_within_distance.assert_called_once()
 
     def test_different_filters_or_query_miss(self, connected_db, sample_paper):
@@ -2870,7 +2863,7 @@ class TestSemanticSearchResultCache:
             results = list(executor.map(lambda _: worker(), range(4)))
 
         assert calls == 1
-        assert results == [([], None)] * 4
+        assert results == [[]] * 4
 
     def test_write_invalidates_cache(self, connected_db, sample_paper):
         em = Mock()
@@ -2887,10 +2880,10 @@ class TestSemanticSearchResultCache:
         em = Mock()
         em.query_ids_within_distance.return_value = [(uid, 0.2)]
 
-        first, _ = connected_db.search("transformer", limit=5, use_embeddings=True, embeddings_manager=em)
+        first = connected_db.search("transformer", limit=5, use_embeddings=True, embeddings_manager=em)
         first[0]["title"] = "mutated"
 
-        second, _ = connected_db.search("transformer", limit=5, use_embeddings=True, embeddings_manager=em)
+        second = connected_db.search("transformer", limit=5, use_embeddings=True, embeddings_manager=em)
 
         assert second[0]["title"] == sample_paper.title
         em.query_ids_within_distance.assert_called_once()

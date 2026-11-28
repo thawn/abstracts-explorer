@@ -636,7 +636,7 @@ class TestSearchEndpoint:
         mock_papers = [{"id": 1, "name": "Test Paper", "abstract": "Test abstract", "uid": "test1", "authors": []}]
 
         # Setup the mock to return our test data
-        mock_db.search.return_value = (mock_papers, None)
+        mock_db.search.return_value = mock_papers
 
         # Patch the get_database function to return our mock
         with patch.object(web_services, "get_database", return_value=mock_db):
@@ -681,7 +681,7 @@ class TestSearchEndpoint:
             {"id": i, "name": f"Paper {i}", "abstract": "About transformers", "authors": []} for i in range(5)
         ]
 
-        mock_db.search.return_value = (mock_papers[:2], None)  # Return limited results
+        mock_db.search.return_value = mock_papers[:2]  # Return limited results
 
         # Patch the get_database function
         with patch.object(web_services, "get_database", return_value=mock_db):
@@ -731,7 +731,7 @@ class TestSearchEndpoint:
         mock_papers = [
             {"id": 1, "name": "Test Paper", "abstract": "Test abstract", "uid": "test1", "authors": ["John Smith"]}
         ]
-        mock_db.search.return_value = (mock_papers, None)
+        mock_db.search.return_value = mock_papers
 
         with patch.object(web_services, "get_database", return_value=mock_db):
             response = client.post(
@@ -755,7 +755,7 @@ class TestSearchEndpoint:
         mock_em = MagicMock()
         mock_db = MagicMock()
         mock_papers = [{"uid": "test1", "title": "Test Paper", "abstract": "Test", "authors": ["John Smith"]}]
-        mock_db.search.return_value = (mock_papers, None)
+        mock_db.search.return_value = mock_papers
 
         with patch.object(web_services, "get_embeddings_manager", return_value=mock_em):
             with patch.object(web_services, "get_database", return_value=mock_db):
@@ -770,8 +770,9 @@ class TestSearchEndpoint:
         assert data["count"] == 1
         # Field-filter-only query should not trigger query_ids_within_distance
         mock_em.query_ids_within_distance.assert_not_called()
-        # total_similar should not be in response for field-filter-only queries
+        # Totals are no longer part of the search response
         assert "total_similar" not in data
+        assert "include_total" not in mock_db.search.call_args.kwargs
 
 
 class TestExtractTopKeywords:
@@ -873,7 +874,7 @@ class TestExtractTopKeywords:
                 "abstract": "Convolutional deep learning for image classification.",
             },
         ]
-        mock_db.search.return_value = (mock_papers, None)
+        mock_db.search.return_value = mock_papers
 
         with patch.object(web_services, "get_database", return_value=mock_db):
             response = client.post(
@@ -896,7 +897,7 @@ class TestExtractTopKeywords:
             {"uid": "p1", "generated_keywords": ["stored topic", "another topic"], "keywords": ["source"]},
             {"uid": "p2", "generated_keywords": ["stored topic"], "keywords": ["source"]},
         ]
-        mock_db.search.return_value = (mock_papers, None)
+        mock_db.search.return_value = mock_papers
 
         with patch.object(web_services, "get_database", return_value=mock_db):
             response = client.post(
@@ -1083,7 +1084,7 @@ class TestWebUISemanticSearchDetails:
                             "distance": 0.2,
                         },
                     ]
-                    mock_db.search.return_value = (mock_papers, 25)
+                    mock_db.search.return_value = mock_papers
                     mock_em.query_ids_within_distance.return_value = {"ids": ["uid"] * 25}
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
@@ -1122,7 +1123,7 @@ class TestWebUISemanticSearchDetails:
                 with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
                     mock_em = Mock()
                     mock_db = Mock()
-                    mock_db.search.return_value = ([], 0)
+                    mock_db.search.return_value = []
                     mock_em.query_ids_within_distance.return_value = {"ids": []}
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
@@ -1147,7 +1148,7 @@ class TestWebUISemanticSearchDetails:
                     with patch("abstracts_explorer.web_ui.app._SIMILAR_DISTANCE_THRESHOLD", 1.2):
                         mock_em = Mock()
                         mock_db = Mock()
-                        mock_db.search.return_value = ([], 0)
+                        mock_db.search.return_value = []
                         mock_em.query_ids_within_distance.return_value = {"ids": []}
                         mock_get_em.return_value = mock_em
                         mock_get_db.return_value = mock_db
@@ -1170,7 +1171,7 @@ class TestWebUISemanticSearchDetails:
                 with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
                     mock_em = Mock()
                     mock_db = Mock()
-                    mock_db.search.return_value = ([], 0)
+                    mock_db.search.return_value = []
                     mock_em.query_ids_within_distance.return_value = {"ids": []}
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
@@ -3470,7 +3471,7 @@ class TestPaperCardDisplayFieldsUnit:
         mock_db = MagicMock()
         if papers is None:
             papers = self._SAMPLE_PAPERS
-        mock_db.search.return_value = (papers, None)
+        mock_db.search.return_value = papers
         return mock_db
 
     @pytest.fixture

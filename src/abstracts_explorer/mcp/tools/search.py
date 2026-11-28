@@ -79,7 +79,7 @@ def search_papers(
             if sessions:
                 logger.info(f"Session filter: {sessions}")
 
-            papers, _ = db.search(
+            papers = db.search(
                 topic_keywords,
                 limit=limit,
                 years=years,

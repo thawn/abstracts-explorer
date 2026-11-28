@@ -17,7 +17,7 @@ from tests.helpers import raw_query, requires_lm_studio, skip_on_backend_unavail
 
 def _search_semantic(db, query, **kwargs):
     """Run a semantic search through the unified DatabaseManager.search()."""
-    papers, _ = db.search(query, use_embeddings=True, **kwargs)
+    papers = db.search(query, use_embeddings=True, **kwargs)
     return papers
 
 

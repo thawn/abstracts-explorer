@@ -155,8 +155,6 @@ def _request(
                 if isinstance(payload, dict):
                     if "count" in payload:
                         details["count"] = payload["count"]
-                    if "total_similar" in payload:
-                        details["total_similar"] = payload["total_similar"]
                     metadata = payload.get("metadata")
                     if isinstance(metadata, dict):
                         details["tools_executed"] = metadata.get("tools_executed", [])

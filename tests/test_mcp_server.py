@@ -893,7 +893,7 @@ class TestTopicEvolutionAndRelevance:
         mock_em_class.return_value = Mock()
         mock_db = Mock()
         mock_db_class.return_value = mock_db
-        mock_db.search.return_value = ([{"uid": "p1", "title": "Paper 1"}], None)
+        mock_db.search.return_value = [{"uid": "p1", "title": "Paper 1"}]
 
         from abstracts_explorer.mcp_server import search_papers
 
@@ -921,7 +921,7 @@ class TestTopicEvolutionAndRelevance:
         mock_em_class.return_value = Mock()
         mock_db = Mock()
         mock_db_class.return_value = mock_db
-        mock_db.search.return_value = ([{"uid": "p1", "title": "Paper 1"}], None)
+        mock_db.search.return_value = [{"uid": "p1", "title": "Paper 1"}]
 
         from abstracts_explorer.mcp_server import search_papers
 
@@ -941,7 +941,7 @@ class TestTopicEvolutionAndRelevance:
         mock_em_class.return_value = Mock()
         mock_db = Mock()
         mock_db_class.return_value = mock_db
-        mock_db.search.return_value = ([{"uid": "p1", "title": "Paper 1"}], None)
+        mock_db.search.return_value = [{"uid": "p1", "title": "Paper 1"}]
 
         from abstracts_explorer.mcp_server import search_papers
 
@@ -1181,19 +1181,16 @@ class TestSearchPapersPaperCardFields:
             "distances": [[0.1]],
         }
         mock_db = Mock()
-        mock_db.search.return_value = (
-            [
-                {
-                    "uid": "abc123",
-                    "title": "Test Paper",
-                    "year": 2024,
-                    "conference": "NeurIPS",
-                    "authors": ["Alice", "Bob"],
-                    "abstract": "Test abstract",
-                }
-            ],
-            None,
-        )
+        mock_db.search.return_value = [
+            {
+                "uid": "abc123",
+                "title": "Test Paper",
+                "year": 2024,
+                "conference": "NeurIPS",
+                "authors": ["Alice", "Bob"],
+                "abstract": "Test abstract",
+            }
+        ]
         mock_db_class.return_value = mock_db
 
         from abstracts_explorer.mcp_server import search_papers
@@ -1242,19 +1239,16 @@ class TestSearchPapersPaperCardFields:
             "distances": [[0.1]],
         }
         mock_db = Mock()
-        mock_db.search.return_value = (
-            [
-                {
-                    "uid": "abc123",
-                    "title": "Test Paper",
-                    "year": 2024,
-                    "conference": "NeurIPS",
-                    "authors": ["Alice Smith", "Bob Jones", "Carol White"],
-                    "abstract": "Test abstract",
-                }
-            ],
-            None,
-        )
+        mock_db.search.return_value = [
+            {
+                "uid": "abc123",
+                "title": "Test Paper",
+                "year": 2024,
+                "conference": "NeurIPS",
+                "authors": ["Alice Smith", "Bob Jones", "Carol White"],
+                "abstract": "Test abstract",
+            }
+        ]
         mock_db_class.return_value = mock_db
 
         from abstracts_explorer.mcp_server import search_papers
@@ -1288,19 +1282,16 @@ class TestSearchPapersPaperCardFields:
             "distances": [[0.2]],
         }
         mock_db = Mock()
-        mock_db.search.return_value = (
-            [
-                {
-                    "uid": "xyz789",
-                    "title": "No Authors Paper",
-                    "year": 2024,
-                    "conference": "ICLR",
-                    "authors": [],
-                    "abstract": "Abstract text",
-                }
-            ],
-            None,
-        )
+        mock_db.search.return_value = [
+            {
+                "uid": "xyz789",
+                "title": "No Authors Paper",
+                "year": 2024,
+                "conference": "ICLR",
+                "authors": [],
+                "abstract": "Abstract text",
+            }
+        ]
         mock_db_class.return_value = mock_db
 
         from abstracts_explorer.mcp_server import search_papers
@@ -1344,20 +1335,17 @@ class TestSearchPapersPaperCardFields:
             "distances": [[0.05]],
         }
         mock_db = Mock()
-        mock_db.search.return_value = (
-            [
-                {
-                    "uid": "p1",
-                    "title": "Conference Paper",
-                    "year": 2025,
-                    "conference": "NeurIPS",
-                    "session": "Oral",
-                    "authors": ["Author A"],
-                    "abstract": "Abstract",
-                }
-            ],
-            None,
-        )
+        mock_db.search.return_value = [
+            {
+                "uid": "p1",
+                "title": "Conference Paper",
+                "year": 2025,
+                "conference": "NeurIPS",
+                "session": "Oral",
+                "authors": ["Author A"],
+                "abstract": "Abstract",
+            }
+        ]
         mock_db_class.return_value = mock_db
 
         from abstracts_explorer.mcp_server import search_papers
@@ -1402,21 +1390,18 @@ class TestSearchPapersPaperCardFields:
             "distances": [[0.15]],
         }
         mock_db = Mock()
-        mock_db.search.return_value = (
-            [
-                {
-                    "uid": "p42",
-                    "title": "Full Paper",
-                    "year": 2024,
-                    "conference": "ICML",
-                    "session": "Best Paper Session",
-                    "authors": ["First Author", "Second Author"],
-                    "abstract": "This is the abstract text.",
-                    "relevance_score": 0.85,
-                }
-            ],
-            None,
-        )
+        mock_db.search.return_value = [
+            {
+                "uid": "p42",
+                "title": "Full Paper",
+                "year": 2024,
+                "conference": "ICML",
+                "session": "Best Paper Session",
+                "authors": ["First Author", "Second Author"],
+                "abstract": "This is the abstract text.",
+                "relevance_score": 0.85,
+            }
+        ]
         mock_db_class.return_value = mock_db
 
         from abstracts_explorer.mcp_server import search_papers

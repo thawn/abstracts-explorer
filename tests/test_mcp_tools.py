@@ -623,31 +623,28 @@ class TestExecuteMCPToolE2E:
         }
 
         mock_db = Mock()
-        mock_db.search.return_value = (
-            [
-                {
-                    "uid": "p1",
-                    "title": "Paper 1",
-                    "year": 2025,
-                    "conference": "NeurIPS",
-                    "session": "ML",
-                    "authors": [],
-                    "abstract": "Abstract 1",
-                    "relevance_score": 0.9,
-                },
-                {
-                    "uid": "p2",
-                    "title": "Paper 2",
-                    "year": 2025,
-                    "conference": "NeurIPS",
-                    "session": "DL",
-                    "authors": [],
-                    "abstract": "Abstract 2",
-                    "relevance_score": 0.7,
-                },
-            ],
-            None,
-        )
+        mock_db.search.return_value = [
+            {
+                "uid": "p1",
+                "title": "Paper 1",
+                "year": 2025,
+                "conference": "NeurIPS",
+                "session": "ML",
+                "authors": [],
+                "abstract": "Abstract 1",
+                "relevance_score": 0.9,
+            },
+            {
+                "uid": "p2",
+                "title": "Paper 2",
+                "year": 2025,
+                "conference": "NeurIPS",
+                "session": "DL",
+                "authors": [],
+                "abstract": "Abstract 2",
+                "relevance_score": 0.7,
+            },
+        ]
 
         with (
             patch("abstracts_explorer.mcp.shared_dependencies.EmbeddingsManager", return_value=mock_em),
