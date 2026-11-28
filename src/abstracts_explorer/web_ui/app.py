@@ -10,6 +10,8 @@ import secrets
 import signal
 import socket
 import sys
+import gzip
+import hashlib
 import logging
 import json
 from pathlib import Path
@@ -81,6 +83,19 @@ _MAX_CLUSTER_RESULTS = 1000
 _MAX_DISTANCE = 10000.0
 _EXPORT_SORT_ORDERS = {"search-rating-poster", "rating-poster-search", "poster-search-rating"}
 
+_GZIP_MIN_BYTES = 64 * 1024
+_METADATA_CACHE_TTL_SECONDS = 60
+_METADATA_CACHE_ENDPOINTS = frozenset(
+    {
+        "available-filters",
+        "filters",
+        "stats",
+        "papers-per-year",
+        "embedding-model-check",
+    }
+)
+_METADATA_CACHE_PATHS = frozenset(f"/api/{name}" for name in _METADATA_CACHE_ENDPOINTS)
+
 
 def _client_id() -> str:
     """Return a stable identifier for the current client."""
@@ -150,12 +165,95 @@ def _handle_api_preflight():
     return None
 
 
+def _append_vary(response: Response, value: str) -> None:
+    """Append a value to the response ``Vary`` header without duplicating it."""
+    existing = response.headers.get("Vary")
+    values = [item.strip() for item in existing.split(",")] if existing else []
+    if value not in values:
+        values.append(value)
+    response.headers["Vary"] = ", ".join(values)
+
+
+def _make_body_etag(data: bytes) -> str:
+    """Return a weak ETag derived from the response body."""
+    return f'W/"{hashlib.sha256(data).hexdigest()}"'
+
+
+def _etag_matches(if_none_match: Optional[str], etag: str) -> bool:
+    """Return whether an ``If-None-Match`` header matches the given ETag."""
+
+    if not if_none_match:
+        return False
+    if if_none_match.strip() == "*":
+        return True
+
+    def _normalize(value: str) -> str:
+        value = value.strip()
+        return value[2:] if value.startswith("W/") else value
+
+    target = _normalize(etag)
+    return any(_normalize(candidate) == target for candidate in if_none_match.split(",") if candidate.strip())
+
+
+def _is_json_response(response: Response) -> bool:
+    """Return whether the response is JSON."""
+    return response.mimetype == "application/json"
+
+
+def _apply_cache_policy(response: Response) -> Response:
+    """Apply per-route ``Cache-Control`` and conditional-request handling."""
+    is_metadata_get = (
+        request.method == "GET"
+        and request.path in _METADATA_CACHE_PATHS
+        and response.status_code == 200
+        and _is_json_response(response)
+    )
+    if not is_metadata_get:
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    response.headers["Cache-Control"] = f"public, max-age={_METADATA_CACHE_TTL_SECONDS}"
+    etag = _make_body_etag(response.get_data())
+    response.headers["ETag"] = etag
+    if _etag_matches(request.headers.get("If-None-Match"), etag):
+        not_modified = Response(status=304)
+        not_modified.headers["ETag"] = etag
+        not_modified.headers["Cache-Control"] = response.headers["Cache-Control"]
+        return not_modified
+    return response
+
+
+def _maybe_gzip_json(response: Response) -> Response:
+    """Gzip large JSON API responses when the client accepts it."""
+    if response.status_code != 200 or not _is_json_response(response):
+        return response
+    if response.headers.get("Content-Encoding"):
+        return response
+    data = response.get_data()
+    if len(data) < _GZIP_MIN_BYTES:
+        return response
+
+    _append_vary(response, "Accept-Encoding")
+    if not request.accept_encodings["gzip"]:
+        return response
+
+    compressed = gzip.compress(data)
+    response.set_data(compressed)
+    response.headers["Content-Encoding"] = "gzip"
+    response.headers["Content-Length"] = str(len(compressed))
+    return response
+
+
 @app.after_request
 def _apply_api_headers(response):
-    """Apply no-store and opt-in CORS headers to API responses."""
+    """Apply per-route caching, compression, and opt-in CORS headers."""
     if not request.path.startswith("/api/"):
         return response
-    response.headers["Cache-Control"] = "no-store"
+
+    response = _apply_cache_policy(response)
+    if response.status_code != 304:
+        response = _maybe_gzip_json(response)
+
     origins = _allowed_cors_origins()
     if origins:
         origin = request.headers.get("Origin")
@@ -163,7 +261,7 @@ def _apply_api_headers(response):
             response.headers["Access-Control-Allow-Origin"] = "*"
         elif origin and origin in origins:
             response.headers["Access-Control-Allow-Origin"] = origin
-            response.headers["Vary"] = "Origin"
+            _append_vary(response, "Origin")
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
         response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
     return response
@@ -747,7 +845,7 @@ def compute_clusters():
     cache_year = years[0] if years and len(years) == 1 else None
 
     # Look up pre-computed results from the cache
-    cached = database.get_clustering_cache(
+    cached_entry = database.get_clustering_cache_entry(
         embedding_model=current_model,
         reduction_method=DEFAULT_REDUCTION_METHOD,
         n_components=DEFAULT_N_COMPONENTS,
@@ -759,7 +857,25 @@ def compute_clusters():
         collection_name=config.collection_name,
     )
 
-    if cached:
+    if cached_entry:
+        cached = cached_entry["results"]
+        etag = _make_body_etag(
+            json.dumps(
+                [
+                    cached_entry["id"],
+                    hierarchy_levels,
+                    level_scale,
+                    sorted(locations) if locations else None,
+                ],
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
+        )
+        if _etag_matches(request.headers.get("If-None-Match"), etag):
+            not_modified = Response(status=304)
+            not_modified.headers["ETag"] = etag
+            return not_modified
+
         hierarchy = cached.get("hierarchy") or {}
         if "tree" not in hierarchy:
             raise ApiError(
@@ -785,7 +901,9 @@ def compute_clusters():
             level_scale=level_scale,
             recompute_centers=bool(locations),
         )
-        return jsonify(cached)
+        response = jsonify(cached)
+        response.headers["ETag"] = etag
+        return response
 
     return (
         jsonify(

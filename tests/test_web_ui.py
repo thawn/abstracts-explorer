@@ -9,6 +9,7 @@ This module contains unit tests for the web UI application including:
 - Response formatting
 """
 
+import gzip
 import json
 import sys
 import httpx2
@@ -2796,7 +2797,7 @@ class TestClusteringEndpoint:
                 with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
                     mock_config.return_value = Mock(embedding_model="test-model")
                     mock_db = Mock()
-                    mock_db.get_clustering_cache.return_value = cached_results
+                    mock_db.get_clustering_cache_entry.return_value = {"id": 42, "results": cached_results}
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
@@ -2808,8 +2809,8 @@ class TestClusteringEndpoint:
                     data = response.get_json()
                     assert data == cached_results
                     # Verify cache was queried with fixed parameters
-                    mock_db.get_clustering_cache.assert_called_once()
-                    call_kwargs = mock_db.get_clustering_cache.call_args[1]
+                    mock_db.get_clustering_cache_entry.assert_called_once()
+                    call_kwargs = mock_db.get_clustering_cache_entry.call_args[1]
                     assert call_kwargs["clustering_method"] == "bertopic-agglomerative"
                     assert call_kwargs["reduction_method"] == "umap"
                     assert call_kwargs["n_components"] == 2
@@ -2854,7 +2855,7 @@ class TestClusteringEndpoint:
                 with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
                     mock_config.return_value = Mock(embedding_model="test-model")
                     mock_db = Mock()
-                    mock_db.get_clustering_cache.return_value = cached_results
+                    mock_db.get_clustering_cache_entry.return_value = {"id": 42, "results": cached_results}
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
@@ -2885,7 +2886,7 @@ class TestClusteringEndpoint:
                 with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
                     mock_config.return_value = Mock(embedding_model="test-model")
                     mock_db = Mock()
-                    mock_db.get_clustering_cache.return_value = cached_results
+                    mock_db.get_clustering_cache_entry.return_value = {"id": 42, "results": cached_results}
                     mock_get_db.return_value = mock_db
 
                     response = client.post("/api/clusters/compute", json={})
@@ -2913,7 +2914,7 @@ class TestClusteringEndpoint:
                 with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
                     mock_config.return_value = Mock(embedding_model="test-model")
                     mock_db = Mock()
-                    mock_db.get_clustering_cache.return_value = cached_results
+                    mock_db.get_clustering_cache_entry.return_value = {"id": 42, "results": cached_results}
                     mock_get_db.return_value = mock_db
 
                     response = client.post("/api/clusters/compute", json={})
@@ -2930,7 +2931,10 @@ class TestClusteringEndpoint:
                 with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
                     mock_config.return_value = Mock(embedding_model="test-model")
                     mock_db = Mock()
-                    mock_db.get_clustering_cache.return_value = {"points": [], "statistics": {}}
+                    mock_db.get_clustering_cache_entry.return_value = {
+                        "id": 42,
+                        "results": {"points": [], "statistics": {}},
+                    }
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
@@ -2950,7 +2954,7 @@ class TestClusteringEndpoint:
                 with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
                     mock_config.return_value = Mock(embedding_model="test-model")
                     mock_db = Mock()
-                    mock_db.get_clustering_cache.return_value = None
+                    mock_db.get_clustering_cache_entry.return_value = None
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
@@ -2958,10 +2962,10 @@ class TestClusteringEndpoint:
                         json={},
                     )
 
-                    assert response.status_code == 404
-                    data = response.get_json()
-                    assert "error" in data
-                    assert "pre-computed" in data["error"].lower() or "cache populate" in data["error"].lower()
+        assert response.status_code == 404
+        data = response.get_json()
+        assert "error" in data
+        assert "pre-computed" in data["error"].lower() or "cache populate" in data["error"].lower()
 
     def test_compute_clusters_includes_conference_year_in_cache_params(self):
         """Test that compute_clusters passes conference/year filters to cache lookup."""
@@ -2979,7 +2983,7 @@ class TestClusteringEndpoint:
                 with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
                     mock_config.return_value = Mock(embedding_model="test-model")
                     mock_db = Mock()
-                    mock_db.get_clustering_cache.return_value = cached_results
+                    mock_db.get_clustering_cache_entry.return_value = {"id": 42, "results": cached_results}
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
@@ -2991,7 +2995,7 @@ class TestClusteringEndpoint:
                     )
 
                     assert response.status_code == 200
-                    call_kwargs = mock_db.get_clustering_cache.call_args[1]
+                    call_kwargs = mock_db.get_clustering_cache_entry.call_args[1]
                     assert call_kwargs["conference"] == "NeurIPS"
                     assert call_kwargs["year"] == 2024
                     # conferences/years should NOT be in clustering_params
@@ -4050,3 +4054,163 @@ class TestWebInputHardeningAndRateLimits:
             response = client.get("/robots.txt")
 
         assert response.status_code == 404
+
+
+class TestHttpCaching:
+    """Phase B transport and HTTP caching behavior."""
+
+    @staticmethod
+    def _cluster_payload(n_points: int = 3000) -> dict:
+        """Build a cache payload that is large enough to trigger gzip."""
+        points = [
+            {"id": f"p{index}", "x": float(index), "y": float(index), "cluster": 0, "location": "Poster"}
+            for index in range(n_points)
+        ]
+        return {
+            "points": points,
+            "statistics": {"n_clusters": 1, "cluster_sizes": {0: n_points}, "total_papers": n_points},
+            "cluster_labels": {"0": "A"},
+            "cluster_descriptions": {"0": "A desc."},
+            "cluster_keywords": {"0": ["a"]},
+            "cluster_centers": {"0": {"x": 0.0, "y": 0.0}},
+            "hierarchy": {
+                "method": "bertopic",
+                "n_topics": 1,
+                "tree": [
+                    {
+                        "id": 10,
+                        "topics": [0],
+                        "label": "Parent",
+                        "description": "Parent desc.",
+                        "distance": 0.1,
+                        "center": {"x": 0.0, "y": 0.0},
+                    }
+                ],
+            },
+        }
+
+    @staticmethod
+    def _mock_compute_db(payload: dict, row_id: int = 42) -> Mock:
+        mock_db = Mock()
+        mock_db.get_clustering_cache_entry.return_value = {"id": row_id, "results": payload}
+        return mock_db
+
+    def _post_compute(self, client, mock_db, payload=None, headers=None):
+        with patch.object(web_services, "get_database", return_value=mock_db):
+            with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
+                mock_config.return_value = Mock(embedding_model="test-model")
+                return client.post("/api/clusters/compute", json=payload or {}, headers=headers or {})
+
+    def test_large_json_response_is_gzipped_when_accepted(self, client):
+        payload = self._cluster_payload()
+        response = self._post_compute(client, self._mock_compute_db(payload), headers={"Accept-Encoding": "gzip"})
+
+        assert response.status_code == 200
+        assert response.headers.get("Content-Encoding") == "gzip"
+        assert "Accept-Encoding" in response.headers.get("Vary", "")
+        decoded = json.loads(gzip.decompress(response.data))
+        assert len(decoded["points"]) == len(payload["points"])
+
+    def test_large_json_response_not_gzipped_without_accept_encoding(self, client):
+        payload = self._cluster_payload()
+        response = self._post_compute(client, self._mock_compute_db(payload))
+
+        assert response.status_code == 200
+        assert response.headers.get("Content-Encoding") is None
+        assert len(response.get_json()["points"]) == len(payload["points"])
+
+    def test_small_metadata_response_not_gzipped(self, client):
+        mock_db = Mock()
+        mock_db.get_year_counts.return_value = {2024: {"total_papers": 5}}
+        with patch.object(web_services, "get_database", return_value=mock_db):
+            response = client.get("/api/papers-per-year", headers={"Accept-Encoding": "gzip"})
+
+        assert response.status_code == 200
+        assert response.headers.get("Content-Encoding") is None
+
+    def test_compute_etag_returns_304(self, client):
+        mock_db = self._mock_compute_db(self._cluster_payload(10))
+        first = self._post_compute(client, mock_db)
+        etag = first.headers.get("ETag")
+
+        assert first.status_code == 200
+        assert etag
+
+        second = self._post_compute(client, mock_db, headers={"If-None-Match": etag})
+        assert second.status_code == 304
+        assert second.headers.get("ETag") == etag
+        assert second.data == b""
+
+    def test_compute_etag_varies_with_request_params(self, client):
+        first = self._post_compute(
+            client, self._mock_compute_db(self._cluster_payload(10)), payload={"hierarchy_levels": 1}
+        )
+        second = self._post_compute(
+            client,
+            self._mock_compute_db(self._cluster_payload(10)),
+            payload={"hierarchy_levels": 2, "hierarchy_level_scale": "log"},
+        )
+
+        assert first.headers.get("ETag") != second.headers.get("ETag")
+
+    def test_compute_etag_varies_with_locations(self, client):
+        first = self._post_compute(
+            client,
+            self._mock_compute_db(self._cluster_payload(10)),
+            payload={"locations": ["Poster"]},
+        )
+        second = self._post_compute(
+            client,
+            self._mock_compute_db(self._cluster_payload(10)),
+            payload={"locations": ["Oral"]},
+        )
+
+        assert first.headers.get("ETag") != second.headers.get("ETag")
+
+    def test_metadata_endpoint_sets_ttl_and_etag(self, client):
+        mock_db = Mock()
+        mock_db.get_year_counts.return_value = {2024: {"total_papers": 5}}
+        with patch.object(web_services, "get_database", return_value=mock_db):
+            response = client.get("/api/papers-per-year")
+
+        assert response.status_code == 200
+        assert "public" in response.headers.get("Cache-Control", "")
+        assert "max-age=60" in response.headers.get("Cache-Control", "")
+        assert response.headers.get("ETag")
+
+    def test_metadata_endpoint_honors_if_none_match(self, client):
+        mock_db = Mock()
+        mock_db.get_year_counts.return_value = {2024: {"total_papers": 5}}
+        with patch.object(web_services, "get_database", return_value=mock_db):
+            first = client.get("/api/papers-per-year")
+            etag = first.headers.get("ETag")
+            second = client.get("/api/papers-per-year", headers={"If-None-Match": etag})
+
+        assert second.status_code == 304
+        assert second.headers.get("ETag") == etag
+        assert second.data == b""
+
+    def test_metadata_cache_endpoint_set_covers_all_targets(self):
+        from abstracts_explorer.web_ui.app import _METADATA_CACHE_ENDPOINTS
+
+        assert set(_METADATA_CACHE_ENDPOINTS) == {
+            "available-filters",
+            "filters",
+            "stats",
+            "papers-per-year",
+            "embedding-model-check",
+        }
+
+    def test_post_search_stays_no_store(self, client):
+        response = client.post("/api/search", json={"query": ""})
+
+        assert response.headers.get("Cache-Control") == "no-store"
+        assert response.headers.get("ETag") is None
+
+    def test_unlisted_get_stays_no_store(self, client):
+        mock_db = Mock()
+        mock_db.get_paper_by_uid.return_value = None
+        with patch.object(web_services, "get_database", return_value=mock_db):
+            response = client.get("/api/paper/unknown")
+
+        assert response.headers.get("Cache-Control") == "no-store"
