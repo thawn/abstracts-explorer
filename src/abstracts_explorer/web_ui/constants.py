@@ -65,7 +65,15 @@ def default_error_code(status_code: int) -> str:
 
 # Default distance threshold for semantic search (L2 distance in embedding space).
 # Lower values are stricter (fewer, more similar results).
-DEFAULT_DISTANCE_THRESHOLD = 1.2
+DEFAULT_SEARCH_DISTANCE_THRESHOLD = 1.2
+
+# User-facing fallback messages for upstream failures.
+TIMEOUT_ERROR_MESSAGE = (
+    "The AI service took too long to respond. Please try again. "
+    "If this keeps happening, try a shorter question or fewer papers."
+)
+UNAVAILABLE_ERROR_MESSAGE = "The AI service is temporarily unavailable. Please try again in a moment."
+GENERIC_ERROR_MESSAGE = "Something went wrong while processing your request. Please try again."
 
 # Input caps shared by API routes.
 MAX_FILTER_ITEMS = 100
@@ -89,6 +97,12 @@ MIN_RATING = 0
 
 EXPORT_SORT_ORDERS = frozenset({"search-rating-poster", "rating-poster-search", "poster-search-rating"})
 
+# Rate limiting and in-memory chat session storage.
+RATE_LIMIT_MAX_CLIENTS = 4096
+CHAT_SESSION_CACHE_MAX = 1024
+CHAT_HISTORY_SWEEP_INTERVAL_SECONDS = 3600
+DEFAULT_CHAT_HISTORY_TTL_SECONDS = 86400
+
 # Transport/caching constants.
 GZIP_MIN_BYTES = 64 * 1024
 METADATA_CACHE_TTL_SECONDS = 60
@@ -102,6 +116,11 @@ METADATA_CACHE_ENDPOINTS = frozenset(
     }
 )
 METADATA_CACHE_PATHS = frozenset(f"/api/{name}" for name in METADATA_CACHE_ENDPOINTS)
+
+# Web request profiling.
+PROFILING_EXTENSION_KEY = "abstracts_profiling"
+PROFILING_SKIP_PREFIXES = ("/static/",)
+PROFILING_SKIP_PATHS = frozenset({"/health", "/favicon.ico"})
 
 
 def error_code_or_default(status_code: int, code: Optional[str]) -> str:

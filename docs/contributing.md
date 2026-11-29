@@ -170,6 +170,35 @@ See the [Docker Guide](docker.md) for more details.
 - Maximum line length: 88 characters (Black default)
 - Use type hints where appropriate
 
+### Constants
+
+Place reusable constants in the nearest `constants.py` module:
+
+- Package-specific values live in `<package>/constants.py`.
+- The root `constants.py` is only for genuinely cross-package primitives.
+- Top-level modules without a package own their public constants.
+
+Use `UPPER_SNAKE_CASE` for module-level constants. A leading underscore means
+the constant is module-private:
+
+- Do not create `_X = X` aliases.
+- Do not import underscore-prefixed constants from another module.
+- Use `DEFAULT_`, `MAX_`, and `MIN_` prefixes and unit suffixes such as
+  `_SECONDS`, `_BYTES`, and `_RATIO` where applicable.
+- Add domain prefixes only when needed to disambiguate names in a shared or
+  multi-domain constants module.
+
+Keep implementation details local to their module: compiled regexes, locks,
+mutable state, prompts, and one-module data tables are not configuration
+constants.
+
+```python
+MAX_QUERY_LENGTH = 2000
+PROFILING_SKIP_PATHS = frozenset({"/health"})
+
+_HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")  # module-local
+```
+
 ### Example Function
 
 ```python

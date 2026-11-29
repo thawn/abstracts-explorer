@@ -10,19 +10,15 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 
 from sqlalchemy import text
 
 from abstracts_explorer.db import DatabaseManager
+from abstracts_explorer.keywords.constants import BATCH_SIZE, MAX_FEATURES, MAX_KEYWORDS, NGRAM_RANGE
 from abstracts_explorer.plugin import serialize_keywords_to_string
 
 logger = logging.getLogger(__name__)
-
-_MAX_KEYWORDS = 8
-_MAX_FEATURES = 2000
-_NGRAM_RANGE: Tuple[int, int] = (1, 2)
-_BATCH_SIZE = 1000
 
 _GENERIC_BLACKLIST = {
     "abstract",
@@ -155,18 +151,18 @@ def _vectorizer(document_count: int, *, fallback: bool = False):
         min_df = 1 if document_count < 5 else 2
         max_df = 1.0 if document_count < 5 else 0.95
     return TfidfVectorizer(
-        max_features=_MAX_FEATURES,
+        max_features=MAX_FEATURES,
         min_df=min_df,
         max_df=max_df,
         stop_words="english",
-        ngram_range=_NGRAM_RANGE,
+        ngram_range=NGRAM_RANGE,
     )
 
 
 def top_terms_for_documents(
     documents: Sequence[str],
     *,
-    max_keywords: int = _MAX_KEYWORDS,
+    max_keywords: int = MAX_KEYWORDS,
 ) -> List[List[str]]:
     """
     Extract top TF-IDF terms for every document in a corpus.
@@ -294,7 +290,7 @@ def generate_keywords_for_scope(
             continue
         pending.append({"keywords": serialized, "uid": row["uid"]})
         updated += 1
-        if not dry_run and len(pending) >= _BATCH_SIZE:
+        if not dry_run and len(pending) >= BATCH_SIZE:
             db.session.execute(
                 text("UPDATE papers SET generated_keywords = :keywords WHERE uid = :uid"),
                 pending,

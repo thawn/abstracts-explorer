@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 from abstracts_explorer.evaluation.errors import EvaluationError
 from abstracts_explorer.evaluation.formatting import _strip_reasoning_and_fences, format_eval_summary
-from abstracts_explorer.evaluation.prompts import _JUDGE_SYSTEM_PROMPT, format_judge_user_prompt
+from abstracts_explorer.evaluation.prompts import JUDGE_SYSTEM_PROMPT, format_judge_user_prompt
 from abstracts_explorer.llm_utils import chat_completion_text
 
 logger = logging.getLogger(__name__)
@@ -53,7 +53,7 @@ class RunnerMixin:
             raw = chat_completion_text(
                 client=self.openai_client,
                 model=self.model,
-                system_prompt=_JUDGE_SYSTEM_PROMPT,
+                system_prompt=JUDGE_SYSTEM_PROMPT,
                 user_prompt=user_prompt,
                 temperature=0.1,
                 max_tokens=300,

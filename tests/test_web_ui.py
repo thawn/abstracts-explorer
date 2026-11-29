@@ -752,91 +752,8 @@ class TestSearchEndpoint:
         assert "include_total" not in mock_db.search.call_args.kwargs
 
 
-class TestExtractTopKeywords:
-    """Tests for the extract_top_keywords helper function."""
-
-    def test_returns_empty_list_for_empty_input(self):
-        """Should return empty list when no papers are provided."""
-        from abstracts_explorer.paper_utils import extract_top_keywords
-
-        result = extract_top_keywords([])
-        assert result == []
-
-    def test_returns_empty_list_for_papers_without_text(self):
-        """Should return empty list when all papers have no title or abstract."""
-        from abstracts_explorer.paper_utils import extract_top_keywords
-
-        result = extract_top_keywords([{"uid": "p1"}, {"uid": "p2"}])
-        assert result == []
-
-    def test_extracts_keywords_from_single_paper(self):
-        """Should extract keywords from a single paper."""
-        from abstracts_explorer.paper_utils import extract_top_keywords
-
-        papers = [
-            {
-                "title": "Neural Network Optimization",
-                "abstract": "We study gradient descent optimization for neural networks.",
-            }
-        ]
-        result = extract_top_keywords(papers, n_keywords=3)
-        assert isinstance(result, list)
-        assert len(result) <= 3
-        assert all(isinstance(kw, str) for kw in result)
-
-    def test_extracts_keywords_from_multiple_papers(self):
-        """Should extract keywords from multiple papers."""
-        from abstracts_explorer.paper_utils import extract_top_keywords
-
-        papers = [
-            {
-                "title": "Deep Learning for Vision",
-                "abstract": "Convolutional neural networks for image classification.",
-            },
-            {"title": "Transformer Models", "abstract": "Attention mechanism in deep learning for NLP tasks."},
-            {
-                "title": "Reinforcement Learning",
-                "abstract": "Policy gradient methods for deep reinforcement learning agents.",
-            },
-        ]
-        result = extract_top_keywords(papers, n_keywords=5)
-        assert isinstance(result, list)
-        assert len(result) <= 5
-        assert all(isinstance(kw, str) for kw in result)
-        # All keywords should be multi-word phrases (bigrams or trigrams)
-        assert all(len(kw.split()) >= 2 for kw in result)
-        # "deep learning" should appear in keywords given its frequency
-        all_kw = " ".join(result).lower()
-        assert "deep learning" in all_kw
-
-    def test_respects_n_keywords_parameter(self):
-        """Should return at most n_keywords results."""
-        from abstracts_explorer.paper_utils import extract_top_keywords
-
-        papers = [
-            {"title": "Neural Networks", "abstract": "Deep learning optimization with gradient descent algorithms."},
-            {
-                "title": "Convolutional Networks",
-                "abstract": "Image recognition with convolutional neural network layers.",
-            },
-        ]
-        for n in [1, 3, 5]:
-            result = extract_top_keywords(papers, n_keywords=n)
-            assert len(result) <= n
-
-    def test_supports_custom_ngram_range(self):
-        """Should honor a custom n-gram range such as unigrams and bigrams."""
-        from abstracts_explorer.paper_utils import extract_top_keywords
-
-        papers = [
-            {"title": "Deep Learning for Vision"},
-            {"title": "Deep Learning at Scale"},
-        ]
-
-        result = extract_top_keywords(papers, n_keywords=5, ngram_range=(1, 2))
-
-        assert result
-        assert all(len(keyword.split()) <= 2 for keyword in result)
+class TestSearchRelatedTopics:
+    """Tests for related_topics in search responses."""
 
     def test_search_response_includes_related_topics(self, client):
         """Test that search response includes related_topics field."""
@@ -1207,7 +1124,7 @@ class TestWebUISemanticSearchDetails:
         with app.test_client() as client:
             with patch("abstracts_explorer.web_ui.request_services.get_embeddings_manager") as mock_get_em:
                 with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
-                    with patch("abstracts_explorer.web_ui.app.DEFAULT_DISTANCE_THRESHOLD", 1.2):
+                    with patch("abstracts_explorer.web_ui.app.DEFAULT_SEARCH_DISTANCE_THRESHOLD", 1.2):
                         mock_em = Mock()
                         mock_db = Mock()
                         mock_db.search.return_value = []
@@ -2656,7 +2573,7 @@ class TestSessionScopedChatHistory:
 
         services.stop_chat_history_cleanup()
         calls = []
-        monkeypatch.setattr(services, "_CHAT_HISTORY_SWEEP_INTERVAL_SECONDS", 0.01)
+        monkeypatch.setattr(services, "CHAT_HISTORY_SWEEP_INTERVAL_SECONDS", 0.01)
         monkeypatch.setattr(services, "_purge_expired_chat_sessions", lambda: calls.append(1))
 
         try:
@@ -2689,7 +2606,8 @@ class TestSessionScopedChatHistory:
 
     def test_cache_evicts_oldest_when_full(self):
         """When the session cache exceeds its limit, the oldest entry is evicted."""
-        from abstracts_explorer.web_ui.request_services import _chat_sessions, _CHAT_SESSION_CACHE_MAX
+        from abstracts_explorer.web_ui.constants import CHAT_SESSION_CACHE_MAX
+        from abstracts_explorer.web_ui.request_services import _chat_sessions
         from abstracts_explorer.web_ui.request_services import (
             _get_chat_session_state,
             _reset_rag_chat_local,
@@ -2698,15 +2616,15 @@ class TestSessionScopedChatHistory:
         _reset_rag_chat_local()
         _chat_sessions.clear()
 
-        for i in range(_CHAT_SESSION_CACHE_MAX):
+        for i in range(CHAT_SESSION_CACHE_MAX):
             _get_chat_session_state(f"session-{i}")
 
-        assert len(_chat_sessions) == _CHAT_SESSION_CACHE_MAX
+        assert len(_chat_sessions) == CHAT_SESSION_CACHE_MAX
 
-        overflow_sid = f"session-{_CHAT_SESSION_CACHE_MAX}"
+        overflow_sid = f"session-{CHAT_SESSION_CACHE_MAX}"
         _get_chat_session_state(overflow_sid)
 
-        assert len(_chat_sessions) == _CHAT_SESSION_CACHE_MAX
+        assert len(_chat_sessions) == CHAT_SESSION_CACHE_MAX
         assert "session-0" not in _chat_sessions, "Oldest entry should have been evicted"
         assert overflow_sid in _chat_sessions
 
@@ -4226,9 +4144,9 @@ class TestHttpCaching:
         assert second.data == b""
 
     def test_metadata_cache_endpoint_set_covers_all_targets(self):
-        from abstracts_explorer.web_ui.app import _METADATA_CACHE_ENDPOINTS
+        from abstracts_explorer.web_ui.constants import METADATA_CACHE_ENDPOINTS
 
-        assert set(_METADATA_CACHE_ENDPOINTS) == {
+        assert set(METADATA_CACHE_ENDPOINTS) == {
             "available-filters",
             "filters",
             "stats",

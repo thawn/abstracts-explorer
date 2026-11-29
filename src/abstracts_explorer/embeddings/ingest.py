@@ -9,7 +9,8 @@ from typing import Any, Callable, Optional
 import numpy as np
 
 from abstracts_explorer.db import DatabaseManager
-from abstracts_explorer.embeddings.batching import EMBED_BATCH_SIZE, EMBEDDING_FETCH_BATCH_SIZE, iter_batches
+from abstracts_explorer.embeddings.batching import iter_batches
+from abstracts_explorer.embeddings.constants import EMBED_BATCH_SIZE, EMBEDDING_FETCH_BATCH_SIZE
 from abstracts_explorer.embeddings.errors import translate_errors
 from abstracts_explorer.embeddings.hashing import hash_text
 from abstracts_explorer.utils.disk_utils import ensure_free_space

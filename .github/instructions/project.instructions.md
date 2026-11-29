@@ -33,6 +33,15 @@ Do not use `pip install -e ...` or bare `pytest`. `uv.lock` and
 - No comments unless requested.
 - Module-level constants in uppercase.
 
+### Constants
+
+- Reusable package constants live in the nearest `constants.py`; root
+  `constants.py` is only for cross-package primitives.
+- Use `UPPER_SNAKE_CASE`; `_UPPER_SNAKE_CASE` is module-private and must not
+  be imported across modules. Do not create `_X = X` aliases.
+- See [the constants conventions](../../docs/contributing.md#constants) for naming,
+  unit suffixes, and what stays module-local.
+
 ```python
 def example(param: str, count: int = 10) -> bool:
     """

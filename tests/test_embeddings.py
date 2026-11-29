@@ -20,7 +20,7 @@ from abstracts_explorer.embeddings import (
     hash_text,
     is_content_hash,
 )
-from abstracts_explorer.embeddings.batching import EMBEDDING_FETCH_BATCH_SIZE, MAX_QUERY_RESULTS
+from abstracts_explorer.embeddings.constants import EMBEDDING_FETCH_BATCH_SIZE, MAX_QUERY_RESULTS
 from abstracts_explorer.embeddings.tokens import count_tokens as _count_tokens
 from tests.conftest import set_test_db
 from tests.helpers import FakeTime

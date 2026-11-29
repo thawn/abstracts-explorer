@@ -2,7 +2,7 @@
 
 from typing import Any
 
-MAX_UNTRUSTED_CHARS = 6000
+from abstracts_explorer.evaluation.constants import MAX_UNTRUSTED_CHARS
 
 
 def escape_untrusted(text: Any, max_length: int = MAX_UNTRUSTED_CHARS) -> str:
@@ -94,7 +94,7 @@ def format_followup_generation_prompt(
     )
 
 
-_QA_GENERATION_SYSTEM_PROMPT = """\
+QA_GENERATION_SYSTEM_PROMPT = """\
 You are an expert evaluation dataset creator for a conference paper search and \
 analysis system.  The system allows users to search papers, analyze research \
 topics, track topic evolution, and visualize clusters.
@@ -159,7 +159,7 @@ Return ONLY the JSON array, no other text.
 """
 
 
-_JUDGE_SYSTEM_PROMPT = """\
+JUDGE_SYSTEM_PROMPT = """\
 You are an impartial judge evaluating the quality of an AI assistant's answer \
 about conference papers.  Compare the actual answer to the expected reference \
 answer.

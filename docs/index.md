@@ -108,6 +108,7 @@ api/mcp
 api/mcp_tools
 api/web_api
 api/export
+api/keywords
 api/paper_utils
 api/orcid
 api/db_models

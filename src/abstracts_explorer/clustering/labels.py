@@ -6,9 +6,7 @@ import json
 import re
 from typing import Any, Tuple
 
-LABEL_SEPARATOR = "\u241f"
-MAX_LABEL_CHARS = 120
-MAX_DESCRIPTION_CHARS = 240
+from abstracts_explorer.clustering.constants import LABEL_SEPARATOR, MAX_DESCRIPTION_CHARS, MAX_LABEL_CHARS
 
 _LABEL_KEYS = ("label", "topic_label", "short_label")
 _DESCRIPTION_KEYS = ("description", "summary", "sentence")

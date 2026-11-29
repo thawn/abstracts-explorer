@@ -22,9 +22,9 @@ from typing import Dict
 
 from filelock import ReadWriteLock, Timeout
 
-logger = logging.getLogger(__name__)
+from abstracts_explorer.embeddings.constants import LOCK_FILENAME
 
-LOCK_FILENAME = ".chroma.lock"
+logger = logging.getLogger(__name__)
 
 
 class LocalChromaInUseError(RuntimeError):

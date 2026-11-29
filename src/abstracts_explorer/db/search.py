@@ -9,6 +9,7 @@ import math
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence
 
+from abstracts_explorer.db.constants import RESULT_OVERFETCH
 from abstracts_explorer.db.errors import DatabaseError
 from abstracts_explorer.db.filters import PaperFilters, _filter_has_key
 from abstracts_explorer.db.papers import PapersMixin
@@ -17,10 +18,6 @@ if TYPE_CHECKING:
     from abstracts_explorer.embeddings.query import QueryEmbedding
 
 PaperMatch = tuple[str, float]
-
-# Extra semantic matches hydrated per result limit so grouping duplicate
-# presentations can still fill the requested number of papers.
-RESULT_OVERFETCH = 1.5
 
 
 @dataclass

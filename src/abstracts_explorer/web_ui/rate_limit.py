@@ -10,8 +10,7 @@ from typing import Optional, Tuple
 from abstracts_explorer.config import get_config
 from abstracts_explorer.rate_limiter import TokenBucketRateLimiter
 from abstracts_explorer.web_ui.api_utils import ApiError
-
-_MAX_CLIENTS = 4096
+from abstracts_explorer.web_ui.constants import RATE_LIMIT_MAX_CLIENTS
 
 _client_limiter: Optional["ClientRateLimiter"] = None
 _client_limiter_lock = threading.Lock()
@@ -50,7 +49,7 @@ class ClientRateLimiter:
         Maximum number of client buckets retained in memory.
     """
 
-    def __init__(self, requests_per_minute: int, max_clients: int = _MAX_CLIENTS) -> None:
+    def __init__(self, requests_per_minute: int, max_clients: int = RATE_LIMIT_MAX_CLIENTS) -> None:
         self._requests_per_minute = requests_per_minute
         self._max_clients = max_clients
         self._buckets: "OrderedDict[str, Tuple[TokenBucketRateLimiter, float]]" = OrderedDict()

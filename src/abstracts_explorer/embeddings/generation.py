@@ -6,11 +6,10 @@ import logging
 from collections.abc import Sequence
 from typing import Any, Optional
 
+from abstracts_explorer.embeddings.constants import CONTEXT_RETRY_SHRINK, MAX_CONTEXT_RETRIES
 from abstracts_explorer.embeddings.errors import EmbeddingsError
 from abstracts_explorer.profiling import profile_span
 from abstracts_explorer.embeddings.tokens import (
-    _CONTEXT_RETRY_SHRINK,
-    _MAX_CONTEXT_RETRIES,
     context_length_limit_from_error,
     count_tokens,
     is_context_length_error,
@@ -117,7 +116,7 @@ class GenerationMixin:
         if current_tokens is None:
             return current_text[: max(1, len(current_text) // 2)]
 
-        target = max(1, int(current_tokens * _CONTEXT_RETRY_SHRINK))
+        target = max(1, int(current_tokens * CONTEXT_RETRY_SHRINK))
         parsed_limit = context_length_limit_from_error(error)
         if parsed_limit is not None:
             target = min(target, max(1, parsed_limit - token_margin(parsed_limit)))
@@ -179,7 +178,7 @@ class GenerationMixin:
             except EmbeddingsError:
                 raise
             except Exception as e:
-                if not is_context_length_error(e) or attempt >= _MAX_CONTEXT_RETRIES:
+                if not is_context_length_error(e) or attempt >= MAX_CONTEXT_RETRIES:
                     raise EmbeddingsError(f"Failed to generate embedding via OpenAI API: {str(e)}") from e
 
                 prepared_text = self._shrink_embedding_input(text, prepared_text, e)
@@ -188,7 +187,7 @@ class GenerationMixin:
                     "Embedding input exceeded the model context window; retrying with a shorter input "
                     "(attempt %d/%d)",
                     attempt,
-                    _MAX_CONTEXT_RETRIES,
+                    MAX_CONTEXT_RETRIES,
                 )
 
     def generate_query_embedding(self, text: str) -> list[float]:

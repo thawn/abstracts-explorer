@@ -28,6 +28,8 @@ Complete API documentation for Abstracts Explorer.
 ## Utilities
 
 - [Export Module](export.md) — paper export (ZIP, Markdown)
+- [Keywords Module](keywords.md) — keyword extraction, aggregation, and
+  generation
 - [Paper Utilities](paper_utils.md) — paper formatting helpers
 - [ORCID Module](orcid.md) — public ORCID record lookup and search-term
   suggestions

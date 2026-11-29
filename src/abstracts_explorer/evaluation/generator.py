@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 from abstracts_explorer.evaluation.errors import EvaluationError
 from abstracts_explorer.evaluation.formatting import _parse_json_array
 from abstracts_explorer.evaluation.prompts import (
-    _QA_GENERATION_SYSTEM_PROMPT,
+    QA_GENERATION_SYSTEM_PROMPT,
     format_followup_generation_prompt,
     format_qa_generation_user_prompt,
 )
@@ -130,7 +130,7 @@ class GeneratorMixin:
                 raw = chat_completion_text(
                     client=self.openai_client,
                     model=self.model,
-                    system_prompt=_QA_GENERATION_SYSTEM_PROMPT,
+                    system_prompt=QA_GENERATION_SYSTEM_PROMPT,
                     user_prompt=user_prompt,
                     temperature=0.7,
                     max_tokens=2000,
@@ -186,7 +186,7 @@ class GeneratorMixin:
                         fu_raw = chat_completion_text(
                             client=self.openai_client,
                             model=self.model,
-                            system_prompt=_QA_GENERATION_SYSTEM_PROMPT,
+                            system_prompt=QA_GENERATION_SYSTEM_PROMPT,
                             user_prompt=followup_prompt,
                             temperature=0.7,
                             max_tokens=2000,

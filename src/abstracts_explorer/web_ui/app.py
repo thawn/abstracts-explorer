@@ -32,7 +32,7 @@ from abstracts_explorer.clustering import (
 )
 from abstracts_explorer.embeddings import QueryEmbedding
 from abstracts_explorer.export import export_papers_to_zip
-from abstracts_explorer.paper_utils import extract_top_keywords, top_keywords_from_papers
+from abstracts_explorer.keywords import extract_top_keywords, top_keywords_from_papers
 from abstracts_explorer.profiling import profile_span
 from abstracts_explorer.web_ui import request_services as services
 from abstracts_explorer.web_ui.api_utils import (
@@ -53,7 +53,7 @@ from abstracts_explorer.web_ui.api_utils import (
     get_str_list_param,
 )
 from abstracts_explorer.web_ui.constants import (
-    DEFAULT_DISTANCE_THRESHOLD,
+    DEFAULT_SEARCH_DISTANCE_THRESHOLD,
     ERROR_INTERNAL,
     ERROR_METHOD_NOT_ALLOWED,
     ERROR_NOT_FOUND,
@@ -70,13 +70,11 @@ from abstracts_explorer.web_ui.constants import (
     MAX_FILTER_ITEMS,
     MAX_LOCATION_LENGTH,
     MAX_PAPER_UID_LENGTH,
-    MAX_PRIORITY_ENTRIES,
     MAX_QUERY_LENGTH,
     MAX_SEARCH_TERM_LENGTH,
     MAX_TRANSCRIPT_CHARS,
     MAX_TRANSCRIPT_MESSAGES,
     MAX_YEAR,
-    METADATA_CACHE_ENDPOINTS,
     METADATA_CACHE_PATHS,
     METADATA_CACHE_TTL_SECONDS,
     MIN_YEAR,
@@ -93,22 +91,6 @@ except ImportError:
     from abstracts_explorer import __version__
 
 logger = logging.getLogger(__name__)
-
-# Backwards-compatible module aliases for the shared caps and cache paths.
-_MAX_FILTER_ITEMS = MAX_FILTER_ITEMS
-_MAX_QUERY_LENGTH = MAX_QUERY_LENGTH
-_MAX_CHAT_MESSAGE_LENGTH = MAX_CHAT_MESSAGE_LENGTH
-_MAX_PRIORITY_ENTRIES = MAX_PRIORITY_ENTRIES
-_MAX_SEARCH_TERM_LENGTH = MAX_SEARCH_TERM_LENGTH
-_MAX_TRANSCRIPT_MESSAGES = MAX_TRANSCRIPT_MESSAGES
-_MAX_TRANSCRIPT_CHARS = MAX_TRANSCRIPT_CHARS
-_MAX_CLUSTER_RESULTS = MAX_CLUSTER_RESULTS
-_MAX_DISTANCE = MAX_DISTANCE
-_EXPORT_SORT_ORDERS = EXPORT_SORT_ORDERS
-_GZIP_MIN_BYTES = GZIP_MIN_BYTES
-_METADATA_CACHE_TTL_SECONDS = METADATA_CACHE_TTL_SECONDS
-_METADATA_CACHE_ENDPOINTS = METADATA_CACHE_ENDPOINTS
-_METADATA_CACHE_PATHS = METADATA_CACHE_PATHS
 
 
 def _client_id() -> str:
@@ -218,7 +200,7 @@ def _apply_cache_policy(response: Response) -> Response:
     """Apply per-route ``Cache-Control`` and conditional-request handling."""
     is_metadata_get = (
         request.method == "GET"
-        and request.path in _METADATA_CACHE_PATHS
+        and request.path in METADATA_CACHE_PATHS
         and response.status_code == 200
         and _is_json_response(response)
     )
@@ -226,7 +208,7 @@ def _apply_cache_policy(response: Response) -> Response:
         response.headers["Cache-Control"] = "no-store"
         return response
 
-    response.headers["Cache-Control"] = f"public, max-age={_METADATA_CACHE_TTL_SECONDS}"
+    response.headers["Cache-Control"] = f"public, max-age={METADATA_CACHE_TTL_SECONDS}"
     response.add_etag()
     return cast(Response, response.make_conditional(request))
 
@@ -244,7 +226,7 @@ def _maybe_gzip_json(response: Response) -> Response:
     if response.headers.get("Content-Encoding"):
         return response
     data = response.get_data()
-    if len(data) < _GZIP_MIN_BYTES:
+    if len(data) < GZIP_MIN_BYTES:
         return response
 
     response.vary.add("Accept-Encoding")
@@ -476,7 +458,7 @@ def stats():
     locations = get_str_list_param(
         request,
         "locations",
-        max_items=_MAX_FILTER_ITEMS,
+        max_items=MAX_FILTER_ITEMS,
         max_item_length=MAX_LOCATION_LENGTH,
     )
 
@@ -560,7 +542,7 @@ def get_sessions():
     locations = get_str_list_param(
         request,
         "locations",
-        max_items=_MAX_FILTER_ITEMS,
+        max_items=MAX_FILTER_ITEMS,
         max_item_length=MAX_LOCATION_LENGTH,
     )
     location = locations[0] if len(locations) == 1 else None
@@ -614,7 +596,7 @@ def get_available_filters() -> Response:
             "default_conference": default_result["conference"],
             "default_year": default_result["year"],
             "default_conference_error": default_result["error"],
-            "default_distance_threshold": DEFAULT_DISTANCE_THRESHOLD,
+            "default_distance_threshold": DEFAULT_SEARCH_DISTANCE_THRESHOLD,
         }
     )
 
@@ -639,24 +621,24 @@ def search():
         Search results with papers
     """
     data = get_json_object()
-    query = coerce_text(data.get("query"), "query", _MAX_QUERY_LENGTH)
+    query = coerce_text(data.get("query"), "query", MAX_QUERY_LENGTH)
     use_embeddings = coerce_bool(data.get("use_embeddings"), "use_embeddings")
     limit = coerce_limit(data.get("limit", 10))
-    sessions = coerce_str_list(data.get("sessions", []), "sessions", max_items=_MAX_FILTER_ITEMS)
-    years = coerce_year_list(data.get("years", []), "years", max_items=_MAX_FILTER_ITEMS)
-    conferences = coerce_str_list(data.get("conferences", []), "conferences", max_items=_MAX_FILTER_ITEMS)
+    sessions = coerce_str_list(data.get("sessions", []), "sessions", max_items=MAX_FILTER_ITEMS)
+    years = coerce_year_list(data.get("years", []), "years", max_items=MAX_FILTER_ITEMS)
+    conferences = coerce_str_list(data.get("conferences", []), "conferences", max_items=MAX_FILTER_ITEMS)
     locations = coerce_str_list(
         data.get("locations", []),
         "locations",
-        max_items=_MAX_FILTER_ITEMS,
+        max_items=MAX_FILTER_ITEMS,
         max_item_length=MAX_LOCATION_LENGTH,
     )
     distance_threshold = coerce_number(
         data.get("distance_threshold"),
         "distance_threshold",
-        default=DEFAULT_DISTANCE_THRESHOLD,
+        default=DEFAULT_SEARCH_DISTANCE_THRESHOLD,
         minimum=0.0,
-        maximum=_MAX_DISTANCE,
+        maximum=MAX_DISTANCE,
     )
 
     if not query.strip():
@@ -775,7 +757,7 @@ def chat():
     """
     config = services.get_config()  # Get config lazily
     data = get_json_object()
-    message = coerce_text(data.get("message"), "message", _MAX_CHAT_MESSAGE_LENGTH)
+    message = coerce_text(data.get("message"), "message", MAX_CHAT_MESSAGE_LENGTH)
     n_papers = coerce_limit(
         data.get("n_papers", config.max_context_papers),
         default=config.max_context_papers,
@@ -785,9 +767,9 @@ def chat():
     paper_priorities = coerce_paper_priorities(data.get("paper_priorities"), "paper_priorities")
 
     # Get filters
-    sessions = coerce_str_list(data.get("sessions", []), "sessions", max_items=_MAX_FILTER_ITEMS)
-    years = coerce_year_list(data.get("years", []), "years", max_items=_MAX_FILTER_ITEMS)
-    conferences = coerce_str_list(data.get("conferences", []), "conferences", max_items=_MAX_FILTER_ITEMS)
+    sessions = coerce_str_list(data.get("sessions", []), "sessions", max_items=MAX_FILTER_ITEMS)
+    years = coerce_year_list(data.get("years", []), "years", max_items=MAX_FILTER_ITEMS)
+    conferences = coerce_str_list(data.get("conferences", []), "conferences", max_items=MAX_FILTER_ITEMS)
 
     if not message.strip():
         raise ApiError("Message is required", 400)
@@ -879,13 +861,13 @@ def get_cached_clusters():
     """
     data = get_query_or_json_object(list_keys={"conferences", "years", "locations"})
 
-    conferences = coerce_str_list(data.get("conferences"), "conferences", max_items=_MAX_FILTER_ITEMS) or None
-    years = coerce_year_list(data.get("years"), "years", max_items=_MAX_FILTER_ITEMS) or None
+    conferences = coerce_str_list(data.get("conferences"), "conferences", max_items=MAX_FILTER_ITEMS) or None
+    years = coerce_year_list(data.get("years"), "years", max_items=MAX_FILTER_ITEMS) or None
     locations = (
         coerce_str_list(
             data.get("locations"),
             "locations",
-            max_items=_MAX_FILTER_ITEMS,
+            max_items=MAX_FILTER_ITEMS,
             max_item_length=MAX_LOCATION_LENGTH,
         )
         or None
@@ -1006,15 +988,15 @@ def search_custom_cluster():
     if not data.get("query"):
         raise ApiError("Missing required field: query", 400)
 
-    query = coerce_text(data["query"], "query", _MAX_QUERY_LENGTH)
+    query = coerce_text(data["query"], "query", MAX_QUERY_LENGTH)
     if not query.strip():
         raise ApiError("Missing required field: query", 400)
     distance_threshold = coerce_number(
         data.get("distance"),
         "distance",
-        default=DEFAULT_DISTANCE_THRESHOLD,
+        default=DEFAULT_SEARCH_DISTANCE_THRESHOLD,
         minimum=0.0,
-        maximum=_MAX_DISTANCE,
+        maximum=MAX_DISTANCE,
     )
     conference_value = coerce_text(data.get("conference"), "conference", max_length=MAX_CONFERENCE_LENGTH).strip()
     year_value = data.get("year")
@@ -1022,7 +1004,7 @@ def search_custom_cluster():
         coerce_str_list(
             data.get("locations"),
             "locations",
-            max_items=_MAX_FILTER_ITEMS,
+            max_items=MAX_FILTER_ITEMS,
             max_item_length=MAX_LOCATION_LENGTH,
         )
         or None
@@ -1056,7 +1038,7 @@ def search_custom_cluster():
         conferences=[conference],
         years=[year],
         locations=locations,
-        limit=_MAX_CLUSTER_RESULTS,
+        limit=MAX_CLUSTER_RESULTS,
     )
     papers = [{"uid": uid, "distance": distance} for uid, distance in matches]
     return jsonify(
@@ -1096,16 +1078,16 @@ def topic_evolution():
     if not data.get("topic_keywords"):
         raise ApiError("Missing required field: topic_keywords", 400)
 
-    topic_keywords = coerce_text(data["topic_keywords"], "topic_keywords", _MAX_QUERY_LENGTH)
+    topic_keywords = coerce_text(data["topic_keywords"], "topic_keywords", MAX_QUERY_LENGTH)
     if not topic_keywords.strip():
         raise ApiError("Missing required field: topic_keywords", 400)
-    conferences = coerce_str_list(data.get("conferences"), "conferences", max_items=_MAX_FILTER_ITEMS) or None
+    conferences = coerce_str_list(data.get("conferences"), "conferences", max_items=MAX_FILTER_ITEMS) or None
     distance_threshold = coerce_number(
         data.get("distance_threshold"),
         "distance_threshold",
-        default=DEFAULT_DISTANCE_THRESHOLD,
+        default=DEFAULT_SEARCH_DISTANCE_THRESHOLD,
         minimum=0.0,
-        maximum=_MAX_DISTANCE,
+        maximum=MAX_DISTANCE,
     )
 
     from abstracts_explorer.mcp.errors import ToolError
@@ -1181,7 +1163,7 @@ def export_interesting_papers():
     )
     priorities = coerce_paper_priorities(data.get("priorities"), "priorities")
     sort_order = coerce_text(data.get("sort_order"), "sort_order", 50, default="search-rating-poster")
-    if sort_order not in _EXPORT_SORT_ORDERS:
+    if sort_order not in EXPORT_SORT_ORDERS:
         raise ApiError("Invalid sort_order", 400)
 
     if not paper_ids:
@@ -1206,7 +1188,7 @@ def export_interesting_papers():
         paper["searchTerm"] = coerce_text(
             priority_data.get("searchTerm", "Unknown"),
             "searchTerm",
-            _MAX_SEARCH_TERM_LENGTH,
+            MAX_SEARCH_TERM_LENGTH,
             default="Unknown",
         )
         papers.append(paper)
@@ -1294,16 +1276,16 @@ def donate_chat():
     rating = coerce_rating(rating_value)
     if not isinstance(transcript, list):
         raise ApiError("transcript must be a list", 400)
-    if len(transcript) > _MAX_TRANSCRIPT_MESSAGES:
-        raise ApiError(f"transcript must contain at most {_MAX_TRANSCRIPT_MESSAGES} messages", 400)
+    if len(transcript) > MAX_TRANSCRIPT_MESSAGES:
+        raise ApiError(f"transcript must contain at most {MAX_TRANSCRIPT_MESSAGES} messages", 400)
     total_chars = 0
     for message in transcript:
         if not isinstance(message, dict):
             raise ApiError("transcript entries must be objects", 400)
         text = message.get("text", "")
         total_chars += len(str(text))
-    if total_chars > _MAX_TRANSCRIPT_CHARS:
-        raise ApiError(f"transcript must contain at most {_MAX_TRANSCRIPT_CHARS} characters", 400)
+    if total_chars > MAX_TRANSCRIPT_CHARS:
+        raise ApiError(f"transcript must contain at most {MAX_TRANSCRIPT_CHARS} characters", 400)
 
     enforce_client_rate_limit(_client_id())
     database = services.get_database()

@@ -18,13 +18,15 @@ from flask import Flask, Response, g, request
 
 from abstracts_explorer.config import get_config
 from abstracts_explorer.profiling.spans import ProfilingSession
+from abstracts_explorer.web_ui.constants import (
+    PROFILING_EXTENSION_KEY,
+    PROFILING_SKIP_PATHS,
+    PROFILING_SKIP_PREFIXES,
+)
 
 logger = logging.getLogger(__name__)
 
-_EXTENSION_KEY = "abstracts_profiling"
 _SESSION: Optional[ProfilingSession] = None
-_SKIP_PREFIXES = ("/static/",)
-_SKIP_PATHS = {"/health", "/favicon.ico"}
 
 
 def _truthy(value: Optional[str]) -> bool:
@@ -61,19 +63,19 @@ def init_profiling(app: Flask) -> Optional[ProfilingSession]:
 
     if not _truthy(os.environ.get("WEB_PROFILE")):
         return None
-    if _EXTENSION_KEY in app.extensions:
+    if PROFILING_EXTENSION_KEY in app.extensions:
         return _SESSION
 
     session = ProfilingSession(_resolve_output_path())
     session.attach()
     _SESSION = session
-    app.extensions[_EXTENSION_KEY] = session
+    app.extensions[PROFILING_EXTENSION_KEY] = session
     atexit.register(session.detach)
     logger.info("Web request profiling enabled; writing to %s", session.output_path)
 
     @app.before_request
     def _profiling_before_request() -> None:
-        if request.path in _SKIP_PATHS or request.path.startswith(_SKIP_PREFIXES):
+        if request.path in PROFILING_SKIP_PATHS or request.path.startswith(PROFILING_SKIP_PREFIXES):
             return
         g._abstracts_profile = session.start_request(
             method=request.method,

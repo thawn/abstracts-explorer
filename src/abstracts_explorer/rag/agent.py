@@ -32,6 +32,7 @@ from pydantic_ai.run import AgentRunResultEvent
 from abstracts_explorer.config import get_config
 from abstracts_explorer.rate_limiter import CooldownAwareTransport, RateLimitedTransport
 from abstracts_explorer.rag.citations import PaperCitationRegistry
+from abstracts_explorer.rag.constants import SLOW_QUERY_WARNING_SECONDS
 from abstracts_explorer.rag.guard import GuardDecision, InputGuard
 from abstracts_explorer.rag.tool_context import RAGToolContext
 from abstracts_explorer.rag.errors import RAGError
@@ -110,8 +111,6 @@ def _coerce_query_options(
 
 
 logger = logging.getLogger(__name__)
-
-_SLOW_QUERY_WARNING_SECONDS = 120.0
 
 _TOOL_EXECUTOR_LOCK = threading.Lock()
 _TOOL_EXECUTOR: Optional[ThreadPoolExecutor] = None
@@ -433,11 +432,11 @@ class AgentMixin:
                 return self._query(question, opts)
         finally:
             elapsed = time.monotonic() - started
-            if elapsed > _SLOW_QUERY_WARNING_SECONDS:
+            if elapsed > SLOW_QUERY_WARNING_SECONDS:
                 logger.warning(
                     "RAG query took %.1fs (slow-query warning threshold %.0fs)",
                     elapsed,
-                    _SLOW_QUERY_WARNING_SECONDS,
+                    SLOW_QUERY_WARNING_SECONDS,
                 )
 
     def _query(self, question: str, options: RAGQueryOptions) -> Dict[str, Any]:
@@ -487,11 +486,11 @@ class AgentMixin:
                 yield from self._query_stream(question, opts)
         finally:
             elapsed = time.monotonic() - started
-            if elapsed > _SLOW_QUERY_WARNING_SECONDS:
+            if elapsed > SLOW_QUERY_WARNING_SECONDS:
                 logger.warning(
                     "RAG streaming query took %.1fs (slow-query warning threshold %.0fs)",
                     elapsed,
-                    _SLOW_QUERY_WARNING_SECONDS,
+                    SLOW_QUERY_WARNING_SECONDS,
                 )
 
     def _prepare_query(

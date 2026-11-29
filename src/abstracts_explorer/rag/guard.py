@@ -20,14 +20,9 @@ from typing import Any, Dict, Optional
 import httpx2
 
 from abstracts_explorer.config import get_config
+from abstracts_explorer.rag.constants import DEFAULT_REFUSAL_MESSAGE, GUARD_WARNING_INTERVAL_SECONDS
 
 logger = logging.getLogger(__name__)
-
-DEFAULT_REFUSAL_MESSAGE = (
-    "I’m here to help with questions about the conference abstracts, papers, "
-    "topics, and recommendations. I can’t help with that request. Please ask "
-    "about the conference data instead."
-)
 
 _SCOPE_QUESTIONS: Dict[str, Any] = {
     "scope": {
@@ -62,7 +57,6 @@ _SCOPE_QUESTIONS: Dict[str, Any] = {
     },
 }
 
-_WARNING_INTERVAL_SECONDS = 60.0
 _warning_lock = threading.Lock()
 _last_warning_at = 0.0
 
@@ -239,7 +233,7 @@ def _log_unavailable(exc: Exception) -> None:
     global _last_warning_at
     now = time.monotonic()
     with _warning_lock:
-        if now - _last_warning_at < _WARNING_INTERVAL_SECONDS:
+        if now - _last_warning_at < GUARD_WARNING_INTERVAL_SECONDS:
             return
         _last_warning_at = now
     logger.warning("Chat input guard unavailable; continuing without guard (fail-open): %s", exc)

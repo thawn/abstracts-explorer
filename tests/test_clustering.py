@@ -20,6 +20,7 @@ from abstracts_explorer.clustering import (
     ClusteringError,
     clustering_params_for,
 )
+from abstracts_explorer.clustering.constants import LABEL_SEPARATOR
 from abstracts_explorer.clustering.hierarchy_levels import (
     build_level_mapping_from_tree,
     build_level_mappings_from_tree,
@@ -28,7 +29,6 @@ from abstracts_explorer.clustering.hierarchy_levels import (
     level_parent_labels,
 )
 from abstracts_explorer.clustering.labels import (
-    LABEL_SEPARATOR,
     combine_label_description,
     parse_llm_label_response,
     split_label_description,

@@ -24,6 +24,7 @@ from abstracts_explorer.web_ui.constants import (
     ERROR_UPSTREAM_RATE_LIMITED,
     ERROR_UPSTREAM_TIMEOUT,
     ERROR_UPSTREAM_UNAVAILABLE,
+    GENERIC_ERROR_MESSAGE,
     MAX_CONFERENCE_LENGTH,
     MAX_PRIORITY_ENTRIES,
     MAX_RATING,
@@ -31,6 +32,8 @@ from abstracts_explorer.web_ui.constants import (
     MAX_YEAR,
     MIN_RATING,
     MIN_YEAR,
+    TIMEOUT_ERROR_MESSAGE,
+    UNAVAILABLE_ERROR_MESSAGE,
     error_code_or_default,
 )
 
@@ -38,13 +41,6 @@ logger = logging.getLogger(__name__)
 
 P = ParamSpec("P")
 R = TypeVar("R")
-
-_TIMEOUT_ERROR_MESSAGE = (
-    "The AI service took too long to respond. Please try again. "
-    "If this keeps happening, try a shorter question or fewer papers."
-)
-_UNAVAILABLE_ERROR_MESSAGE = "The AI service is temporarily unavailable. Please try again in a moment."
-_GENERIC_ERROR_MESSAGE = "Something went wrong while processing your request. Please try again."
 
 
 def _format_seconds(value: float) -> str:
@@ -93,10 +89,10 @@ def _timeout_message() -> str:
     cooldown, attempts, _ = _rate_limit_details()
     last = get_last_rate_limit(max_age=max(60.0, cooldown * attempts))
     if last is None:
-        return _TIMEOUT_ERROR_MESSAGE
+        return TIMEOUT_ERROR_MESSAGE
     delay, _ = last
     return (
-        f"{_TIMEOUT_ERROR_MESSAGE} The AI backend was rate-limiting requests just before "
+        f"{TIMEOUT_ERROR_MESSAGE} The AI backend was rate-limiting requests just before "
         f"the timeout (HTTP 429, backoff {_format_seconds(delay)}, up to {attempts} attempts), "
         "which likely caused the delay."
     )
@@ -153,8 +149,8 @@ def _backend_error_response(
     if is_llm_timeout(exc):
         return error_response(_timeout_message(), 504, ERROR_UPSTREAM_TIMEOUT)
     if is_llm_connection_error(exc):
-        return error_response(_UNAVAILABLE_ERROR_MESSAGE, 503, ERROR_UPSTREAM_UNAVAILABLE)
-    return error_response(error_message or _GENERIC_ERROR_MESSAGE, 500, ERROR_INTERNAL)
+        return error_response(UNAVAILABLE_ERROR_MESSAGE, 503, ERROR_UPSTREAM_UNAVAILABLE)
+    return error_response(error_message or GENERIC_ERROR_MESSAGE, 500, ERROR_INTERNAL)
 
 
 class ApiError(Exception):

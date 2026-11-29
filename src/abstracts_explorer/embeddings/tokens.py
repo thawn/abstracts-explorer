@@ -6,17 +6,14 @@ import logging
 from functools import lru_cache
 from typing import Any, Optional
 
-logger = logging.getLogger(__name__)
+from abstracts_explorer.embeddings.constants import CHAR_FALLBACK_RATIO, TOKEN_SAFETY_MARGIN_RATIO
 
-_TOKEN_SAFETY_MARGIN_RATIO = 0.1
-_CHAR_FALLBACK_RATIO = 2
-_MAX_CONTEXT_RETRIES = 3
-_CONTEXT_RETRY_SHRINK = 0.75
+logger = logging.getLogger(__name__)
 
 
 def token_margin(limit: int) -> int:
     """Return the safety margin applied to a token limit."""
-    return max(1, int(limit * _TOKEN_SAFETY_MARGIN_RATIO))
+    return max(1, int(limit * TOKEN_SAFETY_MARGIN_RATIO))
 
 
 @lru_cache(maxsize=1)
@@ -62,7 +59,7 @@ def truncate_with_counts(text: str, max_tokens: int) -> tuple[str, Optional[int]
 
     encoding = _get_token_encoding()
     if encoding is None:
-        return text[: max_tokens * _CHAR_FALLBACK_RATIO], None, None
+        return text[: max_tokens * CHAR_FALLBACK_RATIO], None, None
 
     tokens = encoding.encode(text)
     original_count = len(tokens)

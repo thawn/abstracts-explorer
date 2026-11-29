@@ -22,6 +22,7 @@ from abstracts_explorer.db_models import (
 from abstracts_explorer.metadata_cache import MetadataCache
 
 
+from abstracts_explorer.db.constants import MIN_SQLITE_VERSION
 from abstracts_explorer.db.errors import DatabaseError
 from abstracts_explorer.utils.read_only import ReadOnlyError
 
@@ -31,9 +32,6 @@ _SCHEMA_READY_URLS: set[str] = set()
 _SCHEMA_LOCK = threading.Lock()
 _SCHEMA_CREATE_LOCK = threading.Lock()
 _METADATA_CACHE = MetadataCache()
-
-# SQLite 3.32.0 raised the default SQLITE_MAX_VARIABLE_NUMBER from 999 to 32766.
-MIN_SQLITE_VERSION = (3, 32, 0)
 
 
 def _require_supported_sqlite() -> None:

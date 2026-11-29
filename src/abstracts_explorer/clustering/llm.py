@@ -10,15 +10,16 @@ import logging
 import time
 from typing import Any, Optional
 
+from abstracts_explorer.clustering.constants import (
+    DEFAULT_LABEL_MAX_TOKENS,
+    MAX_LABEL_MAX_TOKENS,
+    MAX_RATE_LIMIT_RETRIES,
+)
 from abstracts_explorer.config import get_config
 from abstracts_explorer.llm_utils import chat_completion_text
 from abstracts_explorer.rate_limiter import get_global_cooldown
 
 logger = logging.getLogger(__name__)
-
-DEFAULT_LABEL_MAX_TOKENS = 600
-MAX_LABEL_MAX_TOKENS = 2400
-MAX_RATE_LIMIT_RETRIES = 2
 
 
 def _status_code(error: Exception) -> Optional[int]:

@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.interesting_papers.constants import ABSTRACT_SNIPPET_LENGTH, MAX_SUMMARY_PAPERS
 from abstracts_explorer.interesting_papers.loading import _as_int, load_interesting_papers
-from abstracts_explorer.paper_utils import extract_top_keywords, top_keywords_from_papers
+from abstracts_explorer.keywords import extract_top_keywords, top_keywords_from_papers
 from abstracts_explorer.utils.paper_presentation import truncate_abstract
 
 logger = logging.getLogger(__name__)
