@@ -569,6 +569,16 @@ class TestConferenceURLRoute:
         mock_db.ping.assert_called_once()
         mock_db.get_paper_count.assert_not_called()
 
+    def test_health_does_not_run_schema_migrations_when_ready(self, client, test_db):
+        """Health probes must not trigger Alembic migrations once the schema is ready."""
+        import abstracts_explorer.db.migrations as migrations_module
+
+        with patch.object(migrations_module, "run_migrations") as run_migrations:
+            response = client.get("/health")
+
+        assert response.status_code == 200
+        run_migrations.assert_not_called()
+
     def test_conference_url_does_not_conflict_with_health(self, client):
         """Test that /health still works."""
         response = client.get("/health")

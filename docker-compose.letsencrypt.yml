@@ -154,8 +154,8 @@ services:
       interval: 5m
       timeout: 15s
       retries: 3
-      start_period: 30s
-      start_interval: 30s
+      start_period: 300s
+      start_interval: 10s
 
   # ChromaDB vector database service
   chromadb:

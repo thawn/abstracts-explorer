@@ -460,6 +460,27 @@ podman exec abstracts-explorer abstracts-explorer db downgrade base --yes
 podman exec abstracts-explorer abstracts-explorer registry pull --conference neurips --year 2025
 ```
 
+#### Startup and health checks
+
+The application applies migrations and warms up the database and ChromaDB
+before it starts listening, so startup can take several minutes on a large
+deployment. The container health checks are sized for this:
+
+- The `abstracts-explorer` unit uses `Notify=healthy`, so systemd only marks the
+  service started once the container is healthy. The nginx and Caddy units
+  depend on that, so they do not route traffic before the app is ready.
+- Startup health checks use an infinite retry count (`HealthStartupRetries=0`)
+  and `TimeoutStartSec=0`. Podman never restarts the container and systemd never
+  kills the unit while a migration is still running. The startup grace period is
+  300 seconds; Compose and the image use the same budget.
+- `/health` only runs a cheap `SELECT 1` on a direct connection. It never
+  applies or joins a schema migration, so probing an unhealthy or migrating
+  database cannot interfere with Alembic.
+
+To shorten startup, set `WARMUP_EMBEDDINGS=0` (skips loading the ChromaDB HNSW
+index) or `AUTO_MIGRATE=false` (verify the schema instead of upgrading it). See
+[Configuration](configuration.md#embedding-database) for details.
+
 ## Available Images
 
 Pre-built container images are available from:
