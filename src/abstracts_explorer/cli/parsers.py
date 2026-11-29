@@ -294,7 +294,8 @@ def build_parser(config: Config) -> tuple[argparse.ArgumentParser, dict[str, arg
 
     The check reports missing, orphaned, or stale embeddings, embedding-model
     mismatches, missing or duplicated clustering cache entries, cache payloads
-    that do not match the paper database, and unused ChromaDB collections.
+    that do not match the paper database, unused ChromaDB collections, and
+    missing or invalid PostgreSQL search indexes.
 
     Use --fix to delete duplicate clustering cache entries and cache entries
     for scopes that no longer have papers.  Other findings are reported with a

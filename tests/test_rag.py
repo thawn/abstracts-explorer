@@ -15,10 +15,17 @@ from unittest.mock import Mock, patch
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.messages import (
+    FunctionToolCallEvent,
+    FunctionToolResultEvent,
     ModelResponse,
+    PartDeltaEvent,
+    PartStartEvent,
     TextPart,
+    TextPartDelta,
     ToolCallPart,
+    ToolReturnPart,
 )
+from pydantic_ai.run import AgentRunResultEvent
 
 from abstracts_explorer.rag import RAGChat, RAGError
 from abstracts_explorer.rag.guard import GuardDecision, InputGuard
@@ -2654,3 +2661,102 @@ class TestSlowQueryWarning:
             chat.query("hello")
 
         assert "slow-query" not in caplog.text
+
+
+class _FakeStreamResult:
+    """Minimal AgentRunResult stand-in for streaming tests."""
+
+    def __init__(self, output, messages):
+        self.output = output
+        self._messages = messages
+
+    def all_messages(self):
+        return self._messages
+
+
+class _FakeEvents:
+    """Async context manager that yields a fixed event list."""
+
+    def __init__(self, events, error=None):
+        self._events = events
+        self._error = error
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+    async def __aiter__(self):
+        for event in self._events:
+            yield event
+        if self._error is not None:
+            raise self._error
+
+
+class _FakeStreamAgent:
+    def __init__(self, events, error=None):
+        self._events = events
+        self._error = error
+        self.calls = []
+
+    def run_stream_events(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        return _FakeEvents(self._events, self._error)
+
+
+class TestRAGChatQueryStream:
+    """Tests for RAGChat.query_stream event mapping."""
+
+    def _make_chat(self, mock_embeddings_manager, mock_database):
+        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat._safe_guard_check = lambda question: GuardDecision(blocked=False, checked=True, reason="allowed")
+        return chat
+
+    def test_streams_tool_and_token_events_then_final(self, mock_embeddings_manager, mock_database):
+        chat = self._make_chat(mock_embeddings_manager, mock_database)
+        result = _FakeStreamResult("Hello world", [])
+        chat.agent = _FakeStreamAgent(
+            [
+                FunctionToolCallEvent(part=ToolCallPart(tool_name="search_papers", tool_call_id="t1")),
+                FunctionToolResultEvent(
+                    part=ToolReturnPart(tool_name="search_papers", content="ok", tool_call_id="t1")
+                ),
+                PartStartEvent(index=0, part=TextPart(content="Hello")),
+                PartDeltaEvent(index=0, delta=TextPartDelta(content_delta=" world")),
+                AgentRunResultEvent(result=result),
+            ]
+        )
+
+        events = list(chat.query_stream("hi"))
+
+        assert events[0] == {"event": "tool", "phase": "start", "name": "search_papers"}
+        assert events[1] == {"event": "tool", "phase": "end", "name": "search_papers"}
+        assert events[2] == {"event": "token", "text": "Hello"}
+        assert events[3] == {"event": "token", "text": " world"}
+        assert events[-1]["event"] == "final"
+        assert events[-1]["response"] == "Hello world"
+        assert events[-1]["metadata"]["tools_executed"] == []
+
+    def test_guard_blocked_yields_final_without_running_agent(self, mock_embeddings_manager, mock_database):
+        chat = self._make_chat(mock_embeddings_manager, mock_database)
+        chat._safe_guard_check = lambda question: GuardDecision(
+            blocked=True, checked=True, reason="blocked", probability=0.9
+        )
+        chat.agent = _FakeStreamAgent([])
+
+        events = list(chat.query_stream("bad"))
+
+        assert len(events) == 1
+        assert events[0]["event"] == "final"
+        assert events[0]["metadata"]["guard"]["blocked"] is True
+        assert chat.agent.calls == []
+
+    def test_stream_error_is_reported(self, mock_embeddings_manager, mock_database):
+        chat = self._make_chat(mock_embeddings_manager, mock_database)
+        chat.agent = _FakeStreamAgent([], error=RuntimeError("boom"))
+
+        events = list(chat.query_stream("hi"))
+
+        assert events[-1]["event"] == "error"
+        assert "boom" in events[-1]["message"]

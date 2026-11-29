@@ -72,6 +72,10 @@ usage: abstracts-explorer data download [-h] [--output OUTPUT]
 The plugin list is printed dynamically by `--list-plugins` (includes aaai,
 aistats, agu, chi, haicon, iclr, icml, igarss, ieeevis, ml4ps, and neurips).
 
+When the paper database is PostgreSQL, missing search indexes (trigram and
+composite) are created automatically after the download commits. Failures are
+reported as warnings and do not fail the download.
+
 **Examples:**
 
 ```bash
@@ -90,6 +94,24 @@ abstracts-explorer data download --conference chi --year 2024 --input-file chi_2
 # List available plugins
 abstracts-explorer data download --list-plugins
 ```
+
+Each downloaded `(conference, year)` unit also generates TF-IDF
+`generated_keywords` for the new papers. To backfill an existing database
+(including staging), use the script-only helper; it is safe to re-run and adds
+the column when missing:
+
+```bash
+# Preview changes
+uv run python scripts/backfill_generated_keywords.py --dry-run --json
+
+# Fill missing keywords, or regenerate with --force for a single scope
+uv run python scripts/backfill_generated_keywords.py
+uv run python scripts/backfill_generated_keywords.py --conference NeurIPS --year 2025 --force
+```
+
+In a Podman deployment the `scripts/` directory is not part of the image; stream
+the script from the matching repository ref instead. See
+[Run repository helper scripts](docker.md#run-repository-helper-scripts).
 
 ### data delete
 
@@ -129,6 +151,8 @@ The command reports:
   match the paper database, points from other scopes, and cache rows built from
   a different collection
 - ChromaDB collections other than the active `COLLECTION_NAME`
+- missing or invalid PostgreSQL search indexes (trigram and composite); the
+  check is skipped for SQLite databases
 
 Use `--fix` to delete duplicate clustering cache rows (keeping the newest row
 per scope), cache rows for scopes without papers, and orphan embeddings without
@@ -466,6 +490,12 @@ abstracts-explorer pipeline run --ignore-embedding-model-mismatch --embedding-mo
 abstracts-explorer pipeline run --serial-post-process
 ```
 
+Pipeline downloads generate `generated_keywords` automatically. Run
+`uv run python scripts/backfill_generated_keywords.py` once for pre-existing
+databases; see `data download` above for the available backfill options. For
+container deployments, see
+[Run repository helper scripts](docker.md#run-repository-helper-scripts).
+
 ## serve
 
 ### serve web
@@ -719,6 +749,10 @@ usage: abstracts-explorer registry pull [-h] [--repository REPOSITORY]
 | `--embedding-model EMBEDDING_MODEL` | Embedding model for tag derivation (defaults to local DB metadata / `EMBEDDING_MODEL` env var) |
 | `--yes, -y` | Skip confirmation prompt |
 | `--ignore-embedding-model-mismatch` | Proceed despite an embedding-model mismatch (updates local model metadata afterwards) |
+
+After a successful pull into a PostgreSQL paper database, missing search
+indexes are created automatically. Failures are reported as warnings and do not
+fail the pull.
 
 ```bash
 abstracts-explorer registry pull --conference neurips --year 2024 \

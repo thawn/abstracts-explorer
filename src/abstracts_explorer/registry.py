@@ -55,8 +55,74 @@ from packaging.version import InvalidVersion, Version
 
 from abstracts_explorer._version import __version__
 from abstracts_explorer.config import get_config
+from abstracts_explorer.utils.hashing import paper_content_hash
+from abstracts_explorer.utils.text_utils import strip_nul_bytes
 
 logger = logging.getLogger(__name__)
+
+
+def _apply_hash_overrides(
+    embeddings_data: Dict[str, Any],
+    hash_overrides: Optional[Dict[str, str]],
+) -> int:
+    """
+    Rewrite embedding document hashes to match recomputed paper content hashes.
+
+    Parameters
+    ----------
+    embeddings_data : dict
+        Embeddings artifact with ``ids``, ``documents``, and ``embeddings``
+        lists.  Modified in place.
+    hash_overrides : dict or None
+        Mapping of paper UID to the content hash that should be stored as the
+        embedding document.  ``None`` or an empty mapping is a no-op.
+
+    Returns
+    -------
+    int
+        Number of document hashes that were rewritten.
+    """
+    if not hash_overrides:
+        return 0
+
+    ids = embeddings_data.get("ids", [])
+    documents = embeddings_data.get("documents", [])
+    updated = 0
+    for index, uid in enumerate(ids):
+        new_hash = hash_overrides.get(str(uid))
+        if new_hash is not None and index < len(documents):
+            documents[index] = new_hash
+            updated += 1
+    if updated:
+        embeddings_data["documents"] = documents
+    return updated
+
+
+def _hash_overrides_from_papers(papers: List[Dict[str, Any]]) -> Dict[str, str]:
+    """
+    Compute content-hash overrides for papers whose text contains NUL bytes.
+
+    Parameters
+    ----------
+    papers : list of dict
+        Paper dictionaries with ``uid``, ``title``, and ``abstract`` keys.
+
+    Returns
+    -------
+    dict
+        Mapping of ``uid -> recomputed content hash`` for every paper whose
+        title or abstract contains a NUL byte.
+    """
+    overrides: Dict[str, str] = {}
+    for paper in papers:
+        title = paper.get("title") or ""
+        abstract = paper.get("abstract") or ""
+        if "\x00" in title or "\x00" in abstract:
+            overrides[str(paper["uid"])] = paper_content_hash(
+                strip_nul_bytes(title),
+                strip_nul_bytes(abstract),
+            )
+    return overrides
 
 
 def _make_progress_callback(
@@ -528,9 +594,15 @@ class RegistryClient:
         # --- paper DB (without clustering cache — it goes into a separate layer) ---
         progress(f"Exporting paper database for {conference}/{year}...")
         paper_db_path = temp_dir / f"papers-{year}.db"
+        hash_overrides: Dict[str, str] = {}
         with DatabaseManager() as db:
             db.create_tables()
-            exported_rows = db.export_papers_to_sqlite(paper_db_path, conference, year)
+            exported_rows = db.export_papers_to_sqlite(
+                paper_db_path,
+                conference,
+                year,
+                hash_overrides=hash_overrides,
+            )
             filters = {"conference": conference, "year": year}
             paper_count = db.get_paper_count(filters)
             paper_uids = db.get_paper_uids(filters)
@@ -547,6 +619,7 @@ class RegistryClient:
             embeddings_data = em.export_embeddings(paper_uids)
         finally:
             em.close()
+        _apply_hash_overrides(embeddings_data, hash_overrides)
         embedding_count = len(embeddings_data.get("ids", []))
 
         if embedding_count == 0:
@@ -646,24 +719,80 @@ class RegistryClient:
             )
 
     @staticmethod
+    def _read_artifact_embeddings_model(embeddings_file: Path) -> Optional[str]:
+        """
+        Read the embedding model name stored in an embeddings artifact JSON.
+
+        Parameters
+        ----------
+        embeddings_file : Path
+            Path to the artifacts ``embeddings-YYYY.json`` file.
+
+        Returns
+        -------
+        str or None
+            The embedding model stored in the artifact, or ``None`` when the
+            file is unreadable or has no model field (legacy artifacts).
+        """
+        try:
+            data = json.loads(embeddings_file.read_text())
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.debug(
+                "Could not read embedding model from artifact JSON %s: %s: %s",
+                embeddings_file.name,
+                type(exc).__name__,
+                exc,
+            )
+            return None
+        model = data.get("model")
+        return str(model) if model else None
+
+    @staticmethod
+    def _replace_artifact_embeddings_model(embeddings_file: Path, new_model: str) -> None:
+        """
+        Overwrite the embedding model in an embeddings artifact JSON so that
+        subsequent imports do not trigger model-consistency checks.
+
+        Parameters
+        ----------
+        embeddings_file : Path
+            Path to the artifacts ``embeddings-YYYY.json`` file.
+        new_model : str
+            The model name to write.
+        """
+        try:
+            data = json.loads(embeddings_file.read_text())
+            data["model"] = new_model
+            embeddings_file.write_text(json.dumps(data))
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.debug(
+                "Could not update embedding model in artifact JSON %s: %s: %s",
+                embeddings_file.name,
+                type(exc).__name__,
+                exc,
+            )
+
+    @staticmethod
     def _check_embedding_model(
         paper_db_file: Path,
         embedding_model: str,
         ignore_embedding_model_mismatch: bool,
         progress: Callable[[str], None],
+        embeddings_file: Optional[Path] = None,
     ) -> None:
         """
         Single authoritative embedding-model check for one conference/year import.
 
-        Reads the model stored in the artifact paper DB and compares it to
-        *embedding_model*.  When the models differ:
+        Reads the model stored in the artifact paper DB (and optionally in the
+        embeddings artifact JSON) and compares it to *embedding_model*.  When
+        the models differ:
 
         * If *ignore_embedding_model_mismatch* is ``False``,
           ``EmbeddingModelMismatchError`` is raised.
         * If *ignore_embedding_model_mismatch* is ``True``, the artifact
-          DB is patched in-place so that the downstream
-          ``import_papers_from_sqlite()`` consistency check will not
-          trigger again.
+          paper DB and embeddings JSON are patched in-place so that the
+          downstream ``import_papers_from_sqlite()`` and
+          ``import_embeddings()`` consistency checks will not trigger again.
 
         Parameters
         ----------
@@ -675,30 +804,46 @@ class RegistryClient:
             When ``True``, overwrite the artifact model and continue.
         progress : callable
             Status-message callback.
+        embeddings_file : Path, optional
+            Path to the artifact's ``embeddings-YYYY.json`` file.  When
+            provided, its model field is checked as well.
 
         Raises
         ------
         EmbeddingModelMismatchError
             When models differ and *ignore_embedding_model_mismatch* is ``False``.
         """
-        artifact_model = RegistryClient._read_artifact_embedding_model(paper_db_file)
-        if not artifact_model:
-            return  # Legacy artifact without metadata — nothing to check
+        paper_db_model = RegistryClient._read_artifact_embedding_model(paper_db_file)
+        embeddings_model = (
+            RegistryClient._read_artifact_embeddings_model(embeddings_file) if embeddings_file is not None else None
+        )
 
-        if _sanitize_str_for_oci_tag(artifact_model) == _sanitize_str_for_oci_tag(embedding_model):
-            return  # Models match — nothing to do
+        expected = _sanitize_str_for_oci_tag(embedding_model)
+        paper_db_mismatch = bool(paper_db_model) and _sanitize_str_for_oci_tag(str(paper_db_model)) != expected
+        embeddings_mismatch = bool(embeddings_model) and _sanitize_str_for_oci_tag(str(embeddings_model)) != expected
 
+        if not (paper_db_mismatch or embeddings_mismatch):
+            return  # Models match (or legacy artifacts without metadata)
+
+        remote_model = paper_db_model if paper_db_mismatch else embeddings_model
         if not ignore_embedding_model_mismatch:
-            raise EmbeddingModelMismatchError(local_model=embedding_model, remote_model=artifact_model)
+            raise EmbeddingModelMismatchError(local_model=embedding_model, remote_model=remote_model)  # type: ignore[arg-type]
 
         # Models differ but the user explicitly asked to proceed.
+        details = []
+        if paper_db_mismatch:
+            details.append(f"  Paper DB model:   '{paper_db_model}'")
+        if embeddings_mismatch:
+            details.append(f"  Embeddings model: '{embeddings_model}'")
         progress(
             f"⚠️  Embedding model mismatch ignored for {paper_db_file.name}:\n"
-            f"  Configured model: '{embedding_model}'\n"
-            f"  Artifact model:   '{artifact_model}'\n"
-            f"  Replacing artifact model with configured model."
+            f"  Configured model: '{embedding_model}'\n" + "\n".join(details) + "\n"
+            "  Replacing artifact model with configured model."
         )
-        RegistryClient._replace_artifact_embedding_model(paper_db_file, embedding_model)
+        if paper_db_mismatch:
+            RegistryClient._replace_artifact_embedding_model(paper_db_file, embedding_model)
+        if embeddings_mismatch and embeddings_file is not None:
+            RegistryClient._replace_artifact_embeddings_model(embeddings_file, embedding_model)
 
     def _import_year(
         self,
@@ -758,7 +903,13 @@ class RegistryClient:
 
         # --- single authoritative embedding-model check ---
         if embedding_model:
-            self._check_embedding_model(paper_db_file, embedding_model, ignore_embedding_model_mismatch, progress)
+            self._check_embedding_model(
+                paper_db_file,
+                embedding_model,
+                ignore_embedding_model_mismatch,
+                progress,
+                embeddings_file=embeddings_file,
+            )
 
         from abstracts_explorer.plugin import LightweightPaper
 
@@ -767,7 +918,7 @@ class RegistryClient:
         old_embedding_backup: Optional[Dict[str, Any]] = None
         old_cache_backup: Dict[str, Any] = {}
         imported_embedding_ids: List[str] = []
-        embeddings_data: Optional[Dict[str, Any]] = None
+        embeddings_data: Dict[str, Any] = {}
 
         try:
             with DatabaseManager() as db:
@@ -813,6 +964,7 @@ class RegistryClient:
                     if imported_embedding_ids:
                         em.delete_embeddings_by_ids(imported_embedding_ids)
                     if old_embedding_backup and old_embedding_backup.get("ids"):
+                        _apply_hash_overrides(old_embedding_backup, _hash_overrides_from_papers(old_papers))
                         em.import_embeddings(old_embedding_backup)
                 finally:
                     em.close()
@@ -841,10 +993,16 @@ class RegistryClient:
 
         # --- import paper DB first ---
         progress(f"Importing paper database for {conference}/{year}...")
+        hash_overrides: Dict[str, str] = {}
         try:
             with DatabaseManager() as db:
                 db.create_tables()
-                db.import_papers_from_sqlite(paper_db_file, conference, year)
+                db.import_papers_from_sqlite(
+                    paper_db_file,
+                    conference,
+                    year,
+                    hash_overrides=hash_overrides,
+                )
                 paper_count = db.get_paper_count({"conference": conference, "year": year})
         except Exception as db_err:
             from abstracts_explorer.database import EmbeddingModelConflictError
@@ -858,6 +1016,7 @@ class RegistryClient:
         try:
             progress(f"Importing embeddings for {conference}/{year}...")
             embeddings_data = json.loads(embeddings_file.read_text())
+            _apply_hash_overrides(embeddings_data, hash_overrides)
             imported_embedding_ids = [str(uid) for uid in embeddings_data.get("ids", [])]
             em = EmbeddingsManager()
             try:

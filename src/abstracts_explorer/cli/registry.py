@@ -11,6 +11,7 @@ from typing import Optional
 
 from abstracts_explorer.config import get_config
 from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db.search_indexes import ensure_pg_search_indexes
 
 
 from abstracts_explorer.cli._common import (
@@ -384,6 +385,13 @@ def registry_download_command(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 1
+
+        try:
+            with DatabaseManager() as db:
+                db.connect()
+                ensure_pg_search_indexes(db.engine)
+        except Exception as index_error:
+            logger.warning("Could not create PostgreSQL search indexes: %s", index_error)
 
         return 0
 

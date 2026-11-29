@@ -74,12 +74,24 @@ PostgreSQL connections use the `psycopg` v3 driver, which is installed with the
 package. Plain `postgresql://` URLs select this driver automatically; no
 `postgresql+psycopg://` prefix is required.
 
+!!! note "SQLite version requirement"
+    SQLite paper databases require **SQLite 3.32 or higher** (released
+    2020-05-22), where the default `SQLITE_MAX_VARIABLE_NUMBER` was raised from
+    999 to 32766. The application fails fast with a clear error when the
+    interpreter's SQLite is older.
+
+    The paper DB uses the SQLite library provided by the Python interpreter /
+    system, so upgrade Python or SQLite, or use PostgreSQL. This does not affect
+    ChromaDB: its wheel statically links a modern SQLite (3.46.0 on the pinned
+    ChromaDB release), independent of the system SQLite.
+
 ##### PostgreSQL search indexes
 
 Keyword search uses `ILIKE '%term%'` predicates on `title`, `abstract`,
 `keywords`, and `authors`. These predicates cannot use ordinary B-tree indexes,
-so PostgreSQL may scan the `papers` table. For larger databases, create the
-managed trigram and composite indexes:
+so PostgreSQL may scan the `papers` table. Missing managed trigram and composite
+indexes are created automatically after `download` and `registry pull`. They can
+also be managed explicitly:
 
 ```bash
 uv run python scripts/migrate_pg_search_indexes.py --paper-db "$PAPER_DB" --dry-run
@@ -94,8 +106,11 @@ The migration:
   `(conference, year, session)`,
 - runs `ANALYZE papers`.
 
-It is manual and idempotent. There is no automatic migration at application
-startup. Rerunning the script skips valid indexes and recreates invalid ones.
+The script is idempotent and can be run repeatedly. Automatic creation after
+ingest is best-effort and does not fail a download or pull. Rerunning the script
+skips valid indexes and recreates invalid ones. After deploying a new release,
+verify the composite indexes exist on staging with the `--dry-run` command shown
+above.
 
 Indexes preserve existing substring search semantics. They increase disk usage
 and add write/import overhead; this is usually acceptable for a read-heavy
@@ -112,13 +127,37 @@ For container deployments, see [Docker: Create PostgreSQL search indexes](docker
 
 ##### Metadata cache
 
-- **METADATA_CACHE_TTL**: Time-to-live in seconds for cached PostgreSQL metadata
-  queries such as conference lists, year lists, session lists, and the
-  conference/year mapping (default: `86400`).
+- **METADATA_CACHE_TTL**: Time-to-live in seconds for cached database metadata
+  queries such as conference lists, year lists, session lists, the
+  conference/year mapping, conference/year/location filters, grouped year
+  counts, and scope→UID resolutions (default: `86400`).
   - Set to `0` to disable caching.
-  - Applies only to PostgreSQL; SQLite always queries directly.
+  - Applies to both SQLite and PostgreSQL.
   - The cache is process-local. Restart `serve web` after external imports so it
     reloads metadata immediately; otherwise entries expire after the TTL.
+  - Local writes (adding or deleting papers) invalidate cached metadata and
+    scope→UID entries immediately.
+  - ORCID public-record lookups and generated ORCID search terms are also
+    cached with this TTL.
+
+##### Query embedding cache
+
+- **QUERY_EMBEDDING_CACHE_MAX_ENTRIES**: Maximum number of normalized query
+  strings whose embeddings are cached in each process (default: `1024`).
+  - The cache is an LRU with no TTL. Repeated and concurrent semantic searches
+    for the same normalized query reuse one embedding request.
+  - Only query embeddings are cached. Document/ingestion embeddings are never
+    cached.
+  - The cache is bypassed when the embedding backend URL or model name changes.
+
+##### Filter-scope UID cache
+
+- Paper UID lists resolved for a conference/year/filter scope use
+  `METADATA_CACHE_TTL` and a 1024-entry LRU per process. Semantic search and
+  topic-evolution results are not cached as whole responses.
+  - Caches are process-local and thread-safe. Local database writes invalidate
+    them immediately; writes from another process may remain stale until the
+    TTL expires. Restart the web server after external imports.
 
 #### Embedding Database
 
@@ -136,6 +175,14 @@ The configuration automatically detects the type based on the format:
   less space available, `embeddings create` fails fast instead of risking a
   corrupted vector index. Set to `0` to disable the check. Ignored for HTTP
   `EMBEDDING_DB` values.
+
+- **WARMUP_EMBEDDINGS**: Warm the configured ChromaDB collection when the web
+  server starts (default: `true`). The warm-up opens the collection, reads its
+  count, determines the vector dimension from existing data, and issues one
+  tiny zero-vector query to load the HNSW index. No embedding API request is
+  made and empty collections are skipped. Set `WARMUP_EMBEDDINGS=0` to opt out
+  (for example when ChromaDB is unavailable at startup and will be initialized
+  lazily). Failures are logged and never block startup.
 
 !!! warning "Local ChromaDB is single-process"
     A local ChromaDB (`EMBEDDING_DB` file path) is locked for the lifetime of
@@ -268,7 +315,7 @@ set them to `1`.
 ### Logging
 
 - **LOG_LEVEL**: Optional root log level override (`DEBUG`, `INFO`, `WARNING`, ...). Empty uses the default level.
-- HTTP client (`httpx2`) request logs are only shown at `DEBUG` (`-vv` or `LOG_LEVEL=DEBUG`); they are filtered out at higher levels. The logger's level itself is left unchanged.
+- HTTP client (`httpx` and `httpx2`) loggers are set to `WARNING`, so per-request INFO lines are never shown, including at `DEBUG` (`-vv` or `LOG_LEVEL=DEBUG`). Warnings and errors still propagate.
 
 ### Registry Settings
 

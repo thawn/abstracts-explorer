@@ -8,6 +8,7 @@
 import { API_BASE, PLOTLY_COLORS } from './utils/constants.js';
 import { escapeHtml, getSelectedConference, getSelectedLocation, getSelectedYears } from './utils/dom-utils.js';
 import { parseJsonResponse } from './utils/api-utils.js';
+import { parseSseStream } from './utils/sse.js';
 import { renderEmptyState } from './utils/ui-utils.js';
 import { setCurrentSearchTerm, getAllPaperPriorities } from './state.js';
 import { formatPaperCard } from './paper-card.js';
@@ -33,6 +34,9 @@ let _feedbackHighlightShown = false;
 
 /** Monotonically increasing counter used to generate unique message IDs. */
 let _messageIdCounter = 0;
+
+/** Controller for the active streaming chat request. */
+let _activeChatController: AbortController | null = null;
 
 function getChatDonationConsent(): boolean | null {
     const stored = localStorage.getItem('chatDonationConsent');
@@ -177,19 +181,73 @@ export async function sendChatMessage(): Promise<void> {
             requestBody.conferences = [selectedConference];
         }
 
+        if (_activeChatController) {
+            _activeChatController.abort();
+        }
+        const controller = new AbortController();
+        _activeChatController = controller;
+
         const response = await fetch(`${API_BASE}/api/chat`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
             },
-            body: JSON.stringify(requestBody)
+            body: JSON.stringify(requestBody),
+            signal: controller.signal
         });
 
-        const data = await parseJsonResponse(response);
+        if (!response.ok) {
+            const data = await parseJsonResponse(response);
+            if (data && data.error) {
+                throw new Error(data.error);
+            }
+            throw new Error(`The request could not be completed (HTTP ${response.status}).`);
+        }
+
+        let accumulated = '';
+        let finalData: any = null;
+        let streamError: string | null = null;
+
+        if (!response.body) {
+            throw new Error('The server returned an empty chat stream.');
+        }
+
+        for await (const sse of parseSseStream(response.body)) {
+            let payload: any = {};
+            try {
+                payload = sse.data ? JSON.parse(sse.data) : {};
+            } catch (error) {
+                console.warn('Ignoring malformed chat stream event', sse);
+                continue;
+            }
+
+            if (sse.event === 'tool') {
+                const phase = payload.phase === 'end' ? 'Thinking...' : `Using ${payload.name}...`;
+                setStreamStatus(loadingId, phase);
+            } else if (sse.event === 'token') {
+                accumulated += payload.text || '';
+                updateStreamingMessage(loadingId, accumulated);
+            } else if (sse.event === 'final') {
+                finalData = payload;
+            } else if (sse.event === 'error') {
+                streamError = payload.message || 'The chat request failed. Please try again.';
+            }
+        }
+
+        if (_activeChatController === controller) {
+            _activeChatController = null;
+        }
 
         document.getElementById(loadingId)?.remove();
 
-        if (data.error) {
+        if (streamError) {
+            addChatMessage(streamError, 'assistant');
+            return;
+        }
+
+        const data = finalData || { response: accumulated, papers: [], metadata: {}, visualizations: [] };
+
+        if (data && data.error) {
             addChatMessage(data.error, 'assistant');
             return;
         }
@@ -205,14 +263,18 @@ export async function sendChatMessage(): Promise<void> {
             visualizations = data.response.visualizations || [];
         } else if (typeof data.response === 'string') {
             responseText = data.response;
-            papers = [];
-            metadata = {};
-            visualizations = [];
+            papers = data.papers || [];
+            metadata = data.metadata || {};
+            visualizations = data.visualizations || [];
         } else {
             responseText = JSON.stringify(data.response);
             papers = [];
             metadata = {};
             visualizations = [];
+        }
+
+        if (!responseText && accumulated) {
+            responseText = accumulated;
         }
 
         if (metadata.rewritten_query) {
@@ -228,12 +290,43 @@ export async function sendChatMessage(): Promise<void> {
 
         displayChatPapers(papers, metadata);
     } catch (error) {
-        console.error('Chat error:', error);
         document.getElementById(loadingId)?.remove();
+        if (error && (error as Error).name === 'AbortError') {
+            return;
+        }
+        console.error('Chat error:', error);
         const message = error && (error as Error).message
             ? `Sorry, I couldn't complete that request. ${(error as Error).message}`
             : "Sorry, I couldn't complete that request. Please try again.";
         addChatMessage(message, 'assistant');
+    } finally {
+        _activeChatController = null;
+    }
+}
+
+/**
+ * Update the streaming assistant message text.
+ */
+function updateStreamingMessage(messageId: string, text: string): void {
+    const messageDiv = document.getElementById(messageId);
+    if (!messageDiv) return;
+    const content = messageDiv.querySelector('[data-chat-content]') as HTMLElement | null;
+    if (content) {
+        content.innerHTML = renderMarkdownWithLatex(text);
+        const messagesDiv = document.getElementById('chat-messages');
+        if (messagesDiv) messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    }
+}
+
+/**
+ * Update the streaming status text while tools run.
+ */
+function setStreamStatus(messageId: string, text: string): void {
+    const messageDiv = document.getElementById(messageId);
+    if (!messageDiv) return;
+    const content = messageDiv.querySelector('[data-chat-content]') as HTMLElement | null;
+    if (content) {
+        content.innerHTML = `<div class="markdown-content"><p>${escapeHtml(text)}</p></div>`;
     }
 }
 
@@ -390,6 +483,10 @@ export function addChatMessage(text: string, role: string, isLoading = false): s
  * Reset chat conversation.
  */
 export async function resetChat(): Promise<void> {
+    if (_activeChatController) {
+        _activeChatController.abort();
+        _activeChatController = null;
+    }
     try {
         const response = await fetch(`${API_BASE}/api/chat/reset`, {
             method: 'POST'

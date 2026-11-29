@@ -169,8 +169,7 @@ describe('Zoom-driven hierarchy levels', () => {
                 query: 'cats',
                 distance: 0.5,
                 papers: [{ id: 'p1', title: 'Paper 1', year: 2025, conference: 'NeurIPS' }],
-                count: 1,
-                query_embedding: [0.1, 0.2]
+                count: 1
             })
         });
 

@@ -3,19 +3,30 @@ RAG agent construction and query execution.
 """
 
 import asyncio
+import contextvars
 import logging
+import queue
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import httpx2
-from pydantic_ai import Agent, Tool, UsageLimits
+from pydantic_ai import Agent, CancellationToken, Tool, UsageLimits
 from pydantic_ai.capabilities import UseThreadExecutor
+from pydantic_ai.messages import (
+    FunctionToolCallEvent,
+    FunctionToolResultEvent,
+    PartDeltaEvent,
+    PartStartEvent,
+    TextPart,
+    TextPartDelta,
+)
 from pydantic_ai.models import create_async_httpx2_client
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.providers.openai import OpenAIProvider
+from pydantic_ai.run import AgentRunResultEvent
 
 from abstracts_explorer.config import get_config
 from abstracts_explorer.rate_limiter import CooldownAwareTransport, RateLimitedTransport
@@ -35,6 +46,7 @@ from abstracts_explorer.rag.tools import (
     _tool_suggest_search_terms_from_orcid,
     _tool_summarize_interesting_papers,
 )
+from abstracts_explorer.profiling import instrument_async_transport, profile_span
 from abstracts_explorer.utils.http_utils import build_llm_timeout
 from abstracts_explorer.utils.time_utils import format_timestamp
 
@@ -45,6 +57,21 @@ _SLOW_QUERY_WARNING_SECONDS = 120.0
 _TOOL_EXECUTOR_LOCK = threading.Lock()
 _TOOL_EXECUTOR: Optional[ThreadPoolExecutor] = None
 _TOOL_EXECUTOR_WORKERS: int = 0
+
+
+def _map_stream_event(event: Any) -> Optional[Dict[str, Any]]:
+    """Map a Pydantic AI stream event to a public RAG streaming event."""
+    if isinstance(event, FunctionToolCallEvent):
+        return {"event": "tool", "phase": "start", "name": event.part.tool_name}
+    if isinstance(event, FunctionToolResultEvent):
+        return {"event": "tool", "phase": "end", "name": event.part.tool_name}
+    if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
+        if event.part.content:
+            return {"event": "token", "text": event.part.content}
+    if isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
+        if event.delta.content_delta:
+            return {"event": "token", "text": event.delta.content_delta}
+    return None
 
 
 def _get_tool_executor(max_workers: int) -> ThreadPoolExecutor:
@@ -236,7 +263,7 @@ class AgentMixin:
         config = get_config()
         requests_per_minute = config.requests_per_minute
 
-        inner_transport: httpx2.AsyncBaseTransport = httpx2.AsyncHTTPTransport()
+        inner_transport: httpx2.AsyncBaseTransport = instrument_async_transport(httpx2.AsyncHTTPTransport())
         if requests_per_minute > 0:
             inner_transport = RateLimitedTransport(
                 inner_transport,
@@ -404,121 +431,285 @@ class AgentMixin:
         paper_priorities: Optional[Dict[str, Any]],
     ) -> Dict[str, Any]:
         try:
-            guard_decision = self._safe_guard_check(question)
-            if guard_decision.blocked:
-                logger.info(
-                    "Chat input blocked by guard: label=%s topic_probability=%s "
-                    "jailbreak_probability=%s model=%s reason=%s message=%r",
-                    guard_decision.label,
-                    guard_decision.probability,
-                    guard_decision.jailbreak_probability,
-                    self.model,
-                    guard_decision.reason,
-                    question,
-                )
-                return {
-                    "response": self._input_guard.refusal_message,
-                    "papers": [],
-                    "visualizations": [],
-                    "metadata": {
-                        "n_papers": 0,
-                        "model": self.model,
-                        "used_tools": False,
-                        "tools_executed": [],
-                        "guard": self._guard_metadata(guard_decision),
-                    },
-                }
-
-            if limit is None:
-                limit = self.max_context_papers
-
-            # Fresh deps for each query to capture tool results
-            deps = RAGToolContext(
-                conferences=conferences or [],
-                years=years or [],
-                sessions=sessions or [],
-                limit=limit,
-                paper_priorities=paper_priorities or {},
-                citations=self._citations,
+            guard_decision, deps, run_kwargs, blocked = self._prepare_query(
+                question,
+                limit,
+                system_prompt,
+                conferences,
+                years,
+                sessions,
+                available_conferences,
+                paper_priorities,
             )
+            if blocked is not None:
+                return blocked
+            assert deps is not None
 
-            # Model settings. The provider SDK owns HTTP retries; the shared
-            # cooldown-aware transport pauses all requests after a 429.
-            config = get_config()
-            settings = OpenAIChatModelSettings(
-                temperature=self.temperature,
-                max_tokens=self.max_tokens,
-                timeout=self.request_timeout,
-                request_timeout=self.query_timeout,
-                openai_reasoning_effort="low",
-                max_retries=max(0, int(config.llm_max_attempts) - 1),
-            )
+            with profile_span("rag.agent", "rag"):
+                result = self.agent.run_sync(question, timeout=self.query_timeout, **run_kwargs)
 
-            # Build instructions first so we can update message history
-            if system_prompt is not None:
-                instructions = system_prompt
-            else:
-                instructions = self._build_instructions(
-                    conferences=conferences,
-                    years=years,
-                    available_conferences=available_conferences,
-                )
+            return self._build_query_result(result.output, result.all_messages(), deps, guard_decision)
 
-            # Prepare run kwargs
-            run_kwargs: Dict[str, Any] = {
-                "deps": deps,
-                "model_settings": settings,
-                "instructions": instructions,
-                "usage_limits": UsageLimits(request_limit=self.request_limit),
-            }
-
-            # Pass message history for conversation context, updating stale
-            # system prompt in the first request to reflect current conference.
-            # Pydantic AI doesn't re-add system prompts on continuation turns,
-            # so the first ModelRequest in history may contain outdated
-            # conference context from a prior turn.
-            if self._message_history:
-                self._update_message_history_instructions(instructions)
-                run_kwargs["message_history"] = self._message_history
-
-            # Run the agent
-            result = self.agent.run_sync(question, timeout=self.query_timeout, **run_kwargs)
-
-            # Keep the most recent messages so a long chat cannot grow without bound.
-            self._message_history = result.all_messages()[-60:]
-
-            # Extract papers from tool results
-            papers = self._citations.papers
-
-            # Extract visualization data from tool results
-            visualizations = self._extract_visualizations(deps.tool_results)
-
-            # Determine which tools were executed
-            tools_executed = [tr["name"] for tr in deps.tool_results]
-
-            metadata: Dict[str, Any] = {
-                "n_papers": len(papers),
-                "model": self.model,
-                "used_tools": len(tools_executed) > 0,
-                "tools_executed": tools_executed,
-            }
-            if guard_decision.checked or guard_decision.reason == "guard_unavailable":
-                metadata["guard"] = self._guard_metadata(guard_decision)
-
-            return {
-                "response": result.output,
-                "papers": papers,
-                "visualizations": visualizations,
-                "metadata": metadata,
-            }
-
+        except RAGError:
+            raise
         except Exception as e:
             raise RAGError(f"Query failed: {str(e)}") from e
+
+    def query_stream(
+        self,
+        question: str,
+        limit: Optional[int] = None,
+        system_prompt: Optional[str] = None,
+        conferences: Optional[List[str]] = None,
+        years: Optional[List[int]] = None,
+        sessions: Optional[List[str]] = None,
+        available_conferences: Optional[List[str]] = None,
+        paper_priorities: Optional[Dict[str, Any]] = None,
+    ) -> Iterator[Dict[str, Any]]:
+        """
+        Stream a RAG query as structured events.
+
+        Yields dictionaries with an ``event`` key:
+
+        - ``tool``: ``{"event": "tool", "phase": "start"|"end", "name": str}``
+        - ``token``: ``{"event": "token", "text": str}``
+        - ``final``: the same payload returned by :meth:`query`
+        - ``error``: ``{"event": "error", "message": str}``
+
+        Parameters are identical to :meth:`query`.
+
+        Yields
+        ------
+        dict
+            Event payloads for SSE encoding.
+        """
+        started = time.monotonic()
+        try:
+            with self._query_lock:
+                yield from self._query_stream(
+                    question,
+                    limit,
+                    system_prompt,
+                    conferences,
+                    years,
+                    sessions,
+                    available_conferences,
+                    paper_priorities,
+                )
+        finally:
+            elapsed = time.monotonic() - started
+            if elapsed > _SLOW_QUERY_WARNING_SECONDS:
+                logger.warning(
+                    "RAG streaming query took %.1fs (slow-query warning threshold %.0fs)",
+                    elapsed,
+                    _SLOW_QUERY_WARNING_SECONDS,
+                )
+
+    def _prepare_query(
+        self,
+        question: str,
+        limit: Optional[int],
+        system_prompt: Optional[str],
+        conferences: Optional[List[str]],
+        years: Optional[List[int]],
+        sessions: Optional[List[str]],
+        available_conferences: Optional[List[str]],
+        paper_priorities: Optional[Dict[str, Any]],
+    ) -> Tuple[GuardDecision, Optional[RAGToolContext], Dict[str, Any], Optional[Dict[str, Any]]]:
+        guard_decision = self._safe_guard_check(question)
+        if guard_decision.blocked:
+            logger.info(
+                "Chat input blocked by guard: label=%s topic_probability=%s "
+                "jailbreak_probability=%s model=%s reason=%s message=%r",
+                guard_decision.label,
+                guard_decision.probability,
+                guard_decision.jailbreak_probability,
+                self.model,
+                guard_decision.reason,
+                question,
+            )
+            return guard_decision, None, {}, self._blocked_query_result(guard_decision)
+
+        if limit is None:
+            limit = self.max_context_papers
+
+        deps = RAGToolContext(
+            conferences=conferences or [],
+            years=years or [],
+            sessions=sessions or [],
+            limit=limit,
+            paper_priorities=paper_priorities or {},
+            citations=self._citations,
+        )
+
+        config = get_config()
+        settings = OpenAIChatModelSettings(
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
+            timeout=self.request_timeout,
+            request_timeout=self.query_timeout,
+            openai_reasoning_effort="low",
+            max_retries=max(0, int(config.llm_max_attempts) - 1),
+        )
+
+        if system_prompt is not None:
+            instructions = system_prompt
+        else:
+            instructions = self._build_instructions(
+                conferences=conferences,
+                years=years,
+                available_conferences=available_conferences,
+            )
+
+        run_kwargs: Dict[str, Any] = {
+            "deps": deps,
+            "model_settings": settings,
+            "instructions": instructions,
+            "usage_limits": UsageLimits(request_limit=self.request_limit),
+        }
+
+        if self._message_history:
+            self._update_message_history_instructions(instructions)
+            run_kwargs["message_history"] = self._message_history
+
+        return guard_decision, deps, run_kwargs, None
+
+    def _blocked_query_result(self, guard_decision: GuardDecision) -> Dict[str, Any]:
+        return {
+            "response": self._input_guard.refusal_message,
+            "papers": [],
+            "visualizations": [],
+            "metadata": {
+                "n_papers": 0,
+                "model": self.model,
+                "used_tools": False,
+                "tools_executed": [],
+                "guard": self._guard_metadata(guard_decision),
+            },
+        }
+
+    def _build_query_result(
+        self,
+        output: Any,
+        messages: List[Any],
+        deps: RAGToolContext,
+        guard_decision: GuardDecision,
+    ) -> Dict[str, Any]:
+        self._message_history = messages[-60:]
+        papers = self._citations.papers
+        visualizations = self._extract_visualizations(deps.tool_results)
+        tools_executed = [tr["name"] for tr in deps.tool_results]
+
+        metadata: Dict[str, Any] = {
+            "n_papers": len(papers),
+            "model": self.model,
+            "used_tools": len(tools_executed) > 0,
+            "tools_executed": tools_executed,
+        }
+        if guard_decision.checked or guard_decision.reason == "guard_unavailable":
+            metadata["guard"] = self._guard_metadata(guard_decision)
+
+        return {
+            "response": output,
+            "papers": papers,
+            "visualizations": visualizations,
+            "metadata": metadata,
+        }
+
+    def _query_stream(
+        self,
+        question: str,
+        limit: Optional[int],
+        system_prompt: Optional[str],
+        conferences: Optional[List[str]],
+        years: Optional[List[int]],
+        sessions: Optional[List[str]],
+        available_conferences: Optional[List[str]],
+        paper_priorities: Optional[Dict[str, Any]],
+    ) -> Iterator[Dict[str, Any]]:
+        try:
+            guard_decision, deps, run_kwargs, blocked = self._prepare_query(
+                question,
+                limit,
+                system_prompt,
+                conferences,
+                years,
+                sessions,
+                available_conferences,
+                paper_priorities,
+            )
+            if blocked is not None:
+                yield {"event": "final", **blocked}
+                return
+            assert deps is not None
+
+            event_queue: "queue.Queue[Optional[Dict[str, Any]]]" = queue.Queue()
+            cancel_token = CancellationToken()
+            context = contextvars.copy_context()
+
+            def worker() -> None:
+                try:
+                    result_holder: List[Any] = []
+
+                    async def consume() -> None:
+                        async with self.agent.run_stream_events(
+                            question,
+                            timeout=self.query_timeout,
+                            cancellation_token=cancel_token,
+                            **run_kwargs,
+                        ) as events:
+                            async for event in events:
+                                if isinstance(event, AgentRunResultEvent):
+                                    result_holder.append(event.result)
+                                    continue
+                                mapped = _map_stream_event(event)
+                                if mapped is not None:
+                                    event_queue.put(mapped)
+
+                    with profile_span("rag.agent", "rag"):
+                        asyncio.run(consume())
+
+                    if not result_holder:
+                        raise RAGError("Streaming query ended without a final result.")
+                    result = result_holder[0]
+                    final = self._build_query_result(
+                        result.output,
+                        result.all_messages(),
+                        deps,
+                        guard_decision,
+                    )
+                    event_queue.put({"event": "final", **final})
+                except BaseException as exc:
+                    logger.exception("RAG streaming query failed: %s", exc)
+                    event_queue.put({"event": "error", "message": f"Query failed: {exc}"})
+                finally:
+                    event_queue.put(None)
+
+            thread = threading.Thread(target=lambda: context.run(worker), name="rag-stream", daemon=True)
+            thread.start()
+            try:
+                while True:
+                    item = event_queue.get()
+                    if item is None:
+                        break
+                    yield item
+            finally:
+                cancel_token.cancel()
+                thread.join(timeout=5)
+                if thread.is_alive():
+                    logger.warning("RAG streaming worker did not stop within 5s")
+
+        except RAGError as exc:
+            yield {"event": "error", "message": str(exc)}
+        except Exception as exc:
+            logger.exception("Failed to prepare streaming query: %s", exc)
+            yield {"event": "error", "message": f"Query failed: {exc}"}
 
     def _safe_guard_check(self, question: str) -> GuardDecision:
         """Run the optional input guard, failing open on any unexpected error."""
         try:
-            return self._input_guard.check(question)
+            with profile_span("guard.check", "guard"):
+                return self._input_guard.check(question)
         except Exception as exc:
             logger.warning("Chat input guard crashed; continuing without guard (fail-open): %s", exc)
             return GuardDecision(blocked=False, checked=False, reason="guard_unavailable")

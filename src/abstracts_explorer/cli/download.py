@@ -14,6 +14,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 from abstracts_explorer.config import get_config
 from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db.search_indexes import ensure_pg_search_indexes
+from abstracts_explorer.keywords.generation import generate_keywords_for_scope
 from abstracts_explorer.plugins import (
     DownloaderPlugin,
     LightweightPaper,
@@ -207,6 +209,17 @@ def download_command(
                     db.create_tables()
                     count = db.add_papers(papers)
                     print(f"✅ Loaded {count:,} papers into database")
+                    if papers:
+                        unit_conference = papers[0].conference or plugin.plugin_name
+                        try:
+                            generate_keywords_for_scope(db, unit_conference, yr)
+                        except Exception as keyword_error:
+                            logger.warning(
+                                "Keyword generation failed for %s %s: %s",
+                                unit_conference,
+                                yr,
+                                keyword_error,
+                            )
 
                 total_papers += len(papers)
 
@@ -230,6 +243,14 @@ def download_command(
                     traceback.print_exc()
 
         print()
+
+    if total_papers > 0:
+        try:
+            with DatabaseManager() as db:
+                db.connect()
+                ensure_pg_search_indexes(db.engine)
+        except Exception as index_error:
+            logger.warning("Could not create PostgreSQL search indexes: %s", index_error)
 
     config = get_config()
     print(f"💾 Database updated: {config.masked_database_url}")

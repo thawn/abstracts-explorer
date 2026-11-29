@@ -5,7 +5,8 @@ Keyword and semantic search methods.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple, TypedDict
+import math
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, TypedDict
 
 from abstracts_explorer.db.errors import DatabaseError
 from abstracts_explorer.db.filters import _filter_has_key
@@ -15,6 +16,10 @@ if TYPE_CHECKING:
     from abstracts_explorer.embeddings.query import QueryEmbedding
 
 PaperMatch = tuple[str, float]
+
+# Extra semantic matches hydrated per result limit so grouping duplicate
+# presentations can still fill the requested number of papers.
+RESULT_OVERFETCH = 1.5
 
 
 class _SearchFilterKwargs(TypedDict, total=False):
@@ -334,8 +339,7 @@ class SearchMixin(PapersMixin):
         use_embeddings: bool = False,
         distance_threshold: float = 1.1,
         embeddings_manager: Optional[Any] = None,
-        include_total: bool = False,
-    ) -> Tuple[List[Dict[str, Any]], Optional[int]]:
+    ) -> List[Dict[str, Any]]:
         """
         Perform a user-query search, optionally using semantic embeddings.
 
@@ -366,18 +370,13 @@ class SearchMixin(PapersMixin):
         embeddings_manager : EmbeddingsManager, optional
             Connected embeddings manager.  A temporary manager is created when
             omitted.
-        include_total : bool, optional
-            When ``True``, return the total number of semantic matches before
-            the limit in the second tuple element.  This requires a full match
-            query.  When ``False`` (default), only the top results are fetched
-            and the total is ``None``.
 
         Returns
         -------
-        tuple
-            ``(papers, total_similar)``.  ``total_similar`` is the number of
-            semantic matches before limiting, or ``None`` for keyword,
-            field-filter-only, and implicit-author searches.
+        list of dict
+            Matching papers.  Semantic searches hydrate a small buffer of
+            matches so grouping duplicate presentations can still fill up to
+            ``limit`` results.
 
         Raises
         ------
@@ -402,12 +401,12 @@ class SearchMixin(PapersMixin):
                 limit=limit,
                 **filters,
             )
-            return self.group_papers_by_content(papers), None
+            return self.group_papers_by_content(papers)
 
         if field_filters and not remaining_query:
             uids = self._resolve_filter_ids(**filters) or []
             papers = self.get_papers_by_uids(uids[:limit] if limit else uids)
-            return self.group_papers_by_content(papers), None
+            return self.group_papers_by_content(papers)
 
         if not field_filters:
             author_filters: _SearchFilterKwargs = {
@@ -416,7 +415,7 @@ class SearchMixin(PapersMixin):
             }
             author_uids = self._resolve_filter_ids(**author_filters) or []
             if author_uids:
-                return self.group_papers_by_content(self.get_papers_by_uids(author_uids[:limit])), None
+                return self.group_papers_by_content(self.get_papers_by_uids(author_uids[:limit]))
 
         owns_manager = embeddings_manager is None
         em = embeddings_manager or EmbeddingsManager()
@@ -424,14 +423,15 @@ class SearchMixin(PapersMixin):
             from abstracts_explorer.embeddings.query import QueryEmbedding
 
             query_embedding = QueryEmbedding(remaining_query, em)
+            candidate_limit = math.ceil(limit * RESULT_OVERFETCH) if limit else limit
             matches = self.find_paper_ids_within_distance(
                 query_embedding,
                 distance_threshold,
-                limit=None if include_total else limit,
+                limit=candidate_limit,
                 **filters,
             )
-            total_similar = len(matches) if include_total else None
-            return self.group_papers_by_content(self.get_result_details(matches, slice(0, limit))), total_similar
+            grouped = self.group_papers_by_content(self.get_result_details(matches))
+            return grouped[:limit] if limit else grouped
         finally:
             if owns_manager:
                 em.close()
