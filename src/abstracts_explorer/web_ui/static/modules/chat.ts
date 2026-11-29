@@ -208,30 +208,30 @@ export async function sendChatMessage(): Promise<void> {
         let finalData: any = null;
         let streamError: string | null = null;
 
-        if (response.body) {
-            for await (const sse of parseSseStream(response.body)) {
-                let payload: any = {};
-                try {
-                    payload = sse.data ? JSON.parse(sse.data) : {};
-                } catch (error) {
-                    console.warn('Ignoring malformed chat stream event', sse);
-                    continue;
-                }
+        if (!response.body) {
+            throw new Error('The server returned an empty chat stream.');
+        }
 
-                if (sse.event === 'tool') {
-                    const phase = payload.phase === 'end' ? 'Thinking...' : `Using ${payload.name}...`;
-                    setStreamStatus(loadingId, phase);
-                } else if (sse.event === 'token') {
-                    accumulated += payload.text || '';
-                    updateStreamingMessage(loadingId, accumulated);
-                } else if (sse.event === 'final') {
-                    finalData = payload;
-                } else if (sse.event === 'error') {
-                    streamError = payload.message || 'The chat request failed. Please try again.';
-                }
+        for await (const sse of parseSseStream(response.body)) {
+            let payload: any = {};
+            try {
+                payload = sse.data ? JSON.parse(sse.data) : {};
+            } catch (error) {
+                console.warn('Ignoring malformed chat stream event', sse);
+                continue;
             }
-        } else {
-            finalData = await parseJsonResponse(response);
+
+            if (sse.event === 'tool') {
+                const phase = payload.phase === 'end' ? 'Thinking...' : `Using ${payload.name}...`;
+                setStreamStatus(loadingId, phase);
+            } else if (sse.event === 'token') {
+                accumulated += payload.text || '';
+                updateStreamingMessage(loadingId, accumulated);
+            } else if (sse.event === 'final') {
+                finalData = payload;
+            } else if (sse.event === 'error') {
+                streamError = payload.message || 'The chat request failed. Please try again.';
+            }
         }
 
         if (_activeChatController === controller) {

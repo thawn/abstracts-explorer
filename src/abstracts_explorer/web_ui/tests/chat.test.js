@@ -16,6 +16,34 @@ global.Plotly = { newPlot: jest.fn() };
 import { sendChatMessage, displayChatPapers, addChatMessage, resetChat, renderChatVisualizations, openPapersModal, closePapersModal, handleChatFeedback, buildMcpToolsHintHtml, removeMcpToolsHint, initMcpToolsHint, _resetChatState } from '../static/modules/chat.js';
 import * as State from '../static/modules/state.js';
 
+function sseResponse(events) {
+    const chunks = events.map(({ event, data }) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    let index = 0;
+    return {
+        ok: true,
+        status: 200,
+        body: {
+            getReader() {
+                return {
+                    async read() {
+                        if (index >= chunks.length) return { value: undefined, done: true };
+                        return { value: new TextEncoder().encode(chunks[index++]), done: false };
+                    },
+                    releaseLock() {}
+                };
+            }
+        }
+    };
+}
+
+function finalResponse(payload, events = []) {
+    return sseResponse([...events, { event: 'final', data: payload }]);
+}
+
+function streamError(message) {
+    return sseResponse([{ event: 'error', data: { message } }]);
+}
+
 describe('Chat Module', () => {
     beforeEach(() => {
         jest.clearAllMocks();
@@ -49,16 +77,11 @@ describe('Chat Module', () => {
         });
 
         it('should add user message to chat', async () => {
-            global.fetch.mockResolvedValueOnce({
-                ok: true,
-                json: async () => ({
-                    response: {
-                        response: 'AI response',
-                        papers: [],
-                        metadata: {}
-                    }
-                })
-            });
+            global.fetch.mockResolvedValueOnce(finalResponse({
+                response: 'AI response',
+                papers: [],
+                metadata: {}
+            }));
 
             await sendChatMessage();
 
@@ -67,15 +90,10 @@ describe('Chat Module', () => {
         });
 
         it('should clear input after sending', async () => {
-            global.fetch.mockResolvedValueOnce({
-                ok: true,
-                json: async () => ({
-                    response: {
-                        response: 'AI response',
-                        papers: []
-                    }
-                })
-            });
+            global.fetch.mockResolvedValueOnce(finalResponse({
+                response: 'AI response',
+                papers: []
+            }));
 
             const input = document.getElementById('chat-input');
             await sendChatMessage();
@@ -84,12 +102,10 @@ describe('Chat Module', () => {
         });
 
         it('should send correct request', async () => {
-            global.fetch.mockResolvedValueOnce({
-                ok: true,
-                json: async () => ({
-                    response: { response: 'OK', papers: [] }
-                })
-            });
+            global.fetch.mockResolvedValueOnce(finalResponse({
+                response: 'OK',
+                papers: []
+            }));
 
             await sendChatMessage();
 
@@ -112,12 +128,10 @@ describe('Chat Module', () => {
             }));
             State.loadPriorities();
 
-            global.fetch.mockResolvedValueOnce({
-                ok: true,
-                json: async () => ({
-                    response: { response: 'OK', papers: [] }
-                })
-            });
+            global.fetch.mockResolvedValueOnce(finalResponse({
+                response: 'OK',
+                papers: []
+            }));
 
             await sendChatMessage();
 
@@ -157,12 +171,7 @@ describe('Chat Module', () => {
         });
 
         it('should handle error response', async () => {
-            global.fetch.mockResolvedValueOnce({
-                ok: true,
-                json: async () => ({
-                    error: 'Chat error'
-                })
-            });
+            global.fetch.mockResolvedValueOnce(streamError('Chat error'));
 
             await sendChatMessage();
 
@@ -187,12 +196,10 @@ describe('Chat Module', () => {
 
         it('should set current search term', async () => {
             State.setCurrentSearchTerm('');
-            global.fetch.mockResolvedValueOnce({
-                ok: true,
-                json: async () => ({
-                    response: { response: 'OK', papers: [] }
-                })
-            });
+            global.fetch.mockResolvedValueOnce(finalResponse({
+                response: 'OK',
+                papers: []
+            }));
 
             await sendChatMessage();
 
@@ -567,25 +574,20 @@ describe('Chat Module', () => {
 
     describe('sendChatMessage with visualizations', () => {
         it('should render visualizations from response', async () => {
-            global.fetch.mockResolvedValueOnce({
-                ok: true,
-                json: async () => ({
-                    response: {
-                        response: 'Topic evolution analysis',
-                        papers: [],
-                        metadata: {},
-                        visualizations: [{
-                            type: 'topic_evolution',
-                            topics: ['attention'],
-                            conference_data: {
-                                'attention': {
-                                    'NeurIPS': { year_relative: { '2023': 5.0 }, year_counts: { '2023': 5 } }
-                                }
-                            }
-                        }]
+            global.fetch.mockResolvedValueOnce(finalResponse({
+                response: 'Topic evolution analysis',
+                papers: [],
+                metadata: {},
+                visualizations: [{
+                    type: 'topic_evolution',
+                    topics: ['attention'],
+                    conference_data: {
+                        'attention': {
+                            'NeurIPS': { year_relative: { '2023': 5.0 }, year_counts: { '2023': 5 } }
+                        }
                     }
-                })
-            });
+                }]
+            }));
 
             await sendChatMessage();
 
@@ -593,17 +595,12 @@ describe('Chat Module', () => {
         });
 
         it('should not call Plotly when no visualizations', async () => {
-            global.fetch.mockResolvedValueOnce({
-                ok: true,
-                json: async () => ({
-                    response: {
-                        response: 'Just text',
-                        papers: [],
-                        metadata: {},
-                        visualizations: []
-                    }
-                })
-            });
+            global.fetch.mockResolvedValueOnce(finalResponse({
+                response: 'Just text',
+                papers: [],
+                metadata: {},
+                visualizations: []
+            }));
 
             await sendChatMessage();
 
@@ -927,12 +924,11 @@ describe('Chat Module', () => {
         it('sendChatMessage should remove hint on first user message', async () => {
             document.getElementById('chat-messages').innerHTML = buildMcpToolsHintHtml();
 
-            global.fetch.mockResolvedValueOnce({
-                ok: true,
-                json: async () => ({
-                    response: { response: 'reply', papers: [], metadata: {} }
-                })
-            });
+            global.fetch.mockResolvedValueOnce(finalResponse({
+                response: 'reply',
+                papers: [],
+                metadata: {}
+            }));
 
             await sendChatMessage();
 
@@ -944,12 +940,11 @@ describe('Chat Module', () => {
         it('resetChat should re-show the hint', async () => {
             // First remove hint via a chat message
             document.getElementById('chat-messages').innerHTML = buildMcpToolsHintHtml();
-            global.fetch.mockResolvedValueOnce({
-                ok: true,
-                json: async () => ({
-                    response: { response: 'reply', papers: [], metadata: {} }
-                })
-            });
+            global.fetch.mockResolvedValueOnce(finalResponse({
+                response: 'reply',
+                papers: [],
+                metadata: {}
+            }));
             await sendChatMessage();
 
             // Now reset
