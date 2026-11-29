@@ -27,6 +27,46 @@ from abstracts_explorer.utils.http_utils import is_llm_connection_error, is_llm_
 
 from tests.conftest import get_env_test_path
 
+
+def parse_sse_payloads(text: str) -> list[tuple[str, Any]]:
+    """Parse an SSE response body into (event, parsed data) pairs."""
+    events: list[tuple[str, Any]] = []
+    event_name = "message"
+    data_lines: list[str] = []
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if line == "":
+            if data_lines:
+                try:
+                    payload = json.loads("\n".join(data_lines))
+                except ValueError:
+                    payload = "\n".join(data_lines)
+                events.append((event_name, payload))
+            event_name = "message"
+            data_lines = []
+            continue
+        if line.startswith("event:"):
+            event_name = line[6:].strip()
+        elif line.startswith("data:"):
+            data_lines.append(line[5:].lstrip())
+    if data_lines:
+        try:
+            payload = json.loads("\n".join(data_lines))
+        except ValueError:
+            payload = "\n".join(data_lines)
+        events.append((event_name, payload))
+    return events
+
+
+def sse_final_payload(text: str) -> dict[str, Any]:
+    """Return the final event payload from an SSE response body."""
+    events = parse_sse_payloads(text)
+    for event_name, payload in reversed(events):
+        if event_name == "final":
+            assert isinstance(payload, dict)
+            return payload
+    raise AssertionError(f"No final SSE event in response: {events!r}")
+
+
 # Cache for LM Studio availability check to avoid multiple API calls during test collection
 _lm_studio_available_cache = None
 

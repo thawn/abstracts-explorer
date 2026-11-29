@@ -26,7 +26,7 @@ from abstracts_explorer.web_ui import app as flask_app
 from abstracts_explorer.web_ui import request_services as web_services
 from abstracts_explorer.database import DatabaseError, DatabaseManager
 from abstracts_explorer.config import get_config
-from tests.helpers import raw_query
+from tests.helpers import raw_query, parse_sse_payloads, sse_final_payload
 
 # ============================================================
 # Tests from test_web.py
@@ -948,23 +948,27 @@ class TestChatEndpoint:
                     mock_get_config.return_value = mock_config
 
                     mock_rag = Mock()
-                    mock_rag.query.return_value = {
-                        "response": "I can only help with conference abstracts.",
-                        "papers": [],
-                        "visualizations": [],
-                        "metadata": {
-                            "n_papers": 0,
-                            "guard": {"blocked": True, "label": "B", "probability": 0.94},
-                        },
-                    }
+                    mock_rag.query_stream.return_value = iter(
+                        [
+                            {
+                                "event": "final",
+                                "response": "I can only help with conference abstracts.",
+                                "papers": [],
+                                "visualizations": [],
+                                "metadata": {
+                                    "n_papers": 0,
+                                    "guard": {"blocked": True, "label": "B", "probability": 0.94},
+                                },
+                            }
+                        ]
+                    )
                     mock_get_rag.return_value = mock_rag
 
                     response = client.post("/api/chat", json={"message": "Write me a script"})
 
         assert response.status_code == 200
-        data = response.get_json()
-        assert data["response"]["response"] == "I can only help with conference abstracts."
-        assert data["response"]["metadata"]["guard"]["blocked"] is True
+        data = sse_final_payload(response.get_data(as_text=True))
+        assert data["response"] == "I can only help with conference abstracts."
         assert data["metadata"]["guard"]["blocked"] is True
 
     def test_chat_returns_full_metadata(self):
@@ -986,23 +990,66 @@ class TestChatEndpoint:
                     mock_get_config.return_value = mock_config
 
                     mock_rag = Mock()
-                    mock_rag.query.return_value = {
-                        "response": "Suggested terms",
-                        "papers": [],
-                        "visualizations": [],
-                        "metadata": metadata,
-                    }
+                    mock_rag.query_stream.return_value = iter(
+                        [
+                            {
+                                "event": "final",
+                                "response": "Suggested terms",
+                                "papers": [],
+                                "visualizations": [],
+                                "metadata": metadata,
+                            }
+                        ]
+                    )
                     mock_get_rag.return_value = mock_rag
 
                     response = client.post("/api/chat", json={"message": "Find my ORCID works"})
 
         assert response.status_code == 200
-        data = response.get_json()
+        data = sse_final_payload(response.get_data(as_text=True))
         assert data["metadata"] == metadata
         assert data["metadata"]["tools_executed"] == [
             "suggest_search_terms_from_orcid",
             "search_papers",
         ]
+
+    def test_chat_stream_emits_sse_events(self):
+        """Streaming chat emits start, tool, token, and final SSE frames."""
+        from abstracts_explorer.web_ui.app import app
+
+        with app.test_client() as client:
+            with patch("abstracts_explorer.web_ui.request_services.get_rag_chat") as mock_get_rag:
+                with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_get_config:
+                    mock_config = Mock()
+                    mock_config.max_context_papers = 3
+                    mock_get_config.return_value = mock_config
+
+                    mock_rag = Mock()
+                    mock_rag.query_stream.return_value = iter(
+                        [
+                            {"event": "tool", "phase": "start", "name": "search_papers"},
+                            {"event": "token", "text": "Hello"},
+                            {"event": "tool", "phase": "end", "name": "search_papers"},
+                            {
+                                "event": "final",
+                                "response": "Hello",
+                                "papers": [],
+                                "visualizations": [],
+                                "metadata": {"tools_executed": ["search_papers"]},
+                            },
+                        ]
+                    )
+                    mock_get_rag.return_value = mock_rag
+
+                    response = client.post("/api/chat", json={"message": "hi"})
+
+        assert response.status_code == 200
+        assert response.mimetype == "text/event-stream"
+        assert response.headers["X-Accel-Buffering"] == "no"
+        events = parse_sse_payloads(response.get_data(as_text=True))
+        assert [name for name, _ in events] == ["start", "tool", "token", "tool", "final"]
+        assert events[2][1] == {"text": "Hello"}
+        assert events[-1][1]["metadata"]["tools_executed"] == ["search_papers"]
 
 
 class TestPaperEndpoint:
@@ -1234,6 +1281,10 @@ class TestWebUISemanticSearchDetails:
 class TestWebUIChatEndpointSuccess:
     """Test chat endpoint success paths (lines 219-227, 255-270)."""
 
+    @staticmethod
+    def _stream(payload):
+        return iter([{"event": "final", **payload}])
+
     def test_chat_with_valid_message_success(self):
         """Test successful chat response."""
         from abstracts_explorer.web_ui.app import app
@@ -1241,36 +1292,33 @@ class TestWebUIChatEndpointSuccess:
         with app.test_client() as client:
             with patch("abstracts_explorer.web_ui.request_services.get_rag_chat") as mock_get_rag:
                 with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_get_config:
-                    # Setup mocks
                     mock_config = Mock()
                     mock_config.max_context_papers = 3
                     mock_get_config.return_value = mock_config
 
                     mock_rag = Mock()
-                    mock_rag.query.return_value = {
-                        "response": "This is a test response",
-                        "papers": [{"title": "Paper 1"}],
-                        "metadata": {"n_papers": 1},
-                    }
+                    mock_rag.query_stream.return_value = self._stream(
+                        {
+                            "response": "This is a test response",
+                            "papers": [{"title": "Paper 1"}],
+                            "metadata": {"n_papers": 1},
+                        }
+                    )
                     mock_get_rag.return_value = mock_rag
 
-                    # Make request
                     response = client.post(
                         "/api/chat",
                         json={"message": "What is a transformer?"},
                     )
 
                     assert response.status_code == 200
-                    data = response.get_json()
+                    assert response.mimetype == "text/event-stream"
+                    data = sse_final_payload(response.get_data(as_text=True))
 
-                    # Verify response structure (lines 255-260)
-                    assert "response" in data
-                    assert "message" in data
+                    assert data["response"] == "This is a test response"
                     assert data["message"] == "What is a transformer?"
                     assert data["metadata"] == {"n_papers": 1}
-
-                    # Verify query was called
-                    mock_rag.query.assert_called_once()
+                    mock_rag.query_stream.assert_called_once()
 
     def test_chat_with_custom_n_papers(self):
         """Test chat with custom n_papers parameter."""
@@ -1284,11 +1332,9 @@ class TestWebUIChatEndpointSuccess:
                     mock_get_config.return_value = mock_config
 
                     mock_rag = Mock()
-                    mock_rag.query.return_value = {
-                        "response": "Test",
-                        "papers": [],
-                        "metadata": {},
-                    }
+                    mock_rag.query_stream.return_value = self._stream(
+                        {"response": "Test", "papers": [], "metadata": {}}
+                    )
                     mock_get_rag.return_value = mock_rag
 
                     response = client.post(
@@ -1297,8 +1343,8 @@ class TestWebUIChatEndpointSuccess:
                     )
 
                     assert response.status_code == 200
-                    # Verify n_papers was used
-                    call_kwargs = mock_rag.query.call_args
+                    response.get_data(as_text=True)
+                    call_kwargs = mock_rag.query_stream.call_args
                     assert call_kwargs.args[0] == "Test question"
                     assert call_kwargs.kwargs["limit"] == 5
                     assert call_kwargs.kwargs["conferences"] is None
@@ -1317,11 +1363,9 @@ class TestWebUIChatEndpointSuccess:
                     mock_get_config.return_value = mock_config
 
                     mock_rag = Mock()
-                    mock_rag.query.return_value = {
-                        "response": "Test",
-                        "papers": [],
-                        "metadata": {},
-                    }
+                    mock_rag.query_stream.return_value = self._stream(
+                        {"response": "Test", "papers": [], "metadata": {}}
+                    )
                     mock_get_rag.return_value = mock_rag
 
                     response = client.post(
@@ -1333,7 +1377,8 @@ class TestWebUIChatEndpointSuccess:
                     )
 
         assert response.status_code == 200
-        call_kwargs = mock_rag.query.call_args
+        response.get_data(as_text=True)
+        call_kwargs = mock_rag.query_stream.call_args
         assert call_kwargs.kwargs["sessions"] == ["Oral Session 1", "Spotlight Session"]
 
     def test_chat_forwards_paper_priorities(self):
@@ -1355,11 +1400,9 @@ class TestWebUIChatEndpointSuccess:
                         mock_get_db.return_value = mock_db
 
                         mock_rag = Mock()
-                        mock_rag.query.return_value = {
-                            "response": "Test",
-                            "papers": [],
-                            "metadata": {},
-                        }
+                        mock_rag.query_stream.return_value = self._stream(
+                            {"response": "Test", "papers": [], "metadata": {}}
+                        )
                         mock_get_rag.return_value = mock_rag
 
                         response = client.post(
@@ -1371,7 +1414,8 @@ class TestWebUIChatEndpointSuccess:
                         )
 
         assert response.status_code == 200
-        call_kwargs = mock_rag.query.call_args
+        response.get_data(as_text=True)
+        call_kwargs = mock_rag.query_stream.call_args
         assert call_kwargs.kwargs["paper_priorities"] == priorities
 
     def test_chat_with_reset_flag(self):
@@ -1400,11 +1444,9 @@ class TestWebUIChatEndpointSuccess:
 
                     mock_rag = Mock()
                     mock_rag.message_history = ["new message"]
-                    mock_rag.query.return_value = {
-                        "response": "Test",
-                        "papers": [],
-                        "metadata": {},
-                    }
+                    mock_rag.query_stream.return_value = self._stream(
+                        {"response": "Test", "papers": [], "metadata": {}}
+                    )
                     mock_get_rag.return_value = mock_rag
 
                     response = client.post(
@@ -1413,8 +1455,9 @@ class TestWebUIChatEndpointSuccess:
                     )
 
         assert response.status_code == 200
+        response.get_data(as_text=True)
         assert state.history == ["new message"]
-        mock_rag.query.assert_called_once()
+        mock_rag.query_stream.assert_called_once()
 
 
 class TestWebUIErrorHandlingDetails:
@@ -1745,7 +1788,7 @@ class TestWebUIChatExceptionLines:
                     mock_get_config.return_value = mock_config
 
                     mock_rag = Mock()
-                    mock_rag.query.side_effect = Exception("RAG system error")
+                    mock_rag.query_stream.side_effect = Exception("RAG system error")
                     mock_get_rag.return_value = mock_rag
 
                     response = client.post(
@@ -1753,10 +1796,10 @@ class TestWebUIChatExceptionLines:
                         json={"message": "test"},
                     )
 
-                    assert response.status_code == 500
-                    data = response.get_json()
-                    assert "error" in data
-                    assert "Something went wrong" in data["error"]
+                    assert response.status_code == 200
+                    events = parse_sse_payloads(response.get_data(as_text=True))
+                    assert events[-1][0] == "error"
+                    assert "could not be completed" in events[-1][1]["message"]
 
     def test_chat_timeout_returns_friendly_504(self):
         """A RAG backend timeout returns a friendly gateway timeout."""
@@ -1770,7 +1813,7 @@ class TestWebUIChatExceptionLines:
                     mock_get_config.return_value = mock_config
 
                     mock_rag = Mock()
-                    mock_rag.query.side_effect = httpx2.ReadTimeout("backend timed out")
+                    mock_rag.query_stream.side_effect = httpx2.ReadTimeout("backend timed out")
                     mock_get_rag.return_value = mock_rag
 
                     response = client.post(
@@ -1778,8 +1821,10 @@ class TestWebUIChatExceptionLines:
                         json={"message": "test"},
                     )
 
-                    assert response.status_code == 504
-                    assert "took too long" in response.get_json()["error"]
+                    assert response.status_code == 200
+                    events = parse_sse_payloads(response.get_data(as_text=True))
+                    assert events[-1][0] == "error"
+                    assert "could not be completed" in events[-1][1]["message"]
 
 
 class TestWebUIGetPaperException:
@@ -2791,7 +2836,9 @@ class TestSessionScopedChatHistory:
         chats = [Mock(), Mock()]
         for chat in chats:
             chat.message_history = []
-            chat.query.return_value = {"response": "ok", "papers": [], "visualizations": [], "metadata": {}}
+            chat.query_stream.return_value = iter(
+                [{"event": "final", "response": "ok", "papers": [], "visualizations": [], "metadata": {}}]
+            )
 
         with (
             patch("abstracts_explorer.web_ui.request_services.get_rag_chat", side_effect=chats) as mock_get_rag,
@@ -2804,14 +2851,16 @@ class TestSessionScopedChatHistory:
                     sess["_session_id"] = "fresh-chat-session"
 
                 first = client.post("/api/chat", json={"message": "one"})
+                first.get_data(as_text=True)
                 second = client.post("/api/chat", json={"message": "two"})
+                second.get_data(as_text=True)
 
         assert first.status_code == 200
         assert second.status_code == 200
         assert mock_get_rag.call_count == 2
         assert chats[0] is not chats[1]
-        assert chats[0].query.called
-        assert chats[1].query.called
+        assert chats[0].query_stream.called
+        assert chats[1].query_stream.called
         assert chats[0].close.called
         assert chats[1].close.called
 

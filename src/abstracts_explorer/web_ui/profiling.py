@@ -87,8 +87,11 @@ def init_profiling(app: Flask) -> Optional[ProfilingSession]:
         profile = getattr(g, "_abstracts_profile", None)
         if profile is None:
             return response
-        profile.response_bytes = response.calculate_content_length() or 0
         response.headers["X-Request-ID"] = profile.request_id
+        if response.mimetype == "text/event-stream":
+            response.call_on_close(lambda: session.finish_request(profile, response.status_code))
+            return response
+        profile.response_bytes = response.calculate_content_length() or 0
         session.finish_request(profile, response.status_code)
         return response
 

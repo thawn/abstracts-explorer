@@ -126,6 +126,107 @@ def _percentile(values: Iterable[float], fraction: float) -> float:
     return ordered[low] + (ordered[high] - ordered[low]) * (rank - low)
 
 
+def _request_chat_stream(
+    session: requests.Session,
+    base_url: str,
+    scenario: Scenario,
+    timeout: float,
+    verify: bool,
+    run: int,
+) -> Result:
+    """Execute a streaming chat scenario and measure the full SSE response."""
+    url = f"{base_url}{scenario.path}"
+    started = time.perf_counter()
+    try:
+        response = session.request(
+            scenario.method,
+            url,
+            json=scenario.json_body,
+            params=scenario.params,
+            timeout=timeout,
+            verify=verify,
+            stream=True,
+        )
+        if response.status_code != 200:
+            body = response.content
+            return Result(
+                scenario=scenario.name,
+                run=run,
+                method=scenario.method,
+                path=scenario.path,
+                status=response.status_code,
+                elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                response_bytes=len(body),
+                error=body.decode("utf-8", "replace")[:500],
+            )
+
+        event_name = "message"
+        data_lines: List[str] = []
+        response_bytes = 0
+        first_token_ms: Optional[float] = None
+        final_payload: Optional[Dict[str, Any]] = None
+        stream_error = ""
+
+        for raw_line in response.iter_lines(decode_unicode=True):
+            if raw_line is None:
+                continue
+            line = raw_line.decode("utf-8", "replace") if isinstance(raw_line, bytes) else raw_line
+            response_bytes += len(line.encode("utf-8")) + 1
+            if line == "":
+                if data_lines:
+                    payload: Any
+                    try:
+                        payload = json.loads("\n".join(data_lines))
+                    except ValueError:
+                        payload = {}
+                    if event_name == "final" and isinstance(payload, dict):
+                        final_payload = payload
+                    elif event_name == "token" and first_token_ms is None:
+                        first_token_ms = (time.perf_counter() - started) * 1000.0
+                    elif event_name == "error" and isinstance(payload, dict):
+                        stream_error = str(payload.get("message") or "stream error")
+                event_name = "message"
+                data_lines = []
+                continue
+            if line.startswith("event:"):
+                event_name = line[6:].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line[5:].lstrip())
+
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        details: Dict[str, Any] = {}
+        if first_token_ms is not None:
+            details["time_to_first_token_ms"] = round(first_token_ms, 1)
+        if final_payload:
+            metadata = final_payload.get("metadata")
+            if isinstance(metadata, dict):
+                details["tools_executed"] = metadata.get("tools_executed", [])
+                details["n_papers"] = metadata.get("n_papers")
+            if "response" in final_payload:
+                details["response_chars"] = len(str(final_payload["response"]))
+        return Result(
+            scenario=scenario.name,
+            run=run,
+            method=scenario.method,
+            path=scenario.path,
+            status=response.status_code,
+            elapsed_ms=elapsed_ms,
+            response_bytes=response_bytes,
+            error=stream_error,
+            details=details,
+        )
+    except requests.exceptions.RequestException as exc:
+        return Result(
+            scenario=scenario.name,
+            run=run,
+            method=scenario.method,
+            path=scenario.path,
+            status=None,
+            elapsed_ms=(time.perf_counter() - started) * 1000.0,
+            error=str(exc),
+        )
+
+
 def _request(
     session: requests.Session,
     base_url: str,
@@ -135,6 +236,9 @@ def _request(
     run: int,
 ) -> Result:
     """Execute one scenario and measure it."""
+    if scenario.chat:
+        return _request_chat_stream(session, base_url, scenario, timeout, verify, run)
+
     url = f"{base_url}{scenario.path}"
     started = time.perf_counter()
     try:

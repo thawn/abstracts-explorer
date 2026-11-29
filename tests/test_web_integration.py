@@ -21,7 +21,13 @@ from abstracts_explorer.database import DatabaseManager
 from abstracts_explorer.mcp import close_mcp_resources
 from abstracts_explorer.rag import shutdown_tool_executor
 from tests.conftest import set_test_db
-from tests.helpers import raw_query, requires_lm_studio, find_free_port, stop_test_server
+from tests.helpers import (
+    find_free_port,
+    raw_query,
+    requires_lm_studio,
+    sse_final_payload,
+    stop_test_server,
+)
 
 # Helper functions imported from test_helpers:
 # - check_lm_studio_available(): Check if LM Studio is running
@@ -785,15 +791,12 @@ class TestWebUIChatEndpointFull:
 
         # Chat requires LM Studio, so it may fail gracefully
         if response.status_code == 200:
-            data = response.json()
+            assert response.headers.get("content-type", "").startswith("text/event-stream")
+            data = sse_final_payload(response.text)
 
-            # Check response structure
             assert isinstance(data, dict)
-            assert "response" in data or "message" in data
-
-            # If successful, response should be a string
-            if "response" in data:
-                assert isinstance(data["response"], (str, dict))
+            assert "response" in data
+            assert isinstance(data["response"], str)
         else:
             # Should return proper error
             assert response.status_code in [400, 500]
@@ -831,13 +834,13 @@ class TestWebUIChatEndpointFull:
         assert response1.status_code in [200, 400, 500]
         assert response2.status_code in [200, 400, 500]
 
-        # If they succeed, both should have valid structure
+        # If they succeed, both should have valid final events
         if response1.status_code == 200:
-            data1 = response1.json()
+            data1 = sse_final_payload(response1.text)
             assert isinstance(data1, dict)
 
         if response2.status_code == 200:
-            data2 = response2.json()
+            data2 = sse_final_payload(response2.text)
             assert isinstance(data2, dict)
 
     @requires_lm_studio
@@ -863,7 +866,10 @@ class TestWebUIChatEndpointFull:
         # Should handle the parameter
         assert response.status_code in [200, 400, 500]
 
-        data = response.json()
+        if response.status_code == 200:
+            data = sse_final_payload(response.text)
+        else:
+            data = response.json()
         assert isinstance(data, dict)
 
     def test_chat_reset_endpoint(self, web_server):

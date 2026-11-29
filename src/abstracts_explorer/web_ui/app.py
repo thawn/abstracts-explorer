@@ -15,7 +15,7 @@ import logging
 import json
 from pathlib import Path
 from typing import List, cast
-from flask import Flask, Response, render_template, request, jsonify, send_file, abort
+from flask import Flask, Response, render_template, request, jsonify, send_file, abort, stream_with_context
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from abstracts_explorer.database import normalize_model_name
@@ -184,6 +184,12 @@ def _apply_cache_policy(response: Response) -> Response:
     response.headers["Cache-Control"] = f"public, max-age={_METADATA_CACHE_TTL_SECONDS}"
     response.add_etag()
     return cast(Response, response.make_conditional(request))
+
+
+def _sse_event(event: str, data: dict) -> str:
+    """Format one server-sent event frame."""
+    payload = json.dumps(data, default=str, separators=(",", ":"))
+    return f"event: {event}\ndata: {payload}\n\n"
 
 
 def _maybe_gzip_json(response: Response) -> Response:
@@ -683,8 +689,9 @@ def chat():
 
     Returns
     -------
-    dict
-        Chat response with papers used
+    Response
+        Server-sent event stream. Events are ``start``, ``tool``, ``token``,
+        ``final``, and ``error``.
     """
     config = services.get_config()  # Get config lazily
     data = get_json_object()
@@ -709,26 +716,38 @@ def chat():
 
     enforce_client_rate_limit(_client_id())
 
-    # Get response with filters
-    database = services.get_database()
-    available_conferences = database.get_conferences()
-    with services.chat_session(reset=reset) as rag:
-        response = rag.query(
-            message,
-            limit=n_papers,
-            conferences=conferences if conferences else None,
-            years=years if years else None,
-            sessions=sessions if sessions else None,
-            available_conferences=available_conferences,
-            paper_priorities=paper_priorities,
-        )
+    def generate():
+        try:
+            database = services.get_database()
+            available_conferences = database.get_conferences()
+            with services.chat_session(reset=reset) as rag:
+                yield _sse_event("start", {"message": message})
+                for event in rag.query_stream(
+                    message,
+                    limit=n_papers,
+                    conferences=conferences if conferences else None,
+                    years=years if years else None,
+                    sessions=sessions if sessions else None,
+                    available_conferences=available_conferences,
+                    paper_priorities=paper_priorities,
+                ):
+                    event_name = event.pop("event", "message")
+                    if event_name == "final":
+                        event.setdefault("message", message)
+                    elif event_name == "error":
+                        event["message"] = "The chat request could not be completed. Please try again."
+                    yield _sse_event(event_name, event)
+        except Exception:
+            logger.exception("Streaming chat failed")
+            yield _sse_event("error", {"message": "The chat request could not be completed. Please try again."})
 
-    return jsonify(
-        {
-            "response": response,
-            "message": message,
-            "metadata": response.get("metadata", {}),
-        }
+    return Response(
+        stream_with_context(generate()),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 

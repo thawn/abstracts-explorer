@@ -3,6 +3,10 @@
  */
 
 import { jest } from '@jest/globals';
+import { TextDecoder, TextEncoder } from 'util';
+
+global.TextDecoder = TextDecoder;
+global.TextEncoder = TextEncoder;
 
 // Mock dependencies
 global.fetch = jest.fn();
@@ -121,6 +125,35 @@ describe('Chat Module', () => {
             expect(body.paper_priorities).toEqual({
                 paper1: { priority: 5, searchTerm: 'llms' }
             });
+        });
+
+        it('should render streamed tokens and final metadata', async () => {
+            const chunks = [
+                'event: tool\ndata: {"phase":"start","name":"search_papers"}\n\n',
+                'event: token\ndata: {"text":"Hello"}\n\n',
+                'event: final\ndata: {"response":"Hello world","papers":[],"metadata":{}}\n\n'
+            ];
+            let index = 0;
+            global.fetch.mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                body: {
+                    getReader() {
+                        return {
+                            async read() {
+                                if (index >= chunks.length) return { value: undefined, done: true };
+                                return { value: new TextEncoder().encode(chunks[index++]), done: false };
+                            },
+                            releaseLock() {}
+                        };
+                    }
+                }
+            });
+
+            await sendChatMessage();
+
+            const messages = document.getElementById('chat-messages');
+            expect(messages.innerHTML).toContain('Hello world');
         });
 
         it('should handle error response', async () => {
