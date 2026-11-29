@@ -154,6 +154,48 @@ def test_format_conference_topics_result():
     assert "50 papers" in result
 
 
+def test_format_conference_topics_result_multiple_conferences():
+    """Multi-conference envelopes are formatted instead of reported as unknown."""
+    data = {
+        "conference_results": [
+            {
+                "conference": "NeurIPS",
+                "n_topics": 1,
+                "total_papers": 150,
+                "topics": [
+                    {
+                        "topic": "Transformers",
+                        "paper_count": 60,
+                        "keywords": ["attention"],
+                    }
+                ],
+            },
+            {
+                "conference": "ICLR",
+                "n_topics": 1,
+                "total_papers": 80,
+                "topics": [
+                    {
+                        "topic": "Diffusion Models",
+                        "paper_count": 40,
+                        "keywords": ["diffusion"],
+                    }
+                ],
+            },
+        ]
+    }
+
+    result = _format_conference_topics_result(data)
+
+    assert "unknown (0 papers, 0 topics)" not in result
+    assert "Conference Topics for NeurIPS" in result
+    assert "150 papers" in result
+    assert "Transformers" in result
+    assert "Conference Topics for ICLR" in result
+    assert "80 papers" in result
+    assert "Diffusion Models" in result
+
+
 def test_format_topic_evolution_result():
     """Test formatting topic evolution result for LLM."""
     data = {

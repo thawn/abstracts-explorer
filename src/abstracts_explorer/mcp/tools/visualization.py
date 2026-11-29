@@ -323,12 +323,16 @@ def get_cluster_visualization(
 
         combined = _merge_conference_payloads(payloads)
         all_points = combined["points"]
+        total_points = len(all_points)
+        max_points = 1000
 
         result = {
             "n_dimensions": 2,
-            "n_points": len(all_points),
+            "n_points": total_points,
+            "total_points": total_points,
+            "truncated": total_points > max_points,
             "statistics": combined["statistics"],
-            "points": all_points[:1000],
+            "points": all_points[:max_points],
             "cluster_centers": combined["cluster_centers"],
             "cluster_labels": combined["cluster_labels"],
             "cluster_descriptions": combined["cluster_descriptions"],

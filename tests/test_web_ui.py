@@ -2875,9 +2875,22 @@ class TestClusteringEndpoint:
         # Note: JSON serialization converts int keys to strings
         cached_results = {
             "points": [{"id": "test", "x": 1.0, "y": 2.0, "cluster": 0}],
-            "statistics": {"n_clusters": 1, "total_papers": 1},
+            "statistics": {"n_clusters": 1, "total_papers": 1, "cluster_sizes": {0: 1}},
             "cluster_centers": {"0": {"x": 1.0, "y": 2.0}},
-            "hierarchy": {"method": "bertopic", "n_topics": 1, "tree": []},
+            "hierarchy": {
+                "method": "bertopic",
+                "n_topics": 1,
+                "tree": [
+                    {
+                        "id": 10,
+                        "topics": [0],
+                        "label": "Parent",
+                        "description": "Parent desc.",
+                        "distance": 0.1,
+                        "center": {"x": 1.0, "y": 2.0},
+                    }
+                ],
+            },
         }
 
         with app.test_client() as client:
@@ -2895,7 +2908,9 @@ class TestClusteringEndpoint:
 
                     assert response.status_code == 200
                     data = response.get_json()
-                    assert data == cached_results
+                    assert data["points"] == cached_results["points"]
+                    assert data["cluster_centers"] == cached_results["cluster_centers"]
+                    assert data["hierarchy"]["levels"]
                     # Verify cache was queried with fixed parameters
                     mock_db.get_clustering_cache.assert_called_once()
                     call_kwargs = mock_db.get_clustering_cache.call_args[1]
@@ -3058,9 +3073,22 @@ class TestClusteringEndpoint:
 
         cached_results = {
             "points": [],
-            "statistics": {"n_clusters": 0, "total_papers": 0},
+            "statistics": {"n_clusters": 0, "total_papers": 0, "cluster_sizes": {}},
             "cluster_centers": {},
-            "hierarchy": {"method": "bertopic", "n_topics": 0, "tree": []},
+            "hierarchy": {
+                "method": "bertopic",
+                "n_topics": 1,
+                "tree": [
+                    {
+                        "id": 10,
+                        "topics": [],
+                        "label": "Parent",
+                        "description": "",
+                        "distance": 0.1,
+                        "center": {"x": 0.0, "y": 0.0},
+                    }
+                ],
+            },
         }
 
         with app.test_client() as client:
@@ -4006,7 +4034,7 @@ class TestExportInterestingPapersPriorities:
             with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
                 with patch("abstracts_explorer.web_ui.app.export_papers_to_zip") as mock_export:
                     mock_db = Mock()
-                    mock_db.get_paper_by_uid.return_value = paper
+                    mock_db.get_papers_by_uids.return_value = [paper]
                     mock_get_db.return_value = mock_db
                     mock_export.return_value = io.BytesIO(b"zip-bytes")
 
@@ -4247,3 +4275,148 @@ class TestHttpCaching:
             response = client.get("/api/paper/unknown")
 
         assert response.headers.get("Cache-Control") == "no-store"
+
+
+class TestPhase1CorrectnessRegressions:
+    """Regression tests for Phase 1 correctness fixes."""
+
+    def test_search_rejects_whitespace_only_query(self, client):
+        response = client.post("/api/search", json={"query": "   "})
+
+        assert response.status_code == 400
+        assert "error" in response.get_json()
+
+    def test_search_treats_string_false_as_false(self, client):
+        mock_db = Mock()
+        mock_db.search.return_value = []
+
+        with (
+            patch.object(web_services, "get_database", return_value=mock_db),
+            patch.object(web_services, "get_embeddings_manager") as mock_embeddings,
+        ):
+            response = client.post("/api/search", json={"query": "test", "use_embeddings": "false"})
+
+        assert response.status_code == 200
+        mock_embeddings.assert_not_called()
+
+    def test_chat_rejects_whitespace_only_message(self, client):
+        response = client.post("/api/chat", json={"message": "   "})
+
+        assert response.status_code == 400
+        assert "error" in response.get_json()
+
+    def test_chat_treats_string_false_reset_as_false(self):
+        from abstracts_explorer.web_ui.app import _reset_rag_chat_local
+
+        _reset_rag_chat_local()
+        with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
+            mock_config.return_value = Mock(max_context_papers=5)
+            with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
+                mock_get_db.return_value = Mock(get_conferences=Mock(return_value=[]))
+                with patch("abstracts_explorer.web_ui.app.services.chat_session") as mock_chat_session:
+                    mock_chat_session.return_value.__enter__.return_value.query_stream.return_value = iter([])
+                    with flask_app.test_client() as local_client:
+                        local_client.post("/api/chat", json={"message": "Hello", "reset": "false"})
+
+        assert mock_chat_session.call_args.kwargs["reset"] is False
+
+    def test_custom_cluster_search_rejects_whitespace_query(self, client):
+        response = client.post("/api/clusters/search", json={"query": "   "})
+
+        assert response.status_code == 400
+        assert "error" in response.get_json()
+
+    def test_topic_evolution_rejects_whitespace_keywords(self, client):
+        response = client.post("/api/topic-evolution", json={"topic_keywords": "   "})
+
+        assert response.status_code == 400
+        assert "error" in response.get_json()
+
+    def test_topic_evolution_tool_error_returns_error_status(self, client):
+        from abstracts_explorer.mcp.errors import ToolError
+
+        with patch(
+            "abstracts_explorer.mcp_server.get_topic_evolution",
+            side_effect=ToolError("backend unavailable"),
+        ):
+            response = client.post("/api/topic-evolution", json={"topic_keywords": "transformers"})
+
+        assert response.status_code >= 500
+        assert "backend unavailable" in response.get_json()["error"]
+
+    def test_compute_clusters_rejects_empty_tree_even_with_centers(self):
+        cached_results = {
+            "points": [],
+            "statistics": {"n_clusters": 0, "total_papers": 0},
+            "cluster_centers": {},
+            "hierarchy": {"method": "bertopic", "n_topics": 0, "tree": []},
+        }
+
+        with flask_app.test_client() as local_client:
+            with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
+                with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
+                    mock_config.return_value = Mock(embedding_model="test-model")
+                    mock_db = Mock()
+                    mock_db.get_clustering_cache.return_value = cached_results
+                    mock_get_db.return_value = mock_db
+
+                    response = local_client.post("/api/clusters/compute", json={})
+
+        assert response.status_code == 409
+        assert "precomputed centers" in response.get_json()["error"]
+
+    def test_filter_cluster_results_ignores_malformed_cluster_ids(self):
+        import importlib
+
+        app_module = importlib.import_module("abstracts_explorer.web_ui.app")
+
+        cached = {
+            "points": [
+                {"id": "p1", "cluster": "not-an-int", "x": 0.0, "y": 0.0, "location": "Poster"},
+            ],
+            "statistics": {},
+            "hierarchy": {},
+        }
+
+        with patch.object(app_module, "build_cluster_centers_from_points", return_value={}):
+            result = app_module._filter_cluster_results_by_locations(cached, ["Poster"])
+
+        assert result["statistics"]["cluster_sizes"] == {}
+        assert result["statistics"]["n_clusters"] == 0
+
+    def test_export_uses_batch_fetch(self):
+        import io
+
+        paper = {"uid": "p1", "title": "Paper", "year": 2026, "conference": "ICLR"}
+
+        with flask_app.test_client() as local_client:
+            with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
+                with patch("abstracts_explorer.web_ui.app.export_papers_to_zip") as mock_export:
+                    mock_db = Mock()
+                    mock_db.get_papers_by_uids.return_value = [paper]
+                    mock_get_db.return_value = mock_db
+                    mock_export.return_value = io.BytesIO(b"zip-bytes")
+
+                    response = local_client.post(
+                        "/api/export/interesting-papers",
+                        json={"paper_ids": ["p1"], "priorities": {}},
+                    )
+
+        assert response.status_code == 200
+        mock_db.get_papers_by_uids.assert_called_once_with(["p1"])
+        mock_db.get_paper_by_uid.assert_not_called()
+
+    def test_export_database_error_returns_500(self):
+        with flask_app.test_client() as local_client:
+            with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
+                mock_db = Mock()
+                mock_db.get_papers_by_uids.side_effect = RuntimeError("Database connection lost")
+                mock_get_db.return_value = mock_db
+
+                response = local_client.post(
+                    "/api/export/interesting-papers",
+                    json={"paper_ids": ["p1"], "priorities": {}},
+                )
+
+        assert response.status_code == 500
+        assert "error" in response.get_json()

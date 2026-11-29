@@ -45,6 +45,7 @@ from abstracts_explorer.web_ui.request_services import (
 from abstracts_explorer.web_ui.api_utils import (
     ApiError,
     api_error_handler,
+    coerce_bool,
     coerce_int_list,
     coerce_limit,
     coerce_number,
@@ -381,7 +382,15 @@ def _filter_cluster_results_by_locations(cached: dict, locations: List[str]) -> 
             continue
         counts[cluster_id] = counts.get(cluster_id, 0) + 1
 
-    cluster_sizes = {int(key): int(value) for key, value in counts.items() if int(key) >= 0}
+    cluster_sizes: dict = {}
+    for key, value in counts.items():
+        try:
+            cluster_id = int(key)
+        except (TypeError, ValueError):
+            logger.warning("Ignoring malformed cluster id %r in cached clustering data", key)
+            continue
+        if cluster_id >= 0:
+            cluster_sizes[cluster_id] = int(value)
     n_noise = sum(1 for point in points if point.get("cluster") == -1)
     statistics = dict(cached.get("statistics") or {})
     statistics.update(
@@ -570,7 +579,7 @@ def search():
     """
     data = get_json_object()
     query = coerce_text(data.get("query"), "query", _MAX_QUERY_LENGTH)
-    use_embeddings = bool(data.get("use_embeddings", False))
+    use_embeddings = coerce_bool(data.get("use_embeddings"), "use_embeddings")
     limit = coerce_limit(data.get("limit", 10))
     sessions = coerce_str_list(data.get("sessions", []), "sessions", max_items=_MAX_FILTER_ITEMS)
     years = coerce_int_list(data.get("years", []), "years", max_items=_MAX_FILTER_ITEMS)
@@ -584,7 +593,7 @@ def search():
         maximum=_MAX_DISTANCE,
     )
 
-    if not query:
+    if not query.strip():
         return jsonify({"error": "Query is required"}), 400
 
     if use_embeddings:
@@ -699,7 +708,7 @@ def chat():
     n_papers = coerce_limit(
         data.get("n_papers", config.max_context_papers), default=config.max_context_papers, maximum=100
     )
-    reset = bool(data.get("reset", False))
+    reset = coerce_bool(data.get("reset"), "reset")
     paper_priorities = data.get("paper_priorities", {}) or {}
     if not isinstance(paper_priorities, dict):
         raise ApiError("paper_priorities must be an object", 400)
@@ -711,7 +720,7 @@ def chat():
     years = coerce_int_list(data.get("years", []), "years", max_items=_MAX_FILTER_ITEMS)
     conferences = coerce_str_list(data.get("conferences", []), "conferences", max_items=_MAX_FILTER_ITEMS)
 
-    if not message:
+    if not message.strip():
         return jsonify({"error": "Message is required"}), 400
 
     enforce_client_rate_limit(_client_id())
@@ -851,7 +860,7 @@ def compute_clusters():
         if not locations:
             tree = hierarchy.get("tree") or []
             centers = cached.get("cluster_centers")
-            has_centers = isinstance(centers, dict) and all(node.get("center") for node in tree)
+            has_centers = isinstance(centers, dict) and bool(tree) and all(node.get("center") for node in tree)
             if not has_centers:
                 raise ApiError(
                     "Cached clustering data is missing precomputed centers. "
@@ -914,6 +923,8 @@ def search_custom_cluster():
         return jsonify({"error": "Missing required field: query"}), 400
 
     query = coerce_text(data["query"], "query", _MAX_QUERY_LENGTH)
+    if not query.strip():
+        return jsonify({"error": "Missing required field: query"}), 400
     distance_threshold = coerce_number(
         data.get("distance"),
         "distance",
@@ -992,6 +1003,8 @@ def topic_evolution():
         return jsonify({"error": "Missing required field: topic_keywords"}), 400
 
     topic_keywords = coerce_text(data["topic_keywords"], "topic_keywords", _MAX_QUERY_LENGTH)
+    if not topic_keywords.strip():
+        return jsonify({"error": "Missing required field: topic_keywords"}), 400
     conferences = coerce_str_list(data.get("conferences"), "conferences", max_items=_MAX_FILTER_ITEMS) or None
     distance_threshold = coerce_number(
         data.get("distance_threshold"),
@@ -1013,7 +1026,7 @@ def topic_evolution():
                 distance_threshold=distance_threshold,
             )
     except ToolError as exc:
-        return jsonify({"error": str(exc)})
+        return jsonify({"error": str(exc)}), 502
 
     result = json.loads(result_json)
     return jsonify(result)
@@ -1098,34 +1111,31 @@ def export_interesting_papers():
                 400,
             )
 
-    # Fetch papers from database
+    # Fetch papers from database in one batch to avoid an N+1 query.
     database = services.get_database()
-    papers = []
-    for paper_id in paper_ids:
-        try:
-            paper = database.get_paper_by_uid(str(paper_id))
-            if paper is None:
-                logger.warning(f"Paper {paper_id} not found")
-                continue
-            priority_data = priorities.get(str(paper_id), {})
-            try:
-                priority_value = int(priority_data.get("priority", 0))
-            except (TypeError, ValueError) as exc:
-                raise ApiError(f"Invalid priority for paper '{paper_id}'", 400) from exc
-            paper["priority"] = max(0, min(priority_value, 5))
-            paper["searchTerm"] = coerce_text(
-                priority_data.get("searchTerm", "Unknown"),
-                "searchTerm",
-                _MAX_SEARCH_TERM_LENGTH,
-                default="Unknown",
-            )
+    requested_uids = [str(paper_id) for paper_id in paper_ids]
+    fetched_papers = database.get_papers_by_uids(requested_uids)
+    fetched_uids = {paper.get("uid") for paper in fetched_papers}
+    for paper_uid in requested_uids:
+        if paper_uid not in fetched_uids:
+            logger.warning(f"Paper {paper_uid} not found")
 
-            papers.append(paper)
-        except ApiError:
-            raise
-        except Exception:
-            logger.warning(f"Paper {paper_id} not found")
-            continue
+    papers = []
+    for paper in fetched_papers:
+        paper_uid = str(paper.get("uid", ""))
+        priority_data = priorities.get(paper_uid, {})
+        try:
+            priority_value = int(priority_data.get("priority", 0))
+        except (TypeError, ValueError) as exc:
+            raise ApiError(f"Invalid priority for paper '{paper_uid}'", 400) from exc
+        paper["priority"] = max(0, min(priority_value, 5))
+        paper["searchTerm"] = coerce_text(
+            priority_data.get("searchTerm", "Unknown"),
+            "searchTerm",
+            _MAX_SEARCH_TERM_LENGTH,
+            default="Unknown",
+        )
+        papers.append(paper)
 
     if not papers:
         return jsonify({"error": "No papers found"}), 404

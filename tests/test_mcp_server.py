@@ -1013,12 +1013,51 @@ class TestTopicEvolutionAndRelevance:
 
         assert result["n_dimensions"] == 2
         assert result["n_points"] == 2
+        assert result["total_points"] == 2
+        assert result["truncated"] is False
         assert [point["cluster"] for point in result["points"]] == [90, 91]
         assert result["cluster_centers"]["90"] == {"x": 9.0, "y": 9.0}
         assert result["cluster_labels"] == {"90": "Level 9 A", "91": "Level 9 B"}
         assert result["cluster_descriptions"] == {"90": "Level 9 first", "91": "Level 9 second"}
         assert result["statistics"]["n_clusters"] == 2
         mock_db.get_clustering_cache.assert_called_once()
+
+    @patch("abstracts_explorer.mcp.tools.visualization._select_visualization_level")
+    @patch("abstracts_explorer.mcp.resources._get_shared_database")
+    @patch("abstracts_explorer.mcp.shared_dependencies.get_config")
+    def test_get_cluster_visualization_reports_truncation(self, mock_config, mock_get_db, mock_select):
+        mock_config.return_value = Mock(collection_name="papers", embedding_model="test-model")
+        mock_db = Mock()
+        mock_get_db.return_value = mock_db
+        points = [{"id": f"p{index}", "x": float(index), "y": 0.0, "cluster": 0} for index in range(1001)]
+        mock_db.get_clustering_cache.return_value = {
+            "points": points,
+            "statistics": {"n_clusters": 1, "n_noise": 0, "cluster_sizes": {0: 1001}, "total_papers": 1001},
+            "cluster_centers": {"0": {"x": 500.0, "y": 0.0}},
+            "cluster_labels": {"0": "Cluster A"},
+            "cluster_descriptions": {"0": "First cluster"},
+        }
+        mock_select.return_value = {
+            "mapping": {"0": 0},
+            "clusters": [
+                {
+                    "id": 0,
+                    "label": "Cluster A",
+                    "description": "First cluster",
+                    "size": 1001,
+                    "center": {"x": 500.0, "y": 0.0},
+                }
+            ],
+        }
+
+        from abstracts_explorer.mcp_server import get_cluster_visualization
+
+        result = json.loads(get_cluster_visualization(conferences=["NeurIPS"]))
+
+        assert result["total_points"] == 1001
+        assert result["n_points"] == 1001
+        assert len(result["points"]) == 1000
+        assert result["truncated"] is True
 
     @patch("abstracts_explorer.mcp.resources._get_shared_database")
     @patch("abstracts_explorer.mcp.shared_dependencies.get_config")

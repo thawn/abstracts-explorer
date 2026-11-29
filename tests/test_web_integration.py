@@ -1402,8 +1402,8 @@ class TestTopicEvolutionIntegration:
         """
         Test that omitting conferences causes the MCP tool to return an error.
 
-        The endpoint returns HTTP 200 but the response body contains an "error"
-        key because the MCP tool itself enforces the conference requirement.
+        The MCP tool enforces the conference requirement; the endpoint maps that
+        failure to a non-success status while keeping the error in the JSON body.
         """
         host, port, base_url = web_server
 
@@ -1413,8 +1413,7 @@ class TestTopicEvolutionIntegration:
             timeout=10,
         )
 
-        # The MCP tool returns a JSON error rather than raising — endpoint stays 200
-        assert response.status_code == 200
+        assert response.status_code == 502
         data = response.json()
         assert "error" in data
 

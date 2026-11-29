@@ -202,6 +202,49 @@ def get_json_object() -> Dict[str, Any]:
     return data
 
 
+def coerce_bool(value: Any, name: str, default: bool = False) -> bool:
+    """
+    Coerce a client-supplied value into a strict boolean.
+
+    Accepts real booleans and the explicit string/number spellings ``true``,
+    ``false``, ``1``, and ``0`` (case-insensitive for strings).  Anything else,
+    including the empty string, is rejected.  This avoids treating the string
+    ``"false"`` as truthy.
+
+    Parameters
+    ----------
+    value : Any
+        Raw client value.  ``None`` selects ``default``.
+    name : str
+        Parameter name used in the error message.
+    default : bool, optional
+        Value returned when ``value`` is ``None``.
+
+    Returns
+    -------
+    bool
+        Parsed boolean value.
+
+    Raises
+    ------
+    ApiError
+        If the value is not an explicit boolean.
+    """
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in ("true", "1"):
+            return True
+        if normalized in ("false", "0"):
+            return False
+    elif isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    raise ApiError(f"{name} must be a boolean", 400)
+
+
 def coerce_limit(value: Any, default: int = 10, minimum: int = 1, maximum: int = 1000) -> int:
     """Coerce a client-supplied result limit into a safe integer range."""
     if value is None:

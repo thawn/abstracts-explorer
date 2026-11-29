@@ -10,6 +10,7 @@ from abstracts_explorer.utils.read_only import ReadOnlyError
 from abstracts_explorer.web_ui.api_utils import (
     ApiError,
     api_error_handler,
+    coerce_bool,
     get_conference_year_params,
     get_int_param,
 )
@@ -283,3 +284,30 @@ def test_api_error_default_status():
     error = ApiError("failure")
     assert error.message == "failure"
     assert error.status_code == 500
+
+
+@pytest.mark.parametrize("value", [True, "true", "True", "1", 1])
+def test_coerce_bool_accepts_truthy_values(value):
+    """coerce_bool accepts booleans, truthy strings, and 1."""
+    assert coerce_bool(value, "flag") is True
+
+
+@pytest.mark.parametrize("value", [False, "false", "False", "0", 0])
+def test_coerce_bool_accepts_falsy_values(value):
+    """coerce_bool treats the string 'false' as false, not truthy."""
+    assert coerce_bool(value, "flag") is False
+
+
+def test_coerce_bool_uses_default_for_none():
+    """coerce_bool returns the default when the value is absent."""
+    assert coerce_bool(None, "flag", default=True) is True
+    assert coerce_bool(None, "flag", default=False) is False
+
+
+@pytest.mark.parametrize("value", ["yes", "no", "", "truthy", 2, []])
+def test_coerce_bool_rejects_ambiguous_values(value):
+    """coerce_bool rejects values that are not explicit booleans."""
+    with pytest.raises(ApiError) as exc_info:
+        coerce_bool(value, "flag")
+    assert exc_info.value.status_code == 400
+    assert "flag" in exc_info.value.message

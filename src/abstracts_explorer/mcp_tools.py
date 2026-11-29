@@ -543,6 +543,12 @@ def _format_topic_relevance_result(data: Dict[str, Any], paper_numbers: Optional
 
 def _format_conference_topics_result(data: Dict[str, Any]) -> str:
     """Format conference topics result for LLM."""
+    conference_results = data.get("conference_results")
+    if isinstance(conference_results, list) and conference_results:
+        sections = [_format_conference_topics_result(item) for item in conference_results if isinstance(item, dict)]
+        if sections:
+            return "\n\n".join(sections)
+
     conference = data.get("conference", "unknown")
     total = data.get("total_papers", 0)
     n_topics = data.get("n_topics", 0)
