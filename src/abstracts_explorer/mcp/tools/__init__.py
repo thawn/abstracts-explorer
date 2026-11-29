@@ -2,7 +2,6 @@
 
 from abstracts_explorer.mcp.tools.topics import (
     analyze_cluster_topics,
-    _get_conference_topics_for_single_conference,
     get_conference_topics,
 )
 from abstracts_explorer.mcp.tools.trends import (
@@ -29,7 +28,6 @@ from abstracts_explorer.mcp.tools.orcid import (
 
 __all__ = [
     "analyze_cluster_topics",
-    "_get_conference_topics_for_single_conference",
     "get_conference_topics",
     "get_topic_evolution",
     "search_papers",
