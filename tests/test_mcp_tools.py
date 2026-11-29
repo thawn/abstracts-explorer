@@ -845,7 +845,7 @@ class TestExecuteMCPToolE2E:
         """get_topic_evolution executes end-to-end with mocked EmbeddingsManager."""
         mock_em = Mock()
 
-        mock_em.query_ids_within_distance.return_value = [("a1", 0.1), ("a2", 0.2), ("a3", 0.3)]
+        mock_em.find_ids_within_distance.return_value = [("a1", 0.1), ("a2", 0.2), ("a3", 0.3)]
         mock_db = Mock()
         mock_db.get_years.return_value = [2022, 2023, 2024]
         mock_db.resolve_paper_uids.return_value = ["a1", "a2", "a3"]
@@ -902,7 +902,7 @@ class TestExecuteMCPToolE2E:
     def test_analyze_topic_relevance_real_execution(self):
         """analyze_topic_relevance executes end-to-end with mocked EmbeddingsManager."""
         mock_em = Mock()
-        mock_em.query_ids_within_distance.return_value = [("p1", 0.5), ("p2", 1.0)]
+        mock_em.find_ids_within_distance.return_value = [("p1", 0.5), ("p2", 1.0)]
         mock_db = Mock()
         mock_db.resolve_paper_uids.return_value = ["p1", "p2"]
         mock_db.get_paper_scopes_by_uids.return_value = {
@@ -934,7 +934,7 @@ class TestExecuteMCPToolE2E:
     def test_analyze_topic_relevance_conference_singular_normalized(self):
         """analyze_topic_relevance maps 'conference' (singular) to 'conferences'."""
         mock_em = Mock()
-        mock_em.query_ids_within_distance.return_value = [("p1", 0.5)]
+        mock_em.find_ids_within_distance.return_value = [("p1", 0.5)]
         mock_db = Mock()
         mock_db.resolve_paper_uids.return_value = ["p1"]
         mock_db.get_paper_scopes_by_uids.return_value = {"p1": {"conference": "NeurIPS", "year": 2025}}
@@ -1034,7 +1034,7 @@ class TestExecuteMCPToolE2E:
         """get_paper_details executes end-to-end with mocked DatabaseManager."""
         mock_db = Mock()
         mock_db.get_paper_by_title.return_value = None
-        mock_db.get_paper.return_value = [
+        mock_db.find_papers.return_value = [
             {
                 "uid": "abc123",
                 "original_id": "neurips2023/abc",
@@ -1848,7 +1848,7 @@ class TestBidirectionalAliases:
 def _topic_evolution_mocks():
     """Build shared mock resources for topic-evolution cache tests."""
     mock_em = Mock()
-    mock_em.query_ids_within_distance.return_value = [("a1", 0.1)]
+    mock_em.find_ids_within_distance.return_value = [("a1", 0.1)]
     mock_db = Mock()
     mock_db.database_url = "sqlite:///topic-cache.db"
     mock_db.get_years.return_value = [2023]
@@ -1888,5 +1888,5 @@ class TestTopicEvolutionWithoutResultCache:
         second = _execute_topic_evolution(mock_em, mock_db)
 
         assert first == second
-        assert mock_em.query_ids_within_distance.call_count == 2
+        assert mock_em.find_ids_within_distance.call_count == 2
         assert mock_db.get_years.call_count == 2

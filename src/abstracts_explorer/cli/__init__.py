@@ -62,7 +62,7 @@ if TYPE_CHECKING:
         _pre_process_parallel,
         pre_process_command,
     )
-    from abstracts_explorer.cli.registry import (
+    from abstracts_explorer.cli.registry_commands import (
         _registry_download_has_existing_data,
         registry_delete_command,
         registry_download_command,
@@ -112,12 +112,12 @@ _LAZY_IMPORTS = {
     "_post_process_worker": "abstracts_explorer.cli.pipeline",
     "_pre_process_parallel": "abstracts_explorer.cli.pipeline",
     "pre_process_command": "abstracts_explorer.cli.pipeline",
-    "_registry_download_has_existing_data": "abstracts_explorer.cli.registry",
-    "registry_delete_command": "abstracts_explorer.cli.registry",
-    "registry_download_command": "abstracts_explorer.cli.registry",
-    "registry_list_command": "abstracts_explorer.cli.registry",
-    "registry_update_conference_image_command": "abstracts_explorer.cli.registry",
-    "registry_upload_command": "abstracts_explorer.cli.registry",
+    "_registry_download_has_existing_data": "abstracts_explorer.cli.registry_commands",
+    "registry_delete_command": "abstracts_explorer.cli.registry_commands",
+    "registry_download_command": "abstracts_explorer.cli.registry_commands",
+    "registry_list_command": "abstracts_explorer.cli.registry_commands",
+    "registry_update_conference_image_command": "abstracts_explorer.cli.registry_commands",
+    "registry_upload_command": "abstracts_explorer.cli.registry_commands",
     "chat_command": "abstracts_explorer.cli.search_chat",
     "search_command": "abstracts_explorer.cli.search_chat",
     "mcp_server_command": "abstracts_explorer.cli.servers",

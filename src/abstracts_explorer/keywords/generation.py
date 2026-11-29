@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy import text
 
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.plugin import serialize_keywords_to_string
 
 logger = logging.getLogger(__name__)

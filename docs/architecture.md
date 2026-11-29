@@ -291,7 +291,7 @@ graph TD
         ESRCH["search_similar (low level)"]
         EQRY["_query_embeddings"]
         EFIND["DatabaseManager.find_paper_ids_within_distance<br/>(UIDs + distances)"]
-        EQUERY["query_ids_within_distance<br/>(IDs + distances)"]
+        EQUERY["find_ids_within_distance<br/>(IDs + distances)"]
         EIMP["import/export_embeddings"]
 
         subgraph "SQL filter resolution"
@@ -447,7 +447,7 @@ graph TD
 
     SRCH -->|keyword| DB[(DatabaseManager)]
     SRCH -->|semantic| EMB[(EmbeddingsManager)]
-    CHAT --> RAG[RAGChat]
+    CHAT --> RAG[RAGManager]
     CCMP --> CLU[ClusteringManager]
     EXPRT --> EXU[export_utils]
     GPAP --> PAP[paper_utils]

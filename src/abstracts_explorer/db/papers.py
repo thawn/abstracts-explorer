@@ -174,7 +174,7 @@ class PapersMixin(WhereFilterMixin):
             raise self._db_error("Failed to add paper", e)
 
     @require_writable()
-    def add_papers(self, papers: List[LightweightPaper]) -> int:
+    def add_papers(self, papers: List[LightweightPaper]) -> List[str]:
         """
         Add multiple papers to the database in a batch.
 
@@ -185,8 +185,8 @@ class PapersMixin(WhereFilterMixin):
 
         Returns
         -------
-        int
-            Number of papers successfully inserted (excludes duplicates).
+        list of str
+            UIDs of papers successfully inserted (excludes duplicates).
 
         Raises
         ------
@@ -219,11 +219,11 @@ class PapersMixin(WhereFilterMixin):
         ...             conference="NeurIPS"
         ...         )
         ...     ]
-        ...     count = db.add_papers(papers)
-        >>> print(f"Inserted {count} papers")
+        ...     uids = db.add_papers(papers)
+        >>> print(f"Inserted {len(uids)} papers")
         """
         if not papers:
-            return 0
+            return []
 
         try:
             prepared: List[tuple[str, Paper]] = []
@@ -244,19 +244,19 @@ class PapersMixin(WhereFilterMixin):
                     self.session.execute(select(Paper.uid).where(Paper.uid.in_(batch))).scalars().all()
                 )
 
-            to_insert = [model for uid, model in prepared if uid not in existing_uids]
-            self.session.add_all(to_insert)
+            inserted = [(uid, model) for uid, model in prepared if uid not in existing_uids]
+            self.session.add_all([model for _, model in inserted])
             self.session.commit()
-            if to_insert:
+            if inserted:
                 self._invalidate_metadata_cache()
 
-            logger.debug(f"Successfully inserted {len(to_insert)} of {len(papers)} papers")
-            return len(to_insert)
+            logger.debug(f"Successfully inserted {len(inserted)} of {len(papers)} papers")
+            return [uid for uid, _ in inserted]
 
         except Exception as e:
             raise self._db_error("Failed to add papers", e)
 
-    def get_paper(
+    def find_papers(
         self,
         where_filters: Optional[Dict[str, Any]] = None,
         limit: int = 100,
@@ -747,7 +747,7 @@ class PapersMixin(WhereFilterMixin):
         DatabaseError
             If query fails.
         """
-        papers = self.get_paper({"uid": uid}, limit=1)
+        papers = self.find_papers({"uid": uid}, limit=1)
         return papers[0] if papers else None
 
     def get_papers_by_uids(self, uids: List[str]) -> List[Dict[str, Any]]:
@@ -777,7 +777,7 @@ class PapersMixin(WhereFilterMixin):
         papers: List[Dict[str, Any]] = []
         for start in range(0, len(uids), MAX_BIND_PARAMETERS):
             batch = uids[start : start + MAX_BIND_PARAMETERS]
-            papers.extend(self.get_paper({"uid": {"$in": batch}}, limit=0))
+            papers.extend(self.find_papers({"uid": {"$in": batch}}, limit=0))
         by_uid = {paper["uid"]: paper for paper in papers}
         return [by_uid[uid] for uid in uids if uid in by_uid]
 
@@ -800,7 +800,7 @@ class PapersMixin(WhereFilterMixin):
         DatabaseError
             If the database query fails.
         """
-        papers = self.get_paper(
+        papers = self.find_papers(
             {"$or": [{"uid": paper_id}, {"original_id": paper_id}]},
             limit=1,
         )

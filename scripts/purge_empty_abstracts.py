@@ -21,7 +21,7 @@ import sys
 
 from sqlalchemy import or_, select
 
-from abstracts_explorer.database import DatabaseError, DatabaseManager
+from abstracts_explorer.db import DatabaseError, DatabaseManager
 from abstracts_explorer.db_models import Paper
 from abstracts_explorer.embeddings import EmbeddingsManager
 

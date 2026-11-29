@@ -22,7 +22,7 @@ from sqlalchemy import text
 
 from abstracts_explorer.config import get_config
 from abstracts_explorer.embeddings import EmbeddingsManager
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.utils.http_utils import is_llm_connection_error, is_llm_timeout
 
 from tests.conftest import get_env_test_path

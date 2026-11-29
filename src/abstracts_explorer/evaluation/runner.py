@@ -107,7 +107,7 @@ class RunnerMixin:
         EvaluationError
             If evaluation fails.
         """
-        from abstracts_explorer.rag import RAGChat
+        from abstracts_explorer.rag import RAGManager
 
         pairs = self.db.get_eval_qa_pairs(verified_only=verified_only, limit=limit)
         if not pairs:
@@ -124,9 +124,9 @@ class RunnerMixin:
         for turns in conversations.values():
             turns.sort(key=lambda x: x["turn_number"])
 
-        # Initialise a RAGChat instance for each conversation
+        # Initialise a RAGManager instance for each conversation
         for conv_id, turns in conversations.items():
-            rag = RAGChat(
+            rag = RAGManager(
                 embeddings_manager=self.embeddings_manager,
                 database=self.db,
                 model=self.model,

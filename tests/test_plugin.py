@@ -17,7 +17,7 @@ from pathlib import Path
 from pydantic import ValidationError
 from unittest.mock import patch, Mock
 
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from tests.conftest import set_test_db
 from abstracts_explorer.plugin import (
     HTTPDownloaderPlugin,
@@ -1796,8 +1796,8 @@ class TestPydanticValidation:
                 original_id=123456,  # Valid integer
             )
         ]
-        count = connected_db.add_papers(papers)
-        assert count == 1  # Should succeed with valid data
+        inserted = connected_db.add_papers(papers)
+        assert len(inserted) == 1  # Should succeed with valid data
 
     def test_missing_required_fields(self, connected_db):
         """Test that missing required fields are rejected."""
@@ -1872,8 +1872,8 @@ class TestPydanticValidation:
             )
         ]
 
-        count = connected_db.add_papers(papers)
-        assert count == 1
+        inserted = connected_db.add_papers(papers)
+        assert len(inserted) == 1
 
         # Verify data was inserted correctly
         papers_result = connected_db.keyword_search(keyword="Valid")
@@ -1901,8 +1901,8 @@ class TestPydanticValidation:
         ]
 
         # Should succeed because extra fields are allowed
-        count = connected_db.add_papers(papers)
-        assert count == 1
+        inserted = connected_db.add_papers(papers)
+        assert len(inserted) == 1
 
     def test_type_coercion(self, connected_db):
         """Test that Pydantic coerces compatible types."""
@@ -1918,8 +1918,8 @@ class TestPydanticValidation:
             )
         ]
 
-        count = connected_db.add_papers(papers)
-        assert count == 1
+        inserted = connected_db.add_papers(papers)
+        assert len(inserted) == 1
 
         papers_result = connected_db.keyword_search(keyword="Test")
         assert papers_result[0]["uid"] is not None  # Should have valid UID

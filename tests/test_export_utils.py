@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
-from abstracts_explorer.export_utils import (
+from abstracts_explorer.export import (
     natural_sort_key,
     get_poster_url,
     generate_all_papers_markdown,

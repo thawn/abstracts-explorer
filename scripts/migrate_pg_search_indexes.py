@@ -36,7 +36,7 @@ from typing import List
 
 from sqlalchemy.engine import Connection
 
-from abstracts_explorer.database import DatabaseError, DatabaseManager
+from abstracts_explorer.db import DatabaseError, DatabaseManager
 from abstracts_explorer.db.search_indexes import (
     INDEXES,
     create_statement,

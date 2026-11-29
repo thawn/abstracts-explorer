@@ -532,3 +532,12 @@ def suggest_search_terms_from_orcid(
         result["warning"] = f"LLM term generation failed ({exc}); used ORCID keywords and work titles instead."
 
     return result
+
+
+__all__ = [
+    "OrcidError",
+    "normalize_orcid_id",
+    "fetch_orcid_record",
+    "suggest_search_terms_from_orcid",
+    "reset_orcid_llm_client",
+]

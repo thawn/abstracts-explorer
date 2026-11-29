@@ -15,7 +15,7 @@ from sqlalchemy import exc as sqlalchemy_exc
 from unittest.mock import Mock, patch
 
 from abstracts_explorer.constants import MAX_BIND_PARAMETERS
-from abstracts_explorer.database import DatabaseManager, DatabaseError, normalize_model_name
+from abstracts_explorer.db import DatabaseManager, DatabaseError, normalize_model_name
 from abstracts_explorer.embeddings import QueryEmbedding
 from abstracts_explorer.plugin import LightweightPaper
 from tests.conftest import set_test_db
@@ -236,7 +236,7 @@ class TestDatabaseManager:
 
     def test_mark_schema_ready_skips_create_all(self, db_manager):
         """Managers can skip schema creation when another manager initialized it."""
-        from abstracts_explorer import database as database_module
+        from abstracts_explorer import db as database_module
 
         with patch.object(database_module.Base.metadata, "create_all") as create_all:
             db_manager.mark_schema_ready()
@@ -247,7 +247,7 @@ class TestDatabaseManager:
 
     def test_create_tables_caches_schema_for_postgresql(self, db_manager, monkeypatch):
         """PostgreSQL schema verification is cached across manager instances."""
-        from abstracts_explorer import database as database_module
+        from abstracts_explorer import db as database_module
 
         database_module.reset_schema_cache()
         monkeypatch.setattr(DatabaseManager, "_schema_cache_applies", lambda self: True)
@@ -263,7 +263,7 @@ class TestDatabaseManager:
 
     def test_create_tables_force_bypasses_schema_cache(self, db_manager, monkeypatch):
         """force=True re-runs the schema check even when the URL is cached."""
-        from abstracts_explorer import database as database_module
+        from abstracts_explorer import db as database_module
 
         database_module.reset_schema_cache()
         monkeypatch.setattr(DatabaseManager, "_schema_cache_applies", lambda self: True)
@@ -279,7 +279,7 @@ class TestDatabaseManager:
 
     def test_create_tables_sqlite_already_exists_is_success(self, db_manager):
         """SQLite 'already exists' is treated as an idempotent success."""
-        from abstracts_explorer import database as database_module
+        from abstracts_explorer import db as database_module
 
         exc = sqlalchemy_exc.OperationalError("CREATE TABLE papers", {}, Exception("table papers already exists"))
         with patch.object(database_module.Base.metadata, "create_all", side_effect=exc):
@@ -290,7 +290,7 @@ class TestDatabaseManager:
 
     def test_create_tables_postgres_duplicate_table_is_success(self, db_manager):
         """PostgreSQL duplicate_table/object SQLSTATEs are treated as success."""
-        from abstracts_explorer import database as database_module
+        from abstracts_explorer import db as database_module
 
         for sqlstate in ("42P07", "42710"):
             database_module.reset_schema_cache()
@@ -308,7 +308,7 @@ class TestDatabaseManager:
 
     def test_create_tables_postgres_pg_type_race_is_success(self, db_manager):
         """The pg_type unique-violation race is treated as success."""
-        from abstracts_explorer import database as database_module
+        from abstracts_explorer import db as database_module
 
         database_module.reset_schema_cache()
         orig = _FakeOrig(
@@ -328,7 +328,7 @@ class TestDatabaseManager:
 
     def test_create_tables_unrelated_error_containing_duplicate_raises(self, db_manager):
         """A non-schema error whose text contains 'duplicate' is not swallowed."""
-        from abstracts_explorer import database as database_module
+        from abstracts_explorer import db as database_module
 
         exc = sqlalchemy_exc.OperationalError(
             "CREATE TABLE papers", {}, Exception("duplicate key value violates unique constraint")
@@ -699,8 +699,8 @@ class TestAddPapers:
             for i in range(5)
         ]
 
-        count = connected_db.add_papers(papers)
-        assert count == 5
+        inserted = connected_db.add_papers(papers)
+        assert len(inserted) == 5
 
         # Verify all papers were added
         total_count = connected_db.get_paper_count()
@@ -708,8 +708,8 @@ class TestAddPapers:
 
     def test_add_papers_empty_list(self, connected_db):
         """Test adding empty list returns 0."""
-        count = connected_db.add_papers([])
-        assert count == 0
+        inserted = connected_db.add_papers([])
+        assert len(inserted) == 0
 
     def test_add_papers_with_duplicates(self, connected_db):
         """Test adding papers with some duplicates."""
@@ -743,12 +743,12 @@ class TestAddPapers:
         )
 
         # Add first batch
-        count1 = connected_db.add_papers([paper1, paper2])
-        assert count1 == 2
+        inserted1 = connected_db.add_papers([paper1, paper2])
+        assert len(inserted1) == 2
 
         # Add second batch with duplicate
-        count2 = connected_db.add_papers([paper1_dup, paper2])
-        assert count2 == 0  # Both are duplicates
+        inserted2 = connected_db.add_papers([paper1_dup, paper2])
+        assert len(inserted2) == 0  # Both are duplicates
 
         # Total papers should still be 2
         total_count = connected_db.get_paper_count()
@@ -768,9 +768,9 @@ class TestAddPapers:
             )
         ]
 
-        count = db_manager.add_papers(papers)
+        inserted = db_manager.add_papers(papers)
 
-        assert count == 1
+        assert len(inserted) == 1
         assert db_manager.get_paper_count() == 1
         db_manager.close()
 
@@ -1048,9 +1048,9 @@ class TestSearchPapersFieldFilters:
 
     def test_search_semantic_overfetches_before_limiting(self, db_with_papers):
         """Semantic search fetches a buffer of matches to backfill the result limit."""
-        uid = db_with_papers.get_paper({"title": "Attention is All You Need"})[0]["uid"]
+        uid = db_with_papers.find_papers({"title": "Attention is All You Need"})[0]["uid"]
         em = Mock()
-        em.query_ids_within_distance.return_value = [(uid, 0.2)]
+        em.find_ids_within_distance.return_value = [(uid, 0.2)]
 
         papers = db_with_papers.search(
             "transformer",
@@ -1060,8 +1060,8 @@ class TestSearchPapersFieldFilters:
         )
 
         assert [paper["uid"] for paper in papers] == [uid]
-        em.query_ids_within_distance.assert_called_once()
-        assert em.query_ids_within_distance.call_args.kwargs["limit"] == 8
+        em.find_ids_within_distance.assert_called_once()
+        assert em.find_ids_within_distance.call_args.kwargs["limit"] == 8
 
     def test_search_semantic_groups_duplicates_and_backfills_limit(self, connected_db):
         """Duplicate presentations collapse while extra matches fill the limit."""
@@ -1101,7 +1101,7 @@ class TestSearchPapersFieldFilters:
             )
         )
         em = Mock()
-        em.query_ids_within_distance.return_value = [(uid_a, 0.05), (uid_b, 0.06), (uid_c, 0.2)]
+        em.find_ids_within_distance.return_value = [(uid_a, 0.05), (uid_b, 0.06), (uid_c, 0.2)]
 
         papers = connected_db.search("shared", limit=2, use_embeddings=True, embeddings_manager=em)
 
@@ -1118,13 +1118,13 @@ class TestSearchPapersFieldFilters:
         )
 
         assert [paper["title"] for paper in papers] == ["Attention is All You Need"]
-        em.query_ids_within_distance.assert_not_called()
+        em.find_ids_within_distance.assert_not_called()
 
     def test_search_semantic_returns_results_without_total(self, db_with_papers):
         """Semantic search results are returned as a plain list."""
-        uid = db_with_papers.get_paper({"title": "Attention is All You Need"})[0]["uid"]
+        uid = db_with_papers.find_papers({"title": "Attention is All You Need"})[0]["uid"]
         em = Mock()
-        em.query_ids_within_distance.return_value = [(uid, 0.2)]
+        em.find_ids_within_distance.return_value = [(uid, 0.2)]
 
         papers = db_with_papers.search(
             "transformer",
@@ -1135,7 +1135,7 @@ class TestSearchPapersFieldFilters:
 
         assert isinstance(papers, list)
         assert [paper["uid"] for paper in papers] == [uid]
-        em.query_ids_within_distance.assert_called_once()
+        em.find_ids_within_distance.assert_called_once()
 
     def test_case_insensitive_field_name_parsing(self, db_with_papers):
         """Test that field names in field:\"value\" syntax are case-insensitive."""
@@ -2503,7 +2503,7 @@ class TestPaperUidResolution:
     def test_find_paper_ids_within_distance_returns_matches(self, connected_db, sample_paper):
         uid = connected_db.add_paper(sample_paper)
         em = Mock()
-        em.query_ids_within_distance.return_value = [(uid, 0.25)]
+        em.find_ids_within_distance.return_value = [(uid, 0.25)]
         query = QueryEmbedding("query", em)
 
         result = connected_db.find_paper_ids_within_distance(
@@ -2513,14 +2513,14 @@ class TestPaperUidResolution:
         )
 
         assert result == [(uid, 0.25)]
-        em.query_ids_within_distance.assert_called_once()
-        assert em.query_ids_within_distance.call_args.kwargs["ids"] == [uid]
+        em.find_ids_within_distance.assert_called_once()
+        assert em.find_ids_within_distance.call_args.kwargs["ids"] == [uid]
 
     def test_find_paper_ids_within_distance_field_filters(self, connected_db, sample_paper, sample_paper_minimal):
         neurips_uid = connected_db.add_paper(sample_paper)
         connected_db.add_paper(sample_paper_minimal)
         em = Mock()
-        em.query_ids_within_distance.return_value = [(neurips_uid, 0.25)]
+        em.find_ids_within_distance.return_value = [(neurips_uid, 0.25)]
         query = QueryEmbedding("query", em)
 
         result = connected_db.find_paper_ids_within_distance(
@@ -2529,18 +2529,18 @@ class TestPaperUidResolution:
         )
 
         assert result == [(neurips_uid, 0.25)]
-        assert em.query_ids_within_distance.call_args.kwargs["ids"] == [neurips_uid]
+        assert em.find_ids_within_distance.call_args.kwargs["ids"] == [neurips_uid]
 
     def test_find_paper_ids_within_distance_limit(self, connected_db, sample_paper):
         uid = connected_db.add_paper(sample_paper)
         em = Mock()
-        em.query_ids_within_distance.return_value = [(uid, 0.1)]
+        em.find_ids_within_distance.return_value = [(uid, 0.1)]
         query = QueryEmbedding("query", em)
 
         result = connected_db.find_paper_ids_within_distance(query, distance_threshold=0.5, limit=2)
 
         assert result == [(uid, 0.1)]
-        assert em.query_ids_within_distance.call_args.kwargs["limit"] == 2
+        assert em.find_ids_within_distance.call_args.kwargs["limit"] == 2
 
     def test_get_result_details_slices_matches(self, connected_db, sample_paper, sample_paper_minimal):
         first_uid = connected_db.add_paper(sample_paper)
@@ -2568,13 +2568,13 @@ class TestPaperUidResolution:
 
 
 class TestGetPaperWhereFilters:
-    """Tests for the low-level get_paper where-filter authority."""
+    """Tests for the low-level find_papers where-filter authority."""
 
     def test_in_filter(self, connected_db, sample_paper, sample_paper_minimal):
         connected_db.add_paper(sample_paper)
         connected_db.add_paper(sample_paper_minimal)
 
-        results = connected_db.get_paper({"year": {"$in": [2024]}})
+        results = connected_db.find_papers({"year": {"$in": [2024]}})
         assert len(results) == 1
         assert results[0]["title"] == "Minimal Paper"
 
@@ -2582,7 +2582,7 @@ class TestGetPaperWhereFilters:
         connected_db.add_paper(sample_paper)
         connected_db.add_paper(sample_paper_minimal)
 
-        results = connected_db.get_paper(
+        results = connected_db.find_papers(
             {"$or": [{"conference": "NeurIPS"}, {"conference": "ICLR"}]},
             limit=0,
         )
@@ -2591,7 +2591,7 @@ class TestGetPaperWhereFilters:
     def test_contains_filter(self, connected_db, sample_paper):
         connected_db.add_paper(sample_paper)
 
-        results = connected_db.get_paper({"title": {"$contains": "test"}})
+        results = connected_db.find_papers({"title": {"$contains": "test"}})
         assert len(results) == 1
         assert results[0]["title"] == "Test Paper"
 
@@ -2628,7 +2628,7 @@ class TestGetPaperWhereFilters:
         ]
         connected_db.add_papers(papers)
 
-        results = connected_db.get_paper(
+        results = connected_db.find_papers(
             {"$or": [{"conference": "NeurIPS", "year": 2024}, {"conference": "ICLR"}]},
             limit=0,
         )
@@ -2690,7 +2690,7 @@ class TestGetPaperWhereFilters:
 
     def test_unknown_field_raises(self, connected_db):
         with pytest.raises(DatabaseError, match="Unknown paper field"):
-            connected_db.get_paper({"nonexistent": "value"})
+            connected_db.find_papers({"nonexistent": "value"})
 
     def test_count_uses_where_filters(self, connected_db, sample_paper, sample_paper_minimal):
         connected_db.add_paper(sample_paper)
@@ -2799,14 +2799,14 @@ class TestSemanticSearchWithoutResultCache:
     def test_identical_query_recomputes(self, connected_db, sample_paper):
         uid = connected_db.add_paper(sample_paper)
         em = Mock()
-        em.query_ids_within_distance.return_value = [(uid, 0.2)]
+        em.find_ids_within_distance.return_value = [(uid, 0.2)]
 
         first = connected_db.search("transformer", limit=5, use_embeddings=True, embeddings_manager=em)
         second = connected_db.search("transformer", limit=5, use_embeddings=True, embeddings_manager=em)
 
         assert [paper["uid"] for paper in first] == [uid]
         assert first == second
-        assert em.query_ids_within_distance.call_count == 2
+        assert em.find_ids_within_distance.call_count == 2
 
 
 class TestGetYearCounts:

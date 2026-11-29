@@ -18,7 +18,7 @@ Artifacts are tagged by conference, year, and embedding model (e.g.,
 ## Quick Start
 
 ```python
-from abstracts_explorer.registry import RegistryClient
+from abstracts_explorer.oci_registry import RegistryClient
 
 # Initialize client
 client = RegistryClient(
@@ -42,7 +42,7 @@ See the [Registry Guide](../registry.md) for CLI usage and full documentation.
 ## API Reference
 
 ```{eval-rst}
-.. automodule:: abstracts_explorer.registry
+.. automodule:: abstracts_explorer.oci_registry
    :members:
    :undoc-members:
    :show-inheritance:

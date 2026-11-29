@@ -483,7 +483,7 @@ class TestToolResourceReuse:
         mock_db = Mock()
         mock_em_class.return_value = mock_em
         mock_db_class.return_value = mock_db
-        mock_em.query_ids_within_distance.side_effect = RuntimeError("boom")
+        mock_em.find_ids_within_distance.side_effect = RuntimeError("boom")
 
         from abstracts_explorer.mcp import analyze_topic_relevance
 
@@ -526,7 +526,7 @@ class TestResolveConferenceYears:
         mock_get_db.return_value = mock_db
         mock_db.get_clustering_cache.return_value = None
 
-        from abstracts_explorer.mcp import _get_conference_topics_for_single_conference
+        from abstracts_explorer.mcp.tools.topics import _get_conference_topics_for_single_conference
 
         with pytest.raises(ToolError, match="No pre-computed clustering data"):
             _get_conference_topics_for_single_conference("NeurIPS", years=[2025])
@@ -553,7 +553,7 @@ class TestTopicEvolutionAndRelevance:
             {"uid": "a2", "title": "Paper 2", "session": "DL", "year": 2023, "conference": "NeurIPS", "abstract": ""},
             {"uid": "a3", "title": "Paper 3", "session": "ML", "year": 2024, "conference": "NeurIPS", "abstract": ""},
         ]
-        mock_em.query_ids_within_distance.return_value = [("a1", 0.1), ("a2", 0.2), ("a3", 0.3)]
+        mock_em.find_ids_within_distance.return_value = [("a1", 0.1), ("a2", 0.2), ("a3", 0.3)]
         mock_db.get_year_counts.return_value = {
             year: {"total_papers": 100, "presentations": 100} for year in (2023, 2024)
         }
@@ -566,10 +566,10 @@ class TestTopicEvolutionAndRelevance:
         cdata = result["conference_data"]["NeurIPS"]
         assert cdata["year_counts"]["2023"] == 2
         assert cdata["year_counts"]["2024"] == 1
-        query_arg = mock_em.query_ids_within_distance.call_args.kwargs["query"]
+        query_arg = mock_em.find_ids_within_distance.call_args.kwargs["query"]
         assert query_arg.text == "transformers"
-        assert mock_em.query_ids_within_distance.call_args.kwargs["distance_threshold"] == 1.1
-        assert mock_em.query_ids_within_distance.call_args.kwargs["ids"] == ["a1", "a2", "a3"]
+        assert mock_em.find_ids_within_distance.call_args.kwargs["distance_threshold"] == 1.1
+        assert mock_em.find_ids_within_distance.call_args.kwargs["ids"] == ["a1", "a2", "a3"]
 
     @patch("abstracts_explorer.mcp.shared_dependencies.EmbeddingsManager")
     @patch("abstracts_explorer.mcp.shared_dependencies.DatabaseManager")
@@ -600,7 +600,7 @@ class TestTopicEvolutionAndRelevance:
                 "abstract": "",
             },
         ]
-        mock_em.query_ids_within_distance.return_value = [("a1", 0.1), ("a2", 0.2)]
+        mock_em.find_ids_within_distance.return_value = [("a1", 0.1), ("a2", 0.2)]
         mock_db.get_year_counts.return_value = {
             year: {"total_papers": 50, "presentations": 50} for year in (2022, 2023, 2024, 2025)
         }
@@ -637,7 +637,7 @@ class TestTopicEvolutionAndRelevance:
         mock_db.get_paper_summaries_by_uids.return_value = [
             {"uid": "a1", "title": "Paper 1", "session": "ML", "year": 2024, "conference": "NeurIPS", "abstract": ""}
         ]
-        mock_em.query_ids_within_distance.return_value = [("a1", 0.3)]
+        mock_em.find_ids_within_distance.return_value = [("a1", 0.3)]
         mock_db.get_year_counts.return_value = {2024: {"total_papers": 200, "presentations": 200}}
 
         from abstracts_explorer.mcp import get_topic_evolution
@@ -647,8 +647,8 @@ class TestTopicEvolutionAndRelevance:
         )
 
         assert result["distance_threshold"] == 0.8
-        mock_em.query_ids_within_distance.assert_called_once()
-        assert mock_em.query_ids_within_distance.call_args.kwargs["distance_threshold"] == 0.8
+        mock_em.find_ids_within_distance.assert_called_once()
+        assert mock_em.find_ids_within_distance.call_args.kwargs["distance_threshold"] == 0.8
 
     @patch("abstracts_explorer.mcp.shared_dependencies.EmbeddingsManager")
     @patch("abstracts_explorer.mcp.shared_dependencies.DatabaseManager")
@@ -698,7 +698,7 @@ class TestTopicEvolutionAndRelevance:
             },
         }
         mock_db.get_paper_summaries_by_uids.side_effect = lambda uids: [summaries[uid] for uid in uids]
-        mock_em.query_ids_within_distance.side_effect = lambda ids=None, **kwargs: [(uid, 0.1) for uid in (ids or [])]
+        mock_em.find_ids_within_distance.side_effect = lambda ids=None, **kwargs: [(uid, 0.1) for uid in (ids or [])]
         mock_db.get_year_counts.return_value = {
             year: {"total_papers": 100, "presentations": 100} for year in (2023, 2024)
         }
@@ -751,7 +751,7 @@ class TestTopicEvolutionAndRelevance:
         candidate_ids = [f"p{i}" for i in range(6)]
         matches = [(f"p{i}", 0.1 * i) for i in range(6)]
         mock_db.resolve_paper_uids.return_value = candidate_ids
-        mock_em.query_ids_within_distance.return_value = matches
+        mock_em.find_ids_within_distance.return_value = matches
         mock_db.get_paper_scopes_by_uids.return_value = {
             f"p{i}": {"conference": "NeurIPS" if i < 4 else "ICLR", "year": 2024 if i < 3 else 2025} for i in range(6)
         }
@@ -1388,7 +1388,7 @@ class TestGetPaperDetails:
     def _mock_title_lookup(self, mock_db, row=None):
         """Configure a mock DB for the title lookup fallback chain."""
         mock_db.get_paper_by_title.return_value = None
-        mock_db.get_paper.return_value = [row] if row is not None else []
+        mock_db.find_papers.return_value = [row] if row is not None else []
         mock_db.keyword_search.return_value = []
 
     def test_lookup_by_exact_title(self):
@@ -1405,7 +1405,7 @@ class TestGetPaperDetails:
 
         assert result["papers_found"] == 1
         mock_db.get_paper_by_title.assert_called_once_with("A Test Paper", conference=None, year=None)
-        mock_db.get_paper.assert_not_called()
+        mock_db.find_papers.assert_not_called()
         mock_db.keyword_search.assert_not_called()
 
     def test_lookup_by_partial_title(self):
@@ -1425,7 +1425,7 @@ class TestGetPaperDetails:
         assert paper["authors"] == ["Smith, John", "Doe, Jane"]
         assert paper["paper_pdf_url"] == "https://example.com/paper.pdf"
         assert paper["keywords"] == "deep learning, transformers"
-        mock_db.get_paper.assert_called_once_with({"title": {"$contains": "Test Paper"}}, limit=5)
+        mock_db.find_papers.assert_called_once_with({"title": {"$contains": "Test Paper"}}, limit=5)
         mock_db.keyword_search.assert_not_called()
 
     def test_lookup_by_paper_id(self):
@@ -1460,7 +1460,7 @@ class TestGetPaperDetails:
         assert "error" not in result
         assert result["papers_found"] == 1
         mock_db.get_paper_by_original_id_or_uid.assert_called_once()
-        mock_db.get_paper.assert_called_once()
+        mock_db.find_papers.assert_called_once()
 
     def test_title_only_no_match_falls_back_to_keyword(self):
         """A broad keyword search is only used when the title-only search is empty."""
@@ -1474,7 +1474,7 @@ class TestGetPaperDetails:
             result = json.loads(get_paper_details(title="Paper"))
 
         assert result["papers_found"] == 1
-        mock_db.get_paper.assert_called_once_with({"title": {"$contains": "Paper"}}, limit=5)
+        mock_db.find_papers.assert_called_once_with({"title": {"$contains": "Paper"}}, limit=5)
         mock_db.keyword_search.assert_called_once_with(keyword="Paper", conferences=None, years=None, limit=5)
 
     def test_authors_with_no_semicolon(self):
@@ -1512,7 +1512,7 @@ class TestGetPaperDetails:
             get_paper_details(title="Paper", conference="ICLR", year=2024, limit=3)
 
         mock_db.get_paper_by_title.assert_called_once_with("Paper", conference="ICLR", year=2024)
-        mock_db.get_paper.assert_called_once_with(
+        mock_db.find_papers.assert_called_once_with(
             {"$and": [{"title": {"$contains": "Paper"}}, {"conference": "ICLR"}, {"year": 2024}]},
             limit=3,
         )
@@ -1528,7 +1528,7 @@ class TestGetPaperDetails:
         with patch("abstracts_explorer.mcp.shared_dependencies.DatabaseManager", return_value=mock_db):
             get_paper_details(title="Paper", limit=10)
 
-        mock_db.get_paper.assert_called_once_with({"title": {"$contains": "Paper"}}, limit=10)
+        mock_db.find_papers.assert_called_once_with({"title": {"$contains": "Paper"}}, limit=10)
 
     def test_no_papers_found(self):
         """No matching papers returns papers_found=0 and empty list."""

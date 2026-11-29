@@ -94,7 +94,7 @@ def analyze_topic_relevance(
             candidate_ids = db.resolve_paper_uids(conferences=conferences, years=years)
             if candidate_ids:
                 query = QueryEmbedding(topic, em)
-                matches = em.query_ids_within_distance(
+                matches = em.find_ids_within_distance(
                     query=query,
                     distance_threshold=distance_threshold,
                     ids=candidate_ids,

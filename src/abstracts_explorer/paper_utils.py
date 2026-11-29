@@ -48,7 +48,7 @@ def paper_citation_key(paper: Dict[str, Any]) -> str:
 
 def format_search_results(
     search_results: Dict[str, Any],
-    database,
+    database: Any,
 ) -> List[Dict[str, Any]]:
     """
     Format ChromaDB search results into complete paper records.
@@ -230,3 +230,12 @@ def top_keywords_from_papers(papers: list, n_keywords: int = 5) -> list:
             counts[key] += 1
             spelling.setdefault(key, cleaned)
     return [spelling[key] for key, _ in counts.most_common(n_keywords)]
+
+
+__all__ = [
+    "PaperFormattingError",
+    "paper_citation_key",
+    "format_search_results",
+    "extract_top_keywords",
+    "top_keywords_from_papers",
+]

@@ -268,16 +268,16 @@ The MCP server can be integrated with any MCP-compatible LLM assistant or client
 The easiest way to use MCP tools is through the RAG chat system, which automatically calls the appropriate tools:
 
 ```python
-from abstracts_explorer.rag import RAGChat
+from abstracts_explorer.rag import RAGManager
 from abstracts_explorer.embeddings import EmbeddingsManager
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 
 # Initialize components
 em = EmbeddingsManager()
 db = DatabaseManager()
 
 # Create RAG chat (MCP tools enabled by default)
-chat = RAGChat(em, db, enable_mcp_tools=True)
+chat = RAGManager(em, db, enable_mcp_tools=True)
 
 # The LLM automatically uses clustering tools when appropriate
 response = chat.query("What are the main topics at NeurIPS?")

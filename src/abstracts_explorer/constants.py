@@ -10,3 +10,7 @@ allows 65535 parameters per statement).
 """
 
 MAX_BIND_PARAMETERS = 32766
+
+__all__ = [
+    "MAX_BIND_PARAMETERS",
+]

@@ -202,7 +202,7 @@ class TestRunMigration:
 @skip_without_postgres
 def test_postgresql_index_migration(migration):
     """Create and verify the managed indexes on a real PostgreSQL database."""
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
     from tests.conftest import set_test_db
 
     assert POSTGRES_TEST_URL is not None

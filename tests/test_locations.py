@@ -135,7 +135,7 @@ def test_group_papers_by_content_does_not_merge_across_years(connected_db):
             _paper("Recurring paper", "Sydney Poster Session 1", "Hall 1", "Sydney", year=2026),
         ]
     )
-    results = connected_db.group_papers_by_content(connected_db.get_paper())
+    results = connected_db.group_papers_by_content(connected_db.find_papers())
     recurring = [paper for paper in results if paper["title"] == "Recurring paper"]
     assert len(recurring) == 2
 
@@ -147,7 +147,7 @@ def test_group_papers_by_content_merges_presentations(connected_db):
             _paper("Shared paper", "Paris Poster Session 1", "Paris Hall", "Paris"),
         ]
     )
-    results = connected_db.group_papers_by_content(connected_db.get_paper())
+    results = connected_db.group_papers_by_content(connected_db.find_papers())
     shared = [paper for paper in results if paper["title"] == "Shared paper"]
     assert len(shared) == 1
     assert shared[0]["locations"] == ["Sydney", "Paris"]

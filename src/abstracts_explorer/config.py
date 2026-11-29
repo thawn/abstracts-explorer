@@ -247,7 +247,7 @@ class Config:
     'postgresql://user:password@localhost/abstracts'
     """
 
-    def __init__(self, env_path: Optional[Path] = None):
+    def __init__(self, env_path: Optional[Path] = None) -> None:
         """
         Initialize configuration.
 
@@ -689,3 +689,10 @@ def get_config(reload: bool = False, env_path: Optional[Path] = None) -> Config:
     if _config is None or reload:
         _config = Config(env_path=env_path)
     return _config
+
+
+__all__ = [
+    "Config",
+    "get_config",
+    "load_env_file",
+]

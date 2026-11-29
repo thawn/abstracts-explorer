@@ -14,7 +14,7 @@ The `DatabaseManager` class handles all database operations including:
 ## Class Reference
 
 ```{eval-rst}
-.. automodule:: abstracts_explorer.database
+.. automodule:: abstracts_explorer.db
    :members:
    :undoc-members:
    :show-inheritance:
@@ -30,7 +30,7 @@ The `DatabaseManager` class handles all database operations including:
 (`PAPER_DB`). Papers are added as validated `LightweightPaper` objects.
 
 ```python
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.plugin import LightweightPaper
 
 db = DatabaseManager()
@@ -64,8 +64,8 @@ results = db.keyword_search(field_filters={"authors": "John Doe"})
 papers_2025 = db.keyword_search(years=[2025])
 neurips_2025 = db.keyword_search(conferences=["NeurIPS"], years=[2025])
 
-# Structured filters with get_paper, the single paper-search authority
-results = db.get_paper(
+# Structured filters with find_papers, the single paper-search authority
+results = db.find_papers(
     {
         "$and": [
             {"year": 2025},
@@ -109,7 +109,7 @@ papers = db.search(
 
 ```python
 # Get all papers (limit=0 disables the default limit)
-all_papers = db.get_paper(limit=0)
+all_papers = db.find_papers(limit=0)
 
 # Get a specific paper by UID
 paper = db.get_paper_by_uid(paper_uid)
@@ -155,7 +155,7 @@ full model definitions.
 Database operations raise `DatabaseError`:
 
 ```python
-from abstracts_explorer.database import DatabaseError
+from abstracts_explorer.db import DatabaseError
 
 try:
     paper_uid = db.add_paper(paper)

@@ -439,8 +439,8 @@ class TestIntegration:
             db.create_tables()
 
             # Load the real data subset
-            count = db.add_papers(papers)
-            assert count == 7, f"Expected 7 papers, got {count}"
+            inserted = db.add_papers(papers)
+            assert len(inserted) == 7, f"Expected 7 papers, got {len(inserted)}"
 
             # Verify total counts
             assert db.get_paper_count() == 7
@@ -543,8 +543,8 @@ class TestIntegration:
         set_test_db(db_file)
         with DatabaseManager() as db:
             db.create_tables()
-            count = db.add_papers(papers)
-            assert count == 7
+            inserted = db.add_papers(papers)
+            assert len(inserted) == 7
             assert db.get_paper_count() == 7
 
         # Step 2: Generate embeddings from database using real LM Studio API

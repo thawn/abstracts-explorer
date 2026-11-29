@@ -308,14 +308,23 @@ class TtlLruCache:
             return len(self._entries)
 
 
-QUERY_EMBEDDING_CACHE = TtlLruCache(
-    max_entries=max(1, get_config().query_embedding_cache_max_entries),
-    default_ttl=None,
-)
+QUERY_EMBEDDING_CACHE = TtlLruCache(max_entries=DEFAULT_MAX_ENTRIES, default_ttl=None)
+_DEFAULT_QUERY_EMBEDDING_CACHE = QUERY_EMBEDDING_CACHE
+_QUERY_CACHE_CONFIGURED = False
 SCOPE_UID_CACHE = TtlLruCache(max_entries=DEFAULT_MAX_ENTRIES)
 
 _QUERY_EMBEDDING_SIGNATURE: Optional[Tuple[str, str]] = None
 _QUERY_EMBEDDING_SIGNATURE_LOCK = threading.Lock()
+
+
+def _ensure_query_cache_configured() -> None:
+    """Apply the configured cache size on first use."""
+    global _QUERY_CACHE_CONFIGURED
+    if _QUERY_CACHE_CONFIGURED:
+        return
+    _QUERY_CACHE_CONFIGURED = True
+    if QUERY_EMBEDDING_CACHE is _DEFAULT_QUERY_EMBEDDING_CACHE:
+        QUERY_EMBEDDING_CACHE._max_entries = max(1, get_config().query_embedding_cache_max_entries)
 
 
 def get_or_compute_query_embedding(
@@ -349,6 +358,7 @@ def get_or_compute_query_embedding(
             QUERY_EMBEDDING_CACHE.clear()
             _QUERY_EMBEDDING_SIGNATURE = active
 
+    _ensure_query_cache_configured()
     key = normalize_query_text(text)
     return QUERY_EMBEDDING_CACHE.get_or_compute(key, compute, ttl_seconds=None)
 
@@ -421,3 +431,20 @@ def reset_all_caches() -> None:
     """Clear all process-global caches."""
     reset_query_embedding_cache()
     reset_scope_uid_cache()
+
+
+__all__ = [
+    "DEFAULT_MAX_ENTRIES",
+    "MAX_CACHED_SCOPE_UIDS",
+    "TtlLruCache",
+    "normalize_query_text",
+    "cache_key_text",
+    "get_or_compute_query_embedding",
+    "get_or_compute_scope_uids",
+    "invalidate_scope_uid_cache",
+    "reset_query_embedding_cache",
+    "reset_scope_uid_cache",
+    "reset_all_caches",
+    "QUERY_EMBEDDING_CACHE",
+    "SCOPE_UID_CACHE",
+]

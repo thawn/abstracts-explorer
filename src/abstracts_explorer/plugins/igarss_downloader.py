@@ -112,7 +112,7 @@ class IGARSSDownloaderPlugin(HTTPDownloaderPlugin):
     #: IEEE Xplore search uses POST for read-only queries, so retries are safe.
     _RETRY_NON_IDEMPOTENT = True
 
-    def __init__(self, timeout: float = 30, verify_ssl: bool = True):
+    def __init__(self, timeout: float = 30, verify_ssl: bool = True) -> None:
         """
         Initialize the IGARSS downloader plugin.
 

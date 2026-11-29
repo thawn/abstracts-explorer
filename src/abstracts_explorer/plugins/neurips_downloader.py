@@ -478,7 +478,7 @@ class NeurIPSDownloaderPlugin(JSONConferenceDownloaderPlugin):
 
 
 # Auto-register the plugin when imported
-def _register():
+def _register() -> None:
     """Auto-register the NeurIPS plugin."""
     from abstracts_explorer.plugins import register_plugin
 

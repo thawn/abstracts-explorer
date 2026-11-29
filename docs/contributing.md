@@ -314,7 +314,7 @@ Examples:
 import pytest
 
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.plugin import LightweightPaper
 
 @pytest.fixture
@@ -691,7 +691,7 @@ PAPER_DB=postgresql://user:pass@localhost/abstracts
 
 **Using DatabaseManager:**
 ```python
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 
 # SQLite (legacy)
 db = DatabaseManager(db_path="abstracts.db")

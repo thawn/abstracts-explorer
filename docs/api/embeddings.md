@@ -67,7 +67,7 @@ ChromaDB stores only IDs, vectors, and content hashes. Resolve metadata filters
 to paper UIDs in the SQL database first:
 
 ```python
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 
 db = DatabaseManager()
 uids = db.resolve_paper_uids(conferences=["NeurIPS"], years=[2025])
@@ -153,7 +153,7 @@ for paper_id, distance in results:
     print(f"{paper_id}: distance={distance:.3f}")  # Lower is more similar
 ```
 
-For distance-threshold workflows, `query_ids_within_distance` returns matching
+For distance-threshold workflows, `find_ids_within_distance` returns matching
 ``(paper_uid, distance)`` tuples that fall within the requested threshold.
 
 ## Performance Considerations

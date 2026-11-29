@@ -126,13 +126,13 @@ To enable the optional offline input guard, run Ollaya locally and set
 ### Database Operations
 
 ```python
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 
 # Open database (connection settings come from PAPER_DB)
 db = DatabaseManager()
 
 # Get all papers (limit=0 disables the default limit)
-papers = db.get_paper(limit=0)
+papers = db.find_papers(limit=0)
 
 # Keyword search across title, abstract, and keywords
 results = db.keyword_search(keyword="transformer")
@@ -191,7 +191,7 @@ query = QueryEmbedding("transformer attention mechanism", em)
 results = em.search_similar(query, limit=5)
 
 # Search with metadata filter
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 
 db = DatabaseManager()
 uids = db.resolve_paper_uids(years=[2025])
@@ -206,12 +206,12 @@ results = em.search_similar(
 
 ```python
 from abstracts_explorer.embeddings import EmbeddingsManager
-from abstracts_explorer.rag import RAGChat
+from abstracts_explorer.rag import RAGManager
 
 # Initialize
 em = EmbeddingsManager()
 
-chat = RAGChat(
+chat = RAGManager(
     em,
     backend_url="http://localhost:1234",
     model="diffbot-small-xl-2508"
@@ -262,7 +262,7 @@ config = get_config()
 ### Programmatic Search
 
 ```python
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 
 db = DatabaseManager()
 

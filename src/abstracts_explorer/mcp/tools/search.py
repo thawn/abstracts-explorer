@@ -180,7 +180,7 @@ def get_paper_details(
                     if year is not None:
                         title_filters.append({"year": year})
                     combined = title_filters[0] if len(title_filters) == 1 else {"$and": title_filters}
-                    result_papers = db.get_paper(combined, limit=limit)
+                    result_papers = db.find_papers(combined, limit=limit)
 
                 # 3. Broad keyword search only when no title match was found.
                 if not result_papers:

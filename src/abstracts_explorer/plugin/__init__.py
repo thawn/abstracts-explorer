@@ -13,7 +13,7 @@ The framework consists of:
   validation/serialization helpers
 - :mod:`~abstracts_explorer.plugin.converters` —
   ``convert_to_lightweight_schema``
-- :mod:`~abstracts_explorer.plugin.registry` — plugin registry and lookup
+- :mod:`~abstracts_explorer.plugin.plugin_registry` — plugin registry and lookup
 - :mod:`~abstracts_explorer.plugin.persistence` — cache/sidecar path helpers
 
 All public names are re-exported here so ``from abstracts_explorer.plugin
@@ -38,7 +38,7 @@ from abstracts_explorer.plugin.models import (
     validate_lightweight_papers,
 )
 from abstracts_explorer.plugin.persistence import get_failed_downloads_path
-from abstracts_explorer.plugin.registry import (
+from abstracts_explorer.plugin.plugin_registry import (
     PluginRegistry,
     get_all_plugins,
     get_available_filters,

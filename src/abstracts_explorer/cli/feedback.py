@@ -8,7 +8,7 @@ import logging
 import sys
 
 
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.utils.time_utils import format_timestamp
 
 

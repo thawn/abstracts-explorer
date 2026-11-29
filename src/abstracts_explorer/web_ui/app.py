@@ -18,7 +18,7 @@ from typing import List, cast
 from flask import Flask, Response, render_template, request, jsonify, send_file, abort, stream_with_context
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from abstracts_explorer.database import normalize_model_name
+from abstracts_explorer.db import normalize_model_name
 from abstracts_explorer.db.errors import DatabaseError
 from abstracts_explorer.clustering import (
     DEFAULT_CLUSTERING_METHOD,
@@ -31,7 +31,7 @@ from abstracts_explorer.clustering import (
     derive_hierarchy_levels,
 )
 from abstracts_explorer.embeddings import QueryEmbedding
-from abstracts_explorer.export_utils import export_papers_to_zip
+from abstracts_explorer.export import export_papers_to_zip
 from abstracts_explorer.paper_utils import extract_top_keywords, top_keywords_from_papers
 from abstracts_explorer.profiling import profile_span
 from abstracts_explorer.web_ui import request_services as services
@@ -1052,7 +1052,7 @@ def search_custom_cluster():
     query_embedding = QueryEmbedding(query, em)
     matches = database.find_paper_ids_within_distance(
         query_embedding,
-        distance_threshold,
+        distance_threshold=distance_threshold,
         conferences=[conference],
         years=[year],
         locations=locations,

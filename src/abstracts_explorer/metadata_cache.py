@@ -28,9 +28,14 @@ class MetadataCache(TtlLruCache):
         Maximum number of cached entries, by default 1000.
     """
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic, max_entries: int = 1000):
+    def __init__(self, clock: Callable[[], float] = time.monotonic, max_entries: int = 1000) -> None:
         super().__init__(max_entries=max_entries, clock=clock)
 
     def invalidate_database(self, database_url: str) -> None:
         """Remove all entries whose key starts with *database_url*."""
         self.invalidate_prefix((database_url,))
+
+
+__all__ = [
+    "MetadataCache",
+]

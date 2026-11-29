@@ -15,7 +15,7 @@ from tqdm import tqdm
 from abstracts_explorer.cli._common import _print_header, _resolve_conference_arg
 from abstracts_explorer.config import get_config
 from abstracts_explorer.consistency import apply_cache_fixes, apply_embedding_fixes, check_consistency
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 
 logger = logging.getLogger(__name__)

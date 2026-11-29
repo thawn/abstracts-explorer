@@ -4,7 +4,7 @@ Tests for the evaluation module.
 This module tests:
 - Database models (EvalQAPair, EvalResult)
 - Database CRUD methods for evaluation data
-- Evaluator class (Q/A pair generation, evaluation runner)
+- EvaluationManager class (Q/A pair generation, evaluation runner)
 - Result formatting
 - CLI eval sub-commands
 """
@@ -15,10 +15,10 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.evaluation import (
     EvaluationError,
-    Evaluator,
+    EvaluationManager,
     _parse_json_array,
     format_eval_result_detail,
     format_eval_summary,
@@ -133,14 +133,14 @@ def mock_em():
 
 @pytest.fixture
 def evaluator_with_papers(eval_db_with_papers, mock_em):
-    """Evaluator backed by a database with papers and a mocked embeddings manager."""
-    return Evaluator(embeddings_manager=mock_em, db=eval_db_with_papers)
+    """EvaluationManager backed by a database with papers and a mocked embeddings manager."""
+    return EvaluationManager(embeddings_manager=mock_em, db=eval_db_with_papers)
 
 
 @pytest.fixture
 def evaluator_verified(verified_eval_db, mock_em):
-    """Evaluator backed by a database with verified Q/A pairs."""
-    return Evaluator(embeddings_manager=mock_em, db=verified_eval_db)
+    """EvaluationManager backed by a database with verified Q/A pairs."""
+    return EvaluationManager(embeddings_manager=mock_em, db=verified_eval_db)
 
 
 # ---------------------------------------------------------------------------
@@ -486,7 +486,7 @@ class TestParseJsonArray:
 
 
 class TestSamplePapersContext:
-    """Tests for Evaluator._sample_papers_context method."""
+    """Tests for EvaluationManager._sample_papers_context method."""
 
     def test_sample_papers_from_db(self, evaluator_with_papers):
         """Test sampling papers for context."""
@@ -496,32 +496,32 @@ class TestSamplePapersContext:
 
     def test_sample_papers_empty_db(self, eval_db, mock_em):
         """Test sampling from empty database."""
-        evaluator = Evaluator(embeddings_manager=mock_em, db=eval_db)
+        evaluator = EvaluationManager(embeddings_manager=mock_em, db=eval_db)
         context = evaluator._sample_papers_context()
         assert "no papers" in context
 
 
 class TestEvaluatorClass:
-    """Tests for the Evaluator class constructor and properties."""
+    """Tests for the EvaluationManager class constructor and properties."""
 
     def test_evaluator_requires_embeddings_manager(self, eval_db):
-        """Test that Evaluator raises when embeddings_manager is None."""
+        """Test that EvaluationManager raises when embeddings_manager is None."""
         with pytest.raises(EvaluationError, match="embeddings_manager is required"):
-            Evaluator(embeddings_manager=None, db=eval_db)
+            EvaluationManager(embeddings_manager=None, db=eval_db)
 
     def test_evaluator_requires_db(self, mock_em):
-        """Test that Evaluator raises when db is None."""
+        """Test that EvaluationManager raises when db is None."""
         with pytest.raises(EvaluationError, match="db is required"):
-            Evaluator(embeddings_manager=mock_em, db=None)
+            EvaluationManager(embeddings_manager=mock_em, db=None)
 
     def test_evaluator_openai_client_delegates(self, eval_db, mock_em):
         """Test that openai_client property delegates to EmbeddingsManager."""
-        evaluator = Evaluator(embeddings_manager=mock_em, db=eval_db)
+        evaluator = EvaluationManager(embeddings_manager=mock_em, db=eval_db)
         assert evaluator.openai_client is mock_em.openai_client
 
 
 class TestGenerateQAPairs:
-    """Tests for Evaluator.generate_qa_pairs method."""
+    """Tests for EvaluationManager.generate_qa_pairs method."""
 
     def test_generate_qa_pairs_basic(self, evaluator_with_papers):
         """Test basic Q/A pair generation with mocked LLM and MCP tool."""
@@ -676,7 +676,7 @@ class TestGenerateQAPairs:
 
 
 class TestStoreQAPairs:
-    """Tests for Evaluator.store_qa_pairs method."""
+    """Tests for EvaluationManager.store_qa_pairs method."""
 
     def test_store_pairs(self, eval_db, mock_em):
         """Test persisting Q/A pairs to database."""
@@ -699,7 +699,7 @@ class TestStoreQAPairs:
             },
         ]
 
-        evaluator = Evaluator(embeddings_manager=mock_em, db=eval_db)
+        evaluator = EvaluationManager(embeddings_manager=mock_em, db=eval_db)
         count = evaluator.store_qa_pairs(pairs)
         assert count == 2
         assert eval_db.get_eval_qa_pair_count() == 2
@@ -711,10 +711,10 @@ class TestStoreQAPairs:
 
 
 class TestJudgeAnswer:
-    """Tests for Evaluator._judge_answer robustness."""
+    """Tests for EvaluationManager._judge_answer robustness."""
 
     def _make_evaluator(self, eval_db, mock_em):
-        return Evaluator(embeddings_manager=mock_em, db=eval_db)
+        return EvaluationManager(embeddings_manager=mock_em, db=eval_db)
 
     def _make_judge_resp(self, content):
         resp = Mock()
@@ -818,11 +818,11 @@ class TestJudgeAnswer:
 
 
 class TestRunEvaluation:
-    """Tests for the Evaluator.run_evaluation method."""
+    """Tests for the EvaluationManager.run_evaluation method."""
 
     def test_run_evaluation_no_pairs(self, eval_db, mock_em):
         """Test that running with no pairs raises an error."""
-        evaluator = Evaluator(embeddings_manager=mock_em, db=eval_db)
+        evaluator = EvaluationManager(embeddings_manager=mock_em, db=eval_db)
 
         with pytest.raises(EvaluationError, match="No Q/A pairs found"):
             evaluator.run_evaluation()
@@ -844,7 +844,7 @@ class TestRunEvaluation:
         mock_judge_response.choices = [Mock(message=Mock(content='{"score": 4, "reasoning": "Good answer."}'))]
         evaluator_verified.openai_client.chat.completions.create.return_value = mock_judge_response
 
-        with patch("abstracts_explorer.rag.RAGChat") as MockRAG:
+        with patch("abstracts_explorer.rag.RAGManager") as MockRAG:
             mock_rag_instance = MockRAG.return_value
             mock_rag_instance.query.return_value = mock_rag_result
 
@@ -869,7 +869,7 @@ class TestRunEvaluation:
             "metadata": {"tools_executed": [], "n_papers": 0},
         }
 
-        with patch("abstracts_explorer.rag.RAGChat") as MockRAG:
+        with patch("abstracts_explorer.rag.RAGManager") as MockRAG:
             mock_rag_instance = MockRAG.return_value
             mock_rag_instance.query.return_value = mock_rag_result
 
@@ -884,7 +884,7 @@ class TestRunEvaluation:
 
     def test_run_evaluation_with_error(self, evaluator_verified):
         """Test evaluation handles query errors gracefully."""
-        with patch("abstracts_explorer.rag.RAGChat") as MockRAG:
+        with patch("abstracts_explorer.rag.RAGManager") as MockRAG:
             mock_rag_instance = MockRAG.return_value
             mock_rag_instance.query.side_effect = Exception("Connection timeout")
 
@@ -910,7 +910,7 @@ class TestRunEvaluation:
         mock_judge_response.choices = [Mock(message=Mock(content='{"score": 4, "reasoning": "Good."}'))]
         evaluator_verified.openai_client.chat.completions.create.return_value = mock_judge_response
 
-        with patch("abstracts_explorer.rag.RAGChat") as MockRAG:
+        with patch("abstracts_explorer.rag.RAGManager") as MockRAG:
             MockRAG.return_value.query.return_value = mock_rag_result
             run_id = evaluator_verified.run_evaluation(verified_only=True)
 

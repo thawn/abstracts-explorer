@@ -17,7 +17,7 @@ from unittest.mock import patch, Mock
 # Add src to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.mcp import close_mcp_resources
 from abstracts_explorer.rag import shutdown_tool_executor
 from tests.conftest import set_test_db
@@ -168,7 +168,7 @@ def web_server(test_database, tmp_path_factory):
         em.create_collection(reset=True)
 
         # Add embeddings for test papers
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         set_test_db(str(test_database))
         db = DatabaseManager()
@@ -809,7 +809,7 @@ class TestWebUIChatEndpointFull:
         Test chat endpoint with reset flag.
 
         This integration test verifies conversation reset with real API.
-        For unit testing without LM Studio, see TestRAGChatConversation.test_reset_conversation in test_rag.py.
+        For unit testing without LM Studio, see TestRAGManagerConversation.test_reset_conversation in test_rag.py.
         """
         host, port, base_url = web_server
 
@@ -849,7 +849,7 @@ class TestWebUIChatEndpointFull:
         Test chat endpoint with custom n_papers parameter.
 
         This integration test verifies custom paper count with real API.
-        For unit testing without LM Studio, see TestRAGChatQuery.test_query_with_limit in test_rag.py.
+        For unit testing without LM Studio, see TestRAGManagerQuery.test_query_with_limit in test_rag.py.
         """
         host, port, base_url = web_server
 

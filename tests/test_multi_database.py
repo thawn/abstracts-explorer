@@ -10,7 +10,7 @@ import os
 
 from sqlalchemy import create_engine
 
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.plugin import LightweightPaper
 from abstracts_explorer.config import get_config
 from tests.conftest import set_test_db
@@ -159,8 +159,8 @@ class TestMultiDatabaseBackend:
                 for i in range(5)
             ]
 
-            count = db.add_papers(papers)
-            assert count == 5
+            inserted = db.add_papers(papers)
+            assert len(inserted) == 5
 
             total = db.get_paper_count()
             assert total >= 5

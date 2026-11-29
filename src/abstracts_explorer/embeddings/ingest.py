@@ -8,7 +8,7 @@ from typing import Any, Callable, Optional
 
 import numpy as np
 
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings.batching import EMBED_BATCH_SIZE, EMBEDDING_FETCH_BATCH_SIZE, iter_batches
 from abstracts_explorer.embeddings.errors import translate_errors
 from abstracts_explorer.embeddings.hashing import hash_text
@@ -300,7 +300,7 @@ class IngestMixin:
         ----------
         where_filters : dict, optional
             Structured filters passed to
-            :meth:`~abstracts_explorer.database.DatabaseManager.get_paper`
+            :meth:`~abstracts_explorer.db.DatabaseManager.find_papers`
             (e.g. ``{"conference": "NeurIPS", "year": 2025}``).
         progress_callback : callable, optional
             Callback function to report progress. Called with (current, total) number of papers processed.
@@ -330,7 +330,7 @@ class IngestMixin:
             self._ensure_disk_space()
             with DatabaseManager() as db_manager:
                 db_manager.set_embedding_model(self.model_name)
-                rows = db_manager.get_paper(where_filters, limit=0)
+                rows = db_manager.find_papers(where_filters, limit=0)
                 total = len(rows)
                 logger.debug("Found %d papers to embed", total)
 

@@ -120,7 +120,7 @@ class InputGuard:
         created per check. Tests inject a client backed by a mock transport.
     """
 
-    def __init__(self, config: Any = None, http_client: Any = None):
+    def __init__(self, config: Any = None, http_client: Any = None) -> None:
         self.config = config or get_config()
         self._http_client = http_client
 

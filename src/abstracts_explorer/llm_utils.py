@@ -11,13 +11,13 @@ consistent across modules.
 """
 
 import logging
-from typing import Optional
+from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
 
 def chat_completion_text(
-    client,
+    client: Any,
     model: str,
     system_prompt: str,
     user_prompt: str,
@@ -85,3 +85,8 @@ def chat_completion_text(
     message = getattr(choices[0], "message", None)
     content = getattr(message, "content", None) if message is not None else None
     return (content or "").strip()
+
+
+__all__ = [
+    "chat_completion_text",
+]

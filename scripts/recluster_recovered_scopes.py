@@ -33,7 +33,7 @@ from typing import List, Optional, Sequence, Tuple
 
 from abstracts_explorer.clustering import compute_clusters_with_cache
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 
 AFFECTED_SCOPES: Tuple[Tuple[str, int], ...] = (

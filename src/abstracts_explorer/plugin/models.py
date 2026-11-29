@@ -228,7 +228,7 @@ def serialize_authors_to_string(authors: List[str]) -> str:
     """
     Serialize a list of author names to a semicolon-separated string.
 
-    Used by :func:`~abstracts_explorer.database.DatabaseManager.add_paper`
+    Used by :func:`~abstracts_explorer.db.DatabaseManager.add_paper`
     to store a consistent semicolon-separated format in the SQL database.
 
     Parameters
@@ -277,7 +277,7 @@ def serialize_keywords_to_string(keywords: List[str]) -> str:
     """
     Serialize a list of keywords to a comma-separated string.
 
-    Used by :func:`~abstracts_explorer.database.DatabaseManager.add_paper`
+    Used by :func:`~abstracts_explorer.db.DatabaseManager.add_paper`
     to store a consistent comma-separated format in the SQL database.
 
     Parameters

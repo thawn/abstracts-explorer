@@ -16,7 +16,7 @@ import sys
 import os
 from pathlib import Path
 from playwright.sync_api import Page, TimeoutError, expect
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.mcp import close_mcp_resources
 from abstracts_explorer.rag import shutdown_tool_executor
 from tests.helpers import (
@@ -281,6 +281,42 @@ def _prepopulate_clustering_cache(test_database, em, collection_name):
     labels = {index: f"Topic {index}" for index in topics}
     keywords = {index: [f"keyword{index}"] for index in topics}
 
+    flat_topics = [int(topic) for topic in topics if int(topic) >= 0]
+    hierarchy_rows: list[dict] = []
+    parent_labels: dict[int, str] = {}
+    if flat_topics:
+        cumulative = [flat_topics[0]]
+        next_parent_id = max(flat_topics) + 1
+        if len(flat_topics) == 1:
+            hierarchy_rows.append(
+                {
+                    "Parent_ID": next_parent_id,
+                    "Parent_Name": "All Topics",
+                    "Topics": list(cumulative),
+                    "Child_Left_ID": flat_topics[0],
+                    "Child_Right_ID": -1,
+                    "Distance": 0.1,
+                }
+            )
+            parent_labels[next_parent_id] = "All Topics"
+        else:
+            for index, topic_id in enumerate(flat_topics[1:], start=1):
+                child_left_id = cumulative[0] if index == 1 else next_parent_id - 1
+                cumulative.append(topic_id)
+                node_id = next_parent_id
+                hierarchy_rows.append(
+                    {
+                        "Parent_ID": node_id,
+                        "Parent_Name": f"Topic Group {node_id}",
+                        "Topics": list(cumulative),
+                        "Child_Left_ID": child_left_id,
+                        "Child_Right_ID": topic_id,
+                        "Distance": 0.1 * index,
+                    }
+                )
+                parent_labels[node_id] = f"Topic Group {node_id}"
+                next_parent_id += 1
+
     results = build_clustering_results(
         paper_ids=paper_ids,
         reduced_embeddings=reduced,
@@ -288,8 +324,8 @@ def _prepopulate_clustering_cache(test_database, em, collection_name):
         topics=topics,
         flat_labels=labels,
         flat_keywords=keywords,
-        hierarchical_topics=pd.DataFrame(columns=["Parent_ID", "Parent_Name", "Topics", "Distance"]),
-        parent_labels={},
+        hierarchical_topics=pd.DataFrame(hierarchy_rows),
+        parent_labels=parent_labels,
     )
 
     clustering_params = dict(DEFAULT_CLUSTERING_PARAMS)

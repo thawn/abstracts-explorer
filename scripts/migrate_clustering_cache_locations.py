@@ -33,7 +33,7 @@ from tqdm import tqdm
 
 from abstracts_explorer.clustering.constants import DEFAULT_CLUSTERING_PARAMS
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 
 
 def parse_args() -> argparse.Namespace:

@@ -10,7 +10,7 @@ from typing import Optional
 
 
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.db.search_indexes import ensure_pg_search_indexes
 
 
@@ -47,7 +47,7 @@ def registry_upload_command(args: argparse.Namespace) -> int:
     int
         Exit code (0 for success, non-zero for failure)
     """
-    from abstracts_explorer.registry import RegistryClient, RegistryError
+    from abstracts_explorer.oci_registry import RegistryClient, RegistryError
 
     repository, token = _resolve_registry_auth(args)
     # Resolve conference name to canonical form; treat None/"all" as "all"
@@ -180,7 +180,7 @@ def registry_update_conference_image_command(args: argparse.Namespace) -> int:
     int
         Exit code (0 for success, non-zero for failure)
     """
-    from abstracts_explorer.registry import RegistryClient, RegistryError
+    from abstracts_explorer.oci_registry import RegistryClient, RegistryError
 
     repository, token = _resolve_registry_auth(args)
 
@@ -288,7 +288,7 @@ def registry_download_command(args: argparse.Namespace) -> int:
     int
         Exit code (0 for success, non-zero for failure)
     """
-    from abstracts_explorer.registry import (
+    from abstracts_explorer.oci_registry import (
         EmbeddingModelMismatchError,
         RegistryClient,
         RegistryError,
@@ -419,7 +419,7 @@ def registry_list_command(args: argparse.Namespace) -> int:
     int
         Exit code (0 for success, non-zero for failure)
     """
-    from abstracts_explorer.registry import RegistryClient, RegistryError
+    from abstracts_explorer.oci_registry import RegistryClient, RegistryError
 
     repository, token = _resolve_registry_auth(args)
 
@@ -506,7 +506,7 @@ def registry_delete_command(args: argparse.Namespace) -> int:
     int
         Exit code (0 for success, non-zero for failure)
     """
-    from abstracts_explorer.registry import RegistryClient, RegistryError
+    from abstracts_explorer.oci_registry import RegistryClient, RegistryError
 
     repository, token = _resolve_registry_auth(args)
 

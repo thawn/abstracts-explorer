@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from abstracts_explorer.web_ui import app as flask_app
 from abstracts_explorer.web_ui import request_services as web_services
-from abstracts_explorer.database import DatabaseError, DatabaseManager
+from abstracts_explorer.db import DatabaseError, DatabaseManager
 from abstracts_explorer.config import get_config
 from tests.helpers import raw_query, parse_sse_payloads, sse_final_payload
 
@@ -200,7 +200,7 @@ class TestWebInterface:
         MagicMock
             Configured mock database.
         """
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         mock_db = MagicMock()
         mock_db.get_conference_years_from_db.return_value = conferences_with_years
@@ -745,8 +745,8 @@ class TestSearchEndpoint:
         assert response.status_code == 200
         data = json.loads(response.data)
         assert data["count"] == 1
-        # Field-filter-only query should not trigger query_ids_within_distance
-        mock_em.query_ids_within_distance.assert_not_called()
+        # Field-filter-only query should not trigger find_ids_within_distance
+        mock_em.find_ids_within_distance.assert_not_called()
         # Totals are no longer part of the search response
         assert "total_similar" not in data
         assert "include_total" not in mock_db.search.call_args.kwargs
@@ -1147,7 +1147,7 @@ class TestWebUISemanticSearchDetails:
                         },
                     ]
                     mock_db.search.return_value = mock_papers
-                    mock_em.query_ids_within_distance.return_value = {"ids": ["uid"] * 25}
+                    mock_em.find_ids_within_distance.return_value = {"ids": ["uid"] * 25}
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
 
@@ -1186,7 +1186,7 @@ class TestWebUISemanticSearchDetails:
                     mock_em = Mock()
                     mock_db = Mock()
                     mock_db.search.return_value = []
-                    mock_em.query_ids_within_distance.return_value = {"ids": []}
+                    mock_em.find_ids_within_distance.return_value = {"ids": []}
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
 
@@ -1211,7 +1211,7 @@ class TestWebUISemanticSearchDetails:
                         mock_em = Mock()
                         mock_db = Mock()
                         mock_db.search.return_value = []
-                        mock_em.query_ids_within_distance.return_value = {"ids": []}
+                        mock_em.find_ids_within_distance.return_value = {"ids": []}
                         mock_get_em.return_value = mock_em
                         mock_get_db.return_value = mock_db
 
@@ -1234,7 +1234,7 @@ class TestWebUISemanticSearchDetails:
                     mock_em = Mock()
                     mock_db = Mock()
                     mock_db.search.return_value = []
-                    mock_em.query_ids_within_distance.return_value = {"ids": []}
+                    mock_em.find_ids_within_distance.return_value = {"ids": []}
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
 
@@ -1647,7 +1647,7 @@ class TestWebUIDatabaseModes:
         """Test that get_database works with local SQLite database path."""
         from abstracts_explorer.web_ui.app import app
         from abstracts_explorer.web_ui.request_services import get_database
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         # Create a real SQLite database
         db_path = tmp_path / "test.db"
@@ -1680,7 +1680,7 @@ class TestWebUIDatabaseModes:
         """Test that get_database works with SQLite database URL (converted from path)."""
         from abstracts_explorer.web_ui.app import app
         from abstracts_explorer.web_ui.request_services import get_database
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         # Create a real SQLite database
         db_path = tmp_path / "test.db"
@@ -1712,7 +1712,7 @@ class TestWebUIDatabaseModes:
     def test_stats_endpoint_with_sqlite_database(self, tmp_path):
         """Test that stats endpoint works with local SQLite database."""
         from abstracts_explorer.web_ui.app import app
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
         from abstracts_explorer.plugin import LightweightPaper
 
         # Create a real SQLite database with test data
@@ -2112,7 +2112,7 @@ class TestServerInitialization:
     def test_run_server_with_waitress_available(self, tmp_path):
         """Test that run_server uses Waitress by default when available."""
         from abstracts_explorer.web_ui.app import run_server
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         # Create a test database
         db_path = tmp_path / "test.db"
@@ -2137,7 +2137,7 @@ class TestServerInitialization:
     def test_run_server_with_dev_flag(self, tmp_path):
         """Test that run_server uses Flask dev server when dev=True."""
         from abstracts_explorer.web_ui.app import run_server, app
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         # Create a test database
         db_path = tmp_path / "test.db"
@@ -2165,7 +2165,7 @@ class TestServerInitialization:
     def test_run_server_with_debug_flag(self, tmp_path):
         """Test that run_server uses Waitress with debug enabled when debug=True."""
         from abstracts_explorer.web_ui.app import run_server, app
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         # Create a test database
         db_path = tmp_path / "test.db"
@@ -2198,7 +2198,7 @@ class TestServerInitialization:
     def test_run_server_waitress_not_available(self, tmp_path):
         """Test that run_server falls back to Flask when Waitress is not available."""
         from abstracts_explorer.web_ui.app import run_server, app
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         # Create a test database
         db_path = tmp_path / "test.db"
@@ -2249,7 +2249,7 @@ class TestServerInitialization:
     def test_run_server_default_threads(self, tmp_path):
         """Test that run_server uses the config default of 6 threads."""
         from abstracts_explorer.web_ui.app import run_server
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         db_path = tmp_path / "test.db"
         set_test_db(db_path)
@@ -2270,7 +2270,7 @@ class TestServerInitialization:
     def test_run_server_threads_from_config(self, tmp_path, monkeypatch):
         """Test that run_server uses WEB_UI_THREADS when threads is omitted."""
         from abstracts_explorer.web_ui.app import run_server
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         db_path = tmp_path / "test.db"
         set_test_db(db_path)
@@ -2293,7 +2293,7 @@ class TestServerInitialization:
     def test_run_server_custom_threads(self, tmp_path):
         """Test that run_server forwards a custom threads value to waitress.serve."""
         from abstracts_explorer.web_ui.app import run_server
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         db_path = tmp_path / "test.db"
         set_test_db(db_path)
@@ -2374,7 +2374,7 @@ class TestServerInitialization:
         """Test that create_tables is called when connecting to database."""
         from abstracts_explorer.web_ui.app import app
         from abstracts_explorer.web_ui.request_services import get_database
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
         from abstracts_explorer.plugin import LightweightPaper
 
         # Create a database with only old tables (simulate migration scenario)
@@ -2469,7 +2469,7 @@ class TestSessionScopedChatHistory:
         chats, factory = self._make_chat_factory()
 
         with (
-            patch("abstracts_explorer.web_ui.request_services.RAGChat", side_effect=factory),
+            patch("abstracts_explorer.web_ui.request_services.RAGManager", side_effect=factory),
             patch("abstracts_explorer.web_ui.request_services.get_database"),
             patch("abstracts_explorer.web_ui.request_services.get_embeddings_manager"),
             patch("abstracts_explorer.web_ui.request_services.get_config", return_value=mock_config),
@@ -2514,7 +2514,7 @@ class TestSessionScopedChatHistory:
             return chat
 
         with (
-            patch("abstracts_explorer.web_ui.request_services.RAGChat", side_effect=factory),
+            patch("abstracts_explorer.web_ui.request_services.RAGManager", side_effect=factory),
             patch("abstracts_explorer.web_ui.request_services.get_database"),
             patch("abstracts_explorer.web_ui.request_services.get_embeddings_manager"),
             patch("abstracts_explorer.web_ui.request_services.get_config", return_value=mock_config),
@@ -2553,7 +2553,7 @@ class TestSessionScopedChatHistory:
         _, factory = self._make_chat_factory()
 
         with (
-            patch("abstracts_explorer.web_ui.request_services.RAGChat", side_effect=factory),
+            patch("abstracts_explorer.web_ui.request_services.RAGManager", side_effect=factory),
             patch("abstracts_explorer.web_ui.request_services.get_database"),
             patch("abstracts_explorer.web_ui.request_services.get_embeddings_manager"),
             patch("abstracts_explorer.web_ui.request_services.get_config", return_value=mock_config),
@@ -2756,7 +2756,7 @@ class TestSessionScopedChatHistory:
         _, factory = self._make_chat_factory()
 
         with (
-            patch("abstracts_explorer.web_ui.request_services.RAGChat", side_effect=factory),
+            patch("abstracts_explorer.web_ui.request_services.RAGManager", side_effect=factory),
             patch("abstracts_explorer.web_ui.request_services.get_database"),
             patch("abstracts_explorer.web_ui.request_services.get_embeddings_manager"),
             patch("abstracts_explorer.web_ui.request_services.get_config", return_value=mock_config),
@@ -3510,7 +3510,7 @@ class TestValidationDataModel:
     def test_validation_data_creation(self, tmp_path):
         """Test creating a validation data entry."""
         from abstracts_explorer.db_models import ValidationData
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
         from sqlalchemy.orm import Session
 
         # Create test database

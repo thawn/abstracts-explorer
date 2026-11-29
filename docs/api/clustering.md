@@ -24,7 +24,7 @@ imports Plotly; all rendering happens in the browser.
 
 ```python
 from abstracts_explorer.embeddings import EmbeddingsManager
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.clustering import ClusteringManager
 
 em = EmbeddingsManager()

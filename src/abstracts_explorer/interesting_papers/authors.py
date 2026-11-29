@@ -8,7 +8,7 @@ import logging
 from collections import Counter
 from typing import Any, Dict, List, Optional, Sequence
 
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 from abstracts_explorer.interesting_papers.constants import (
     DEFAULT_AUTHOR_LIMIT,

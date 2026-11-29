@@ -210,7 +210,7 @@ class QueryMixin:
             logger.info("Found %d similar papers", len(result))
             return result
 
-    def query_ids_within_distance(
+    def find_ids_within_distance(
         self,
         query: QueryEmbedding,
         distance_threshold: float = 1.1,

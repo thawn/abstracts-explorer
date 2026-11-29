@@ -7,7 +7,7 @@ module instead of every tool module.
 
 from abstracts_explorer.clustering import ClusteringManager
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 from abstracts_explorer.interesting_papers import (
     recommend_related_papers as _recommend_related_papers,

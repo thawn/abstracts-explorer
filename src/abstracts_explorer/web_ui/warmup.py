@@ -80,7 +80,7 @@ def warm_up() -> None:
     logged and swallowed so a warm-up problem never prevents the server from
     starting; individual requests will then initialize lazily as before.
 
-    The function creates a :class:`~abstracts_explorer.database.DatabaseManager`,
+    The function creates a :class:`~abstracts_explorer.db.DatabaseManager`,
     opens a connection, verifies/creates the schema (which also populates the
     process-level schema cache), and runs the conference/year/location metadata
     queries used by the initial page and filter endpoints.  When
@@ -99,7 +99,7 @@ def warm_up() -> None:
     started = time.perf_counter()
     try:
         from abstracts_explorer.config import get_config
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         config = get_config()
         database = DatabaseManager()

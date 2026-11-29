@@ -16,7 +16,7 @@ def test_warm_up_primes_database():
 
     with (
         patch("abstracts_explorer.config.get_config", return_value=mock_config),
-        patch("abstracts_explorer.database.DatabaseManager", return_value=mock_db),
+        patch("abstracts_explorer.db.DatabaseManager", return_value=mock_db),
     ):
         warm_up()
 
@@ -40,7 +40,7 @@ def test_warm_up_handles_missing_defaults():
 
     with (
         patch("abstracts_explorer.config.get_config", return_value=mock_config),
-        patch("abstracts_explorer.database.DatabaseManager", return_value=mock_db),
+        patch("abstracts_explorer.db.DatabaseManager", return_value=mock_db),
     ):
         warm_up()
 
@@ -56,7 +56,7 @@ def test_warm_up_swallows_errors_and_closes():
 
     with (
         patch("abstracts_explorer.config.get_config", return_value=mock_config),
-        patch("abstracts_explorer.database.DatabaseManager", return_value=mock_db),
+        patch("abstracts_explorer.db.DatabaseManager", return_value=mock_db),
     ):
         warm_up()
 
@@ -69,7 +69,7 @@ def test_warm_up_swallows_import_errors():
     mock_config.warmup_embeddings = False
     with (
         patch("abstracts_explorer.config.get_config", return_value=mock_config),
-        patch("abstracts_explorer.database.DatabaseManager", side_effect=ImportError("missing")),
+        patch("abstracts_explorer.db.DatabaseManager", side_effect=ImportError("missing")),
     ):
         warm_up()
 
@@ -94,7 +94,7 @@ def test_warm_up_loads_embeddings_collection():
 
     with (
         patch("abstracts_explorer.config.get_config", return_value=_embedding_config()),
-        patch("abstracts_explorer.database.DatabaseManager", return_value=mock_db),
+        patch("abstracts_explorer.db.DatabaseManager", return_value=mock_db),
         patch("abstracts_explorer.embeddings.EmbeddingsManager", return_value=mock_em),
     ):
         warm_up()
@@ -116,7 +116,7 @@ def test_warm_up_skips_empty_embeddings_collection():
 
     with (
         patch("abstracts_explorer.config.get_config", return_value=_embedding_config()),
-        patch("abstracts_explorer.database.DatabaseManager", return_value=mock_db),
+        patch("abstracts_explorer.db.DatabaseManager", return_value=mock_db),
         patch("abstracts_explorer.embeddings.EmbeddingsManager", return_value=mock_em),
     ):
         warm_up()
@@ -135,7 +135,7 @@ def test_warm_up_swallows_embedding_errors():
 
     with (
         patch("abstracts_explorer.config.get_config", return_value=_embedding_config()),
-        patch("abstracts_explorer.database.DatabaseManager", return_value=mock_db),
+        patch("abstracts_explorer.db.DatabaseManager", return_value=mock_db),
         patch("abstracts_explorer.embeddings.EmbeddingsManager", return_value=mock_em),
     ):
         warm_up()
@@ -150,7 +150,7 @@ def test_warm_up_respects_embedding_opt_out():
 
     with (
         patch("abstracts_explorer.config.get_config", return_value=config),
-        patch("abstracts_explorer.database.DatabaseManager", return_value=Mock()),
+        patch("abstracts_explorer.db.DatabaseManager", return_value=Mock()),
         patch("abstracts_explorer.embeddings.EmbeddingsManager") as mock_em_class,
     ):
         warm_up()

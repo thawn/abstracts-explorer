@@ -13,7 +13,7 @@ and ZIP archives from paper collections.
 ## Quick Start
 
 ```python
-from abstracts_explorer.export_utils import (
+from abstracts_explorer.export import (
     export_papers_to_zip,
     generate_all_papers_markdown,
 )
@@ -36,7 +36,7 @@ metadata.
 ## API Reference
 
 ```{eval-rst}
-.. automodule:: abstracts_explorer.export_utils
+.. automodule:: abstracts_explorer.export
    :members:
    :undoc-members:
    :show-inheritance:

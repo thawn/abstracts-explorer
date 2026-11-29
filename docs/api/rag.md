@@ -4,7 +4,7 @@ The RAG (Retrieval-Augmented Generation) module provides a chat interface for qu
 
 ## Overview
 
-The `RAGChat` class implements:
+The `RAGManager` class implements:
 
 - Retrieval-Augmented Generation for paper queries
 - Conversation history management
@@ -29,13 +29,13 @@ The `RAGChat` class implements:
 
 ```python
 from abstracts_explorer.embeddings import EmbeddingsManager
-from abstracts_explorer.rag import RAGChat
+from abstracts_explorer.rag import RAGManager
 
 # Initialize embeddings manager
 em = EmbeddingsManager()
 
 # Initialize RAG chat
-chat = RAGChat(
+chat = RAGManager(
     embeddings_manager=em,
     backend_url="http://localhost:1234",
     model="diffbot-small-xl-2508"
@@ -83,7 +83,7 @@ response = chat.query(
 
 ## MCP Clustering Tools Integration
 
-**Coming in v0.3.0**: RAGChat now integrates with MCP clustering tools, allowing the LLM to automatically analyze conference topics, trends, and developments.
+**Coming in v0.3.0**: RAGManager now integrates with MCP clustering tools, allowing the LLM to automatically analyze conference topics, trends, and developments.
 
 ### What Are MCP Tools?
 
@@ -105,15 +105,15 @@ When MCP tools are enabled (default), the LLM automatically decides when to use 
 
 ```python
 from abstracts_explorer.embeddings import EmbeddingsManager
-from abstracts_explorer.database import DatabaseManager
-from abstracts_explorer.rag import RAGChat
+from abstracts_explorer.db import DatabaseManager
+from abstracts_explorer.rag import RAGManager
 
 # Initialize components
 em = EmbeddingsManager()
 db = DatabaseManager()
 
 # Create RAG chat with MCP tools enabled (default)
-chat = RAGChat(em, db, enable_mcp_tools=True)
+chat = RAGManager(em, db, enable_mcp_tools=True)
 
 # Ask about general topics - LLM will use clustering tools
 response = chat.query("What are the main research topics at NeurIPS?")
@@ -160,7 +160,7 @@ If you want to disable MCP tools and use only standard RAG:
 
 ```python
 # Disable MCP tools
-chat = RAGChat(em, db, enable_mcp_tools=False)
+chat = RAGManager(em, db, enable_mcp_tools=False)
 
 # Now all queries use only paper embeddings search
 response = chat.query("What are the main topics?")
@@ -220,7 +220,7 @@ import logging
 logging.basicConfig(level=logging.INFO)
 
 # Now tool calls will be logged
-chat = RAGChat(em, db, enable_mcp_tools=True)
+chat = RAGManager(em, db, enable_mcp_tools=True)
 response = chat.query("What are the main topics?")
 # Logs: "LLM requested tool: get_conference_topics with args: {'n_clusters': 8}"
 ```
@@ -236,7 +236,7 @@ MCP tools require:
 If your LLM doesn't support function calling, disable MCP tools:
 
 ```python
-chat = RAGChat(em, db, enable_mcp_tools=False)
+chat = RAGManager(em, db, enable_mcp_tools=False)
 ```
 
 ### Conference, Year, and Session Context
@@ -322,7 +322,7 @@ The module is designed for LM Studio but works with any OpenAI-compatible API:
 
 ```python
 # With authentication token
-chat = RAGChat(
+chat = RAGManager(
     em,
     backend_url="https://api.example.com",
     model="gpt-4",
@@ -334,7 +334,7 @@ chat = RAGChat(
 
 ```python
 # Different backend URL
-chat = RAGChat(
+chat = RAGManager(
     em,
     backend_url="http://localhost:8080",
     model="custom-model"
@@ -385,7 +385,7 @@ chat.query(
 
 ## Input Guardrails
 
-`RAGChat` can classify each user message with a local
+`RAGManager` can classify each user message with a local
 [Ollaya](https://ollaya.dev/) decision model before doing any retrieval or LLM
 work. The guard asks two typed questions:
 
