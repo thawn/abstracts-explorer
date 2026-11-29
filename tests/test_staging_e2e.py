@@ -1605,10 +1605,10 @@ class TestParallelChatRequests:
 # ---------------------------------------------------------------------------
 
 
-def _ml4ps_website_available() -> bool:
-    """Return True if the ML4PS website is reachable."""
+def _ieeevis_program_available() -> bool:
+    """Return True if the IEEE VIS 2025 program JSON is reachable."""
     try:
-        response = _requests.head("https://ml4physicalsciences.github.io/2025/", timeout=5)
+        response = _requests.get("https://ieeevis.org/year/2025/program/papers.json", timeout=5)
         return response.status_code < 400
     except (_requests.RequestException, OSError):
         return False
@@ -1626,7 +1626,9 @@ class TestFullPipelineLive:
 
         This test is deliberately limited to local staging deployments because
         it downloads real conference data and makes real embedding/LLM calls.
-        The staging database is not modified: all state lives in *tmp_path*.
+        It uses the IEEE VIS 2025 JSON feed, which returns all papers and
+        abstracts in a single request.  The staging database is not modified:
+        all state lives in *tmp_path*.
 
         Parameters
         ----------
@@ -1637,8 +1639,8 @@ class TestFullPipelineLive:
         """
         if not is_loopback_url(staging_url):
             pytest.skip("Full live pipeline tests only run against a loopback staging URL")
-        if not _ml4ps_website_available():
-            pytest.skip("ML4PS website not accessible")
+        if not _ieeevis_program_available():
+            pytest.skip("IEEE VIS 2025 program JSON not accessible")
 
         from tests.conftest import get_env_test_path
 
@@ -1677,7 +1679,7 @@ class TestFullPipelineLive:
                 "pipeline",
                 "run",
                 "-c",
-                "ml4ps",
+                "ieeevis",
                 "--year",
                 "2025",
                 "--collection",
@@ -1699,7 +1701,7 @@ class TestFullPipelineLive:
         with sqlite3.connect(paper_db) as connection:
             paper_count = connection.execute("SELECT COUNT(*) FROM papers").fetchone()[0]
             cache_count = connection.execute("SELECT COUNT(*) FROM clustering_cache").fetchone()[0]
-        assert paper_count > 0, "The live download should store real papers"
+        assert paper_count > 0, "The live download should store real papers.\n" + pipeline.stdout + pipeline.stderr
         assert cache_count > 0, "Clustering cache should be populated"
 
         search = subprocess.run(
@@ -1709,7 +1711,7 @@ class TestFullPipelineLive:
                 "abstracts_explorer.cli.main",
                 "papers",
                 "search",
-                "machine learning for physical sciences",
+                "visual analytics",
                 "--collection",
                 collection,
                 "--embedding-model",
