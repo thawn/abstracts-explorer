@@ -11,8 +11,12 @@ from abstracts_explorer.web_ui.api_utils import (
     ApiError,
     api_error_handler,
     coerce_bool,
+    coerce_paper_priorities,
+    coerce_rating,
+    coerce_year_list,
     get_conference_year_params,
     get_int_param,
+    get_json_object,
 )
 
 
@@ -169,23 +173,24 @@ class TestApiErrorHandler:
     def test_api_error_returns_status_and_message(self, client):
         response = client.get("/controlled")
         assert response.status_code == 400
-        assert response.get_json() == {"error": "invalid value"}
+        assert response.get_json() == {"error": "invalid value", "code": "bad_request"}
 
     def test_api_error_defaults_to_500(self, client):
         response = client.get("/controlled-server")
         assert response.status_code == 500
-        assert response.get_json() == {"error": "storage unavailable"}
+        assert response.get_json() == {"error": "storage unavailable", "code": "internal_error"}
 
     def test_read_only_error_returns_403(self, client):
         response = client.get("/read-only")
         assert response.status_code == 403
-        assert response.get_json() == {"error": "Cannot write in read-only mode"}
+        assert response.get_json() == {"error": "Cannot write in read-only mode", "code": "read_only"}
 
     def test_unexpected_exception_returns_500(self, client):
         response = client.get("/boom")
         assert response.status_code == 500
         assert response.get_json() == {
-            "error": "Something went wrong while processing your request. Please try again."
+            "error": "Something went wrong while processing your request. Please try again.",
+            "code": "internal_error",
         }
 
     def test_timeout_returns_friendly_504(self, client):
@@ -240,7 +245,7 @@ class TestApiErrorHandler:
     def test_custom_error_message_hides_details(self, client):
         response = client.get("/hidden")
         assert response.status_code == 500
-        assert response.get_json() == {"error": "Something failed"}
+        assert response.get_json() == {"error": "Something failed", "code": "internal_error"}
 
     def test_timeout_is_logged_as_error(self, client, caplog):
         with caplog.at_level(logging.ERROR):
@@ -311,3 +316,128 @@ def test_coerce_bool_rejects_ambiguous_values(value):
         coerce_bool(value, "flag")
     assert exc_info.value.status_code == 400
     assert "flag" in exc_info.value.message
+
+
+class TestErrorEnvelope:
+    """Every error response carries the standard envelope and no 2xx status."""
+
+    @pytest.mark.parametrize(
+        "path,status,code",
+        [
+            ("/controlled", 400, "bad_request"),
+            ("/controlled-server", 500, "internal_error"),
+            ("/read-only", 403, "read_only"),
+            ("/boom", 500, "internal_error"),
+            ("/timeout", 504, "upstream_timeout"),
+            ("/unavailable", 503, "upstream_unavailable"),
+            ("/rate-limited", 429, "upstream_rate_limited"),
+        ],
+    )
+    def test_error_envelope_has_string_error_and_code(self, client, path, status, code):
+        response = client.get(path)
+        assert response.status_code == status
+        data = response.get_json()
+        assert isinstance(data["error"], str)
+        assert data["code"] == code
+        assert not 200 <= response.status_code < 300
+
+
+class TestCoerceRating:
+    """Tests for coerce_rating."""
+
+    @pytest.mark.parametrize("value", ["up", "UP", " Down ", "down"])
+    def test_accepts_up_and_down(self, value):
+        assert coerce_rating(value) in ("up", "down")
+
+    @pytest.mark.parametrize("value", [None, "", "sideways", 1, True])
+    def test_rejects_invalid_ratings(self, value):
+        with pytest.raises(ApiError) as exc_info:
+            coerce_rating(value)
+        assert exc_info.value.status_code == 400
+
+
+class TestCoerceYearList:
+    """Tests for coerce_year_list."""
+
+    def test_accepts_bounded_years(self):
+        assert coerce_year_list([2020, 2024], "years") == [2020, 2024]
+
+    @pytest.mark.parametrize("value", [[1899], [2101], [-1], ["abc"]])
+    def test_rejects_out_of_range_or_non_integer_years(self, value):
+        with pytest.raises(ApiError) as exc_info:
+            coerce_year_list(value, "years")
+        assert exc_info.value.status_code == 400
+
+
+class TestCoercePaperPriorities:
+    """Tests for coerce_paper_priorities."""
+
+    def test_normalizes_valid_entries(self):
+        result = coerce_paper_priorities({"p1": {"priority": "5", "searchTerm": "llm"}})
+        assert result == {"p1": {"priority": 5, "searchTerm": "llm"}}
+
+    def test_accepts_empty_mapping(self):
+        assert coerce_paper_priorities({}) == {}
+        assert coerce_paper_priorities(None) == {}
+
+    @pytest.mark.parametrize("value", [["bad"], "bad", 5])
+    def test_rejects_non_object(self, value):
+        with pytest.raises(ApiError) as exc_info:
+            coerce_paper_priorities(value)
+        assert exc_info.value.status_code == 400
+
+    def test_rejects_scalar_entry(self):
+        with pytest.raises(ApiError) as exc_info:
+            coerce_paper_priorities({"p1": 5})
+        assert "Invalid rating format" in exc_info.value.message
+
+    @pytest.mark.parametrize("priority", [-1, 6, "high"])
+    def test_rejects_invalid_priority(self, priority):
+        with pytest.raises(ApiError) as exc_info:
+            coerce_paper_priorities({"p1": {"priority": priority}})
+        assert exc_info.value.status_code == 400
+
+    def test_rejects_too_many_entries(self):
+        with pytest.raises(ApiError) as exc_info:
+            coerce_paper_priorities({"p": {}}, max_entries=0)
+        assert exc_info.value.status_code == 400
+
+
+class TestGetJsonObject:
+    """Tests for get_json_object error nuances."""
+
+    @pytest.fixture
+    def json_app(self):
+        test_app = Flask(__name__)
+
+        @test_app.route("/json", methods=["POST"])
+        @api_error_handler
+        def json_route():
+            return jsonify(get_json_object())
+
+        return test_app
+
+    def test_accepts_json_object(self, json_app):
+        response = json_app.test_client().post("/json", json={"a": 1})
+        assert response.status_code == 200
+        assert response.get_json() == {"a": 1}
+
+    def test_missing_body_returns_missing_body_code(self, json_app):
+        response = json_app.test_client().post("/json")
+        assert response.status_code == 400
+        assert response.get_json()["code"] == "missing_body"
+
+    def test_wrong_content_type_returns_415(self, json_app):
+        response = json_app.test_client().post("/json", data="hello", content_type="text/plain")
+        assert response.status_code == 415
+        assert response.get_json()["code"] == "unsupported_media_type"
+
+    def test_malformed_json_returns_invalid_json(self, json_app):
+        response = json_app.test_client().post("/json", data="{not json", content_type="application/json")
+        assert response.status_code == 400
+        assert response.get_json()["code"] == "invalid_json"
+
+    def test_non_object_json_returns_invalid_json(self, json_app):
+        response = json_app.test_client().post("/json", json=[1, 2, 3])
+        assert response.status_code == 400
+        assert response.get_json()["code"] == "invalid_json"

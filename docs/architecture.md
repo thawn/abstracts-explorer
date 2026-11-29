@@ -432,7 +432,7 @@ graph TD
         MW --> BATCH["POST /api/papers/batch"]
         MW --> CHAT["POST /api/chat"]
         MW --> RSET["POST /api/chat/reset"]
-        MW --> CCMP["POST /api/clusters/compute"]
+        MW --> CCMP["GET /api/clusters"]
         MW --> CSRCH["POST /api/clusters/search"]
         MW --> EXPRT["POST /api/export/interesting-papers"]
         MW --> DOND["POST /api/donate-data"]

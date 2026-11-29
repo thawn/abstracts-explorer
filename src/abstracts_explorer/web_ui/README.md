@@ -109,22 +109,38 @@ The web UI exposes the following REST API endpoints:
 - `GET /` - Main web interface
 - `GET /<conference_name>` - Deep link to a conference view
 - `GET /api/stats` - Database statistics
-- `GET /api/filters` - Filters for the current selection
+- `GET /api/filters` - Session filters for the current selection
 - `GET /api/available-filters` - All available filters
 - `POST /api/search` - Search papers
 - `GET /api/paper/<paper_uid>` - Get paper details
 - `POST /api/papers/batch` - Batch-fetch paper details
 - `POST /api/chat` - Chat with RAG (forwards interesting-paper ratings)
 - `POST /api/chat/reset` - Reset conversation
-- `POST /api/clusters/compute` - Serve (cached) cluster visualization
+- `GET /api/clusters` - Serve cached cluster visualization (POST body also accepted)
 - `POST /api/clusters/search` - Search within a distance of a custom query
 - `POST /api/topic-evolution` - Topic evolution data for plotting
 - `GET /api/papers-per-year` - Papers-per-year counts
 - `GET /api/embedding-model-check` - Report stored vs configured embedding model
 - `POST /api/export/interesting-papers` - Export interesting papers as ZIP
-- `POST /api/donate-data` - Donate interesting-paper ratings
+- `POST /api/donate-data` - Donate interesting-paper ratings (`paper_priorities`)
 - `POST /api/donate-chat` - Donate chat transcripts
 - `GET /health` - Health check (used by container healthchecks)
+
+## API Error Responses
+
+Every `/api/*` error uses the same envelope and a non-2xx status:
+
+```json
+{"error": "Human-readable message", "code": "stable_machine_code"}
+```
+
+`error` is always a string. `code` is a stable value from
+`web_ui/constants.py` (for example `bad_request`, `not_found`, `conflict`,
+`rate_limited`, `unsupported_media_type`, `payload_too_large`, `tool_error`,
+`upstream_timeout`, `upstream_unavailable`, or `internal_error`). Success
+responses keep their per-endpoint shapes; they are not wrapped in a universal
+`data` object. Page routes return HTML on errors, while `/api/*` routes return
+JSON.
 
 ## Testing
 

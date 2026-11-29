@@ -35,24 +35,51 @@ from abstracts_explorer.export_utils import export_papers_to_zip
 from abstracts_explorer.paper_utils import extract_top_keywords, top_keywords_from_papers
 from abstracts_explorer.profiling import profile_span
 from abstracts_explorer.web_ui import request_services as services
-from abstracts_explorer.web_ui.request_services import (
-    _CHAT_SESSION_CACHE_MAX,  # noqa: F401  (re-exported for tests)
-    _chat_sessions,  # noqa: F401  (re-exported for tests)
-    _get_session_id,  # noqa: F401  (re-exported for tests)
-    _reset_rag_chat_local,  # noqa: F401  (re-exported for tests)
-    get_llm_backend_info,  # noqa: F401  (re-exported for tests)
-)
 from abstracts_explorer.web_ui.api_utils import (
     ApiError,
     api_error_handler,
     coerce_bool,
-    coerce_int_list,
     coerce_limit,
     coerce_number,
+    coerce_paper_priorities,
+    coerce_rating,
     coerce_str_list,
     coerce_text,
+    coerce_year_list,
+    error_response,
     get_conference_year_params,
     get_json_object,
+    get_query_or_json_object,
+    get_str_list_param,
+)
+from abstracts_explorer.web_ui.constants import (
+    DEFAULT_DISTANCE_THRESHOLD,
+    ERROR_INTERNAL,
+    ERROR_METHOD_NOT_ALLOWED,
+    ERROR_NOT_FOUND,
+    ERROR_PAYLOAD_TOO_LARGE,
+    ERROR_TOOL_ERROR,
+    EXPORT_SORT_ORDERS,
+    GZIP_MIN_BYTES,
+    MAX_BATCH_PAPER_IDS,
+    MAX_CHAT_CONTEXT_PAPERS,
+    MAX_CHAT_MESSAGE_LENGTH,
+    MAX_CLUSTER_RESULTS,
+    MAX_CONFERENCE_LENGTH,
+    MAX_DISTANCE,
+    MAX_FILTER_ITEMS,
+    MAX_LOCATION_LENGTH,
+    MAX_PAPER_UID_LENGTH,
+    MAX_PRIORITY_ENTRIES,
+    MAX_QUERY_LENGTH,
+    MAX_SEARCH_TERM_LENGTH,
+    MAX_TRANSCRIPT_CHARS,
+    MAX_TRANSCRIPT_MESSAGES,
+    MAX_YEAR,
+    METADATA_CACHE_ENDPOINTS,
+    METADATA_CACHE_PATHS,
+    METADATA_CACHE_TTL_SECONDS,
+    MIN_YEAR,
 )
 from abstracts_explorer.web_ui.rate_limit import enforce_client_rate_limit
 from abstracts_explorer.web_ui.profiling import init_profiling
@@ -67,34 +94,21 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-# Default distance threshold for semantic search (L2 distance in embedding space).
-# Lower values are stricter (fewer, more similar results).
-# Users can adjust this per-search via the web UI settings or --distance-threshold CLI flag.
-_SIMILAR_DISTANCE_THRESHOLD = 1.2
-
-_MAX_FILTER_ITEMS = 100
-_MAX_QUERY_LENGTH = 2000
-_MAX_CHAT_MESSAGE_LENGTH = 8000
-_MAX_PRIORITY_ENTRIES = 1000
-_MAX_SEARCH_TERM_LENGTH = 500
-_MAX_TRANSCRIPT_MESSAGES = 200
-_MAX_TRANSCRIPT_CHARS = 20000
-_MAX_CLUSTER_RESULTS = 1000
-_MAX_DISTANCE = 10000.0
-_EXPORT_SORT_ORDERS = {"search-rating-poster", "rating-poster-search", "poster-search-rating"}
-
-_GZIP_MIN_BYTES = 64 * 1024
-_METADATA_CACHE_TTL_SECONDS = 60
-_METADATA_CACHE_ENDPOINTS = frozenset(
-    {
-        "available-filters",
-        "filters",
-        "stats",
-        "papers-per-year",
-        "embedding-model-check",
-    }
-)
-_METADATA_CACHE_PATHS = frozenset(f"/api/{name}" for name in _METADATA_CACHE_ENDPOINTS)
+# Backwards-compatible module aliases for the shared caps and cache paths.
+_MAX_FILTER_ITEMS = MAX_FILTER_ITEMS
+_MAX_QUERY_LENGTH = MAX_QUERY_LENGTH
+_MAX_CHAT_MESSAGE_LENGTH = MAX_CHAT_MESSAGE_LENGTH
+_MAX_PRIORITY_ENTRIES = MAX_PRIORITY_ENTRIES
+_MAX_SEARCH_TERM_LENGTH = MAX_SEARCH_TERM_LENGTH
+_MAX_TRANSCRIPT_MESSAGES = MAX_TRANSCRIPT_MESSAGES
+_MAX_TRANSCRIPT_CHARS = MAX_TRANSCRIPT_CHARS
+_MAX_CLUSTER_RESULTS = MAX_CLUSTER_RESULTS
+_MAX_DISTANCE = MAX_DISTANCE
+_EXPORT_SORT_ORDERS = EXPORT_SORT_ORDERS
+_GZIP_MIN_BYTES = GZIP_MIN_BYTES
+_METADATA_CACHE_TTL_SECONDS = METADATA_CACHE_TTL_SECONDS
+_METADATA_CACHE_ENDPOINTS = METADATA_CACHE_ENDPOINTS
+_METADATA_CACHE_PATHS = METADATA_CACHE_PATHS
 
 
 def _client_id() -> str:
@@ -106,12 +120,25 @@ def _client_id() -> str:
 PACKAGE_DIR = Path(__file__).parent
 
 
-def _load_secret_key() -> str:
-    """Return a stable Flask secret key from the environment or data directory."""
+def _load_secret_key(persist: bool = True) -> str:
+    """
+    Return a Flask secret key from the environment or data directory.
+
+    When ``persist`` is false (for example during tests), an ephemeral key is
+    returned without touching the filesystem or reading configuration.
+    """
     env_key = os.environ.get("FLASK_SECRET_KEY")
     if env_key:
         return env_key
-    key_path = Path(services.get_config().data_dir) / ".flask_secret"
+    if not persist:
+        return secrets.token_hex(32)
+    try:
+        data_dir = services.get_config().data_dir
+    except Exception:
+        data_dir = None
+    if not isinstance(data_dir, (str, os.PathLike)):
+        return secrets.token_hex(32)
+    key_path = Path(data_dir) / ".flask_secret"
     try:
         if key_path.exists():
             existing = key_path.read_text(encoding="utf-8").strip()
@@ -129,25 +156,42 @@ def _load_secret_key() -> str:
 
 # Initialize Flask app with correct template/static folders
 app = Flask(__name__, template_folder=str(PACKAGE_DIR / "templates"), static_folder=str(PACKAGE_DIR / "static"))
-app.secret_key = _load_secret_key()
 app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_CONTENT_LENGTH", 2 * 1024 * 1024))
+
 
 # Apply ProxyFix so Flask correctly interprets X-Forwarded-* headers set by a
 # reverse proxy (e.g. nginx).  The hop counts are read from environment variables
 # (PROXY_X_FOR, PROXY_X_PROTO, PROXY_X_HOST, PROXY_X_PREFIX) so the number of
 # trusted proxy layers can be tuned in docker-compose.yml or the .env file
-# without rebuilding the image.  The defaults (1) match the single nginx layer
-# in docker-compose.yml.  Set any value to 0 to disable that header entirely.
-# When the app is run directly (no proxy), no X-Forwarded-* headers are present
-# so ProxyFix is a no-op regardless of the configured values.
-_config = services.get_config()
-app.wsgi_app = ProxyFix(  # type: ignore[assignment]
-    app.wsgi_app,
-    x_for=_config.proxy_x_for,
-    x_proto=_config.proxy_x_proto,
-    x_host=_config.proxy_x_host,
-    x_prefix=_config.proxy_x_prefix,
-)
+# without rebuilding the image.  The defaults (0) trust no forwarded headers;
+# deployments behind a proxy must set the hop counts explicitly.  Set any value
+# to 0 to disable that header entirely.  When the app is run directly (no
+# proxy), no X-Forwarded-* headers are present so ProxyFix is a no-op.
+def _configure_proxy_fix(config) -> None:
+    """Apply ProxyFix once using the current configuration."""
+    if app.config.get("_PROXY_FIX_CONFIGURED"):
+        return
+    app.wsgi_app = ProxyFix(  # type: ignore[assignment]
+        app.wsgi_app,
+        x_for=config.proxy_x_for,
+        x_proto=config.proxy_x_proto,
+        x_host=config.proxy_x_host,
+        x_prefix=config.proxy_x_prefix,
+    )
+    app.config["_PROXY_FIX_CONFIGURED"] = True
+
+
+def _ensure_secret_key(persist: bool = False) -> None:
+    """Generate the Flask secret key lazily (never at import time)."""
+    if not app.secret_key:
+        app.secret_key = _load_secret_key(persist=persist)
+
+
+@app.before_request
+def _ensure_runtime_secret() -> None:
+    """Ensure a session secret exists before any route handles a request."""
+    _ensure_secret_key()
+
 
 app.teardown_appcontext(services.teardown_db)
 
@@ -220,9 +264,11 @@ def _apply_api_headers(response):
     if not request.path.startswith("/api/"):
         return response
 
+    # Compress before adding the ETag so the validator describes the actual
+    # (possibly gzip-encoded) representation; otherwise a conditional request
+    # could match an ETag computed for a different content encoding.
+    response = _maybe_gzip_json(response)
     response = _apply_cache_policy(response)
-    if response.status_code != 304:
-        response = _maybe_gzip_json(response)
 
     origins = _allowed_cors_origins()
     if origins:
@@ -247,12 +293,13 @@ def index():
     str
         Rendered HTML template
     """
-    llm_backend = services.get_llm_backend_info(_config.llm_backend_url)
+    config = services.get_config()
+    llm_backend = services.get_llm_backend_info(config.llm_backend_url)
     return render_template(
         "index.html",
         version=__version__,
-        read_only=_config.read_only,
-        imprint_link=_config.imprint_link,
+        read_only=config.read_only,
+        imprint_link=config.imprint_link,
         url_conference=None,
         url_conference_error=None,
         llm_backend=llm_backend,
@@ -287,7 +334,8 @@ def conference_index(conference_name):
     if conference_name.startswith("."):
         abort(404)
 
-    llm_backend = services.get_llm_backend_info(_config.llm_backend_url)
+    config = services.get_config()
+    llm_backend = services.get_llm_backend_info(config.llm_backend_url)
     try:
         database = services.get_database()
         result = database.resolve_conference_for_url(conference_name)
@@ -297,8 +345,8 @@ def conference_index(conference_name):
             render_template(
                 "index.html",
                 version=__version__,
-                read_only=_config.read_only,
-                imprint_link=_config.imprint_link,
+                read_only=config.read_only,
+                imprint_link=config.imprint_link,
                 url_conference=None,
                 url_conference_error={"message": "Conference data is temporarily unavailable."},
                 llm_backend=llm_backend,
@@ -311,8 +359,8 @@ def conference_index(conference_name):
             render_template(
                 "index.html",
                 version=__version__,
-                read_only=_config.read_only,
-                imprint_link=_config.imprint_link,
+                read_only=config.read_only,
+                imprint_link=config.imprint_link,
                 url_conference=None,
                 url_conference_error={"message": "Unable to load conference information."},
                 llm_backend=llm_backend,
@@ -325,8 +373,8 @@ def conference_index(conference_name):
         render_template(
             "index.html",
             version=__version__,
-            read_only=_config.read_only,
-            imprint_link=_config.imprint_link,
+            read_only=config.read_only,
+            imprint_link=config.imprint_link,
             url_conference=result["conference"],
             url_conference_error=result["error"],
             llm_backend=llm_backend,
@@ -359,10 +407,11 @@ def health():
 
 def _filter_cluster_results_by_locations(cached: dict, locations: List[str]) -> dict:
     """
-    Filter cached clustering points to the selected presentation locations.
+    Return a filtered copy of cached clustering points for selected locations.
 
     Recomputes cluster statistics and centers for the visible subset. Cluster
     labels and hierarchy are kept because they describe the full clustering.
+    The input ``cached`` mapping is never mutated.
     """
     selected = set(locations)
     points = []
@@ -374,7 +423,6 @@ def _filter_cluster_results_by_locations(cached: dict, locations: List[str]) -> 
         if selected & set(point_locations):
             points.append(point)
 
-    cached["points"] = points
     counts: dict = {}
     for point in points:
         cluster_id = point.get("cluster")
@@ -401,11 +449,12 @@ def _filter_cluster_results_by_locations(cached: dict, locations: List[str]) -> 
             "total_papers": len(points),
         }
     )
-    cached["statistics"] = statistics
 
-    centers = build_cluster_centers_from_points(points)
-    cached["cluster_centers"] = centers
-    return cached
+    filtered = dict(cached)
+    filtered["points"] = points
+    filtered["statistics"] = statistics
+    filtered["cluster_centers"] = build_cluster_centers_from_points(points)
+    return filtered
 
 
 @app.route("/api/stats")
@@ -424,13 +473,18 @@ def stats():
         Statistics including paper count, year, and conference
     """
     conference, year = get_conference_year_params(request)
-    location = request.args.get("location")
+    locations = get_str_list_param(
+        request,
+        "locations",
+        max_items=_MAX_FILTER_ITEMS,
+        max_item_length=MAX_LOCATION_LENGTH,
+    )
 
     database = services.get_database()
     stats_data = database.get_stats(
         year=year,
         conference=conference,
-        locations=[location] if location else None,
+        locations=locations or None,
     )
 
     return jsonify(stats_data)
@@ -488,21 +542,28 @@ def check_embedding_model():
 
 @app.route("/api/filters")
 @api_error_handler
-def get_filters():
+def get_sessions():
     """
-    Get available filter options, optionally filtered by year and conference.
+    Get available session filter options for a conference/year/location.
 
     Query parameters:
     - year: int (optional) - Filter by specific year
     - conference: str (optional) - Filter by specific conference
+    - locations: repeatable str (optional) - Filter by presentation location(s)
 
     Returns
     -------
     dict
-        Dictionary with sessions list filtered by the given conference/year
+        Dictionary with a ``sessions`` list filtered by the request.
     """
     conference, year = get_conference_year_params(request)
-    location = request.args.get("location")
+    locations = get_str_list_param(
+        request,
+        "locations",
+        max_items=_MAX_FILTER_ITEMS,
+        max_item_length=MAX_LOCATION_LENGTH,
+    )
+    location = locations[0] if len(locations) == 1 else None
 
     database = services.get_database()
     sessions = database.get_sessions(conference=conference, year=year, location=location)
@@ -511,7 +572,7 @@ def get_filters():
 
 @app.route("/api/available-filters")
 @api_error_handler
-def get_available_filters_endpoint() -> Response:
+def get_available_filters() -> Response:
     """
     Get available conferences and years from the database.
 
@@ -553,7 +614,7 @@ def get_available_filters_endpoint() -> Response:
             "default_conference": default_result["conference"],
             "default_year": default_result["year"],
             "default_conference_error": default_result["error"],
-            "default_distance_threshold": _SIMILAR_DISTANCE_THRESHOLD,
+            "default_distance_threshold": DEFAULT_DISTANCE_THRESHOLD,
         }
     )
 
@@ -582,19 +643,24 @@ def search():
     use_embeddings = coerce_bool(data.get("use_embeddings"), "use_embeddings")
     limit = coerce_limit(data.get("limit", 10))
     sessions = coerce_str_list(data.get("sessions", []), "sessions", max_items=_MAX_FILTER_ITEMS)
-    years = coerce_int_list(data.get("years", []), "years", max_items=_MAX_FILTER_ITEMS)
+    years = coerce_year_list(data.get("years", []), "years", max_items=_MAX_FILTER_ITEMS)
     conferences = coerce_str_list(data.get("conferences", []), "conferences", max_items=_MAX_FILTER_ITEMS)
-    locations = coerce_str_list(data.get("locations", []), "locations", max_items=_MAX_FILTER_ITEMS)
+    locations = coerce_str_list(
+        data.get("locations", []),
+        "locations",
+        max_items=_MAX_FILTER_ITEMS,
+        max_item_length=MAX_LOCATION_LENGTH,
+    )
     distance_threshold = coerce_number(
         data.get("distance_threshold"),
         "distance_threshold",
-        default=_SIMILAR_DISTANCE_THRESHOLD,
+        default=DEFAULT_DISTANCE_THRESHOLD,
         minimum=0.0,
         maximum=_MAX_DISTANCE,
     )
 
     if not query.strip():
-        return jsonify({"error": "Query is required"}), 400
+        raise ApiError("Query is required", 400)
 
     if use_embeddings:
         enforce_client_rate_limit(_client_id())
@@ -644,10 +710,11 @@ def get_paper(paper_uid):
     dict
         Paper details including authors
     """
+    paper_uid = coerce_text(paper_uid, "paper_uid", MAX_PAPER_UID_LENGTH)
     database = services.get_database()
     paper = database.get_paper_by_uid(paper_uid)
     if paper is None:
-        return jsonify({"error": f"Paper with uid={paper_uid} not found"}), 404
+        raise ApiError(f"Paper with uid={paper_uid} not found", 404)
     return jsonify(paper)
 
 
@@ -668,15 +735,19 @@ def get_papers_batch():
         Dictionary with 'papers' key containing list of paper details
     """
     data = get_json_object()
-    paper_ids = data.get("paper_ids", [])
+    paper_ids = coerce_str_list(
+        data.get("paper_ids"),
+        "paper_ids",
+        max_items=MAX_BATCH_PAPER_IDS,
+        max_item_length=MAX_PAPER_UID_LENGTH,
+    )
 
-    if not isinstance(paper_ids, list) or not paper_ids:
-        return jsonify({"error": "No paper IDs provided"}), 400
-    if len(paper_ids) > 1000:
-        raise ApiError("Too many paper IDs (maximum 1000)", 400)
+    if not paper_ids:
+        raise ApiError("No paper IDs provided", 400)
 
+    enforce_client_rate_limit(_client_id())
     database = services.get_database()
-    papers = database.get_papers_by_uids([str(paper_uid) for paper_uid in paper_ids])
+    papers = database.get_papers_by_uids(paper_ids)
 
     return jsonify({"papers": papers})
 
@@ -706,22 +777,20 @@ def chat():
     data = get_json_object()
     message = coerce_text(data.get("message"), "message", _MAX_CHAT_MESSAGE_LENGTH)
     n_papers = coerce_limit(
-        data.get("n_papers", config.max_context_papers), default=config.max_context_papers, maximum=100
+        data.get("n_papers", config.max_context_papers),
+        default=config.max_context_papers,
+        maximum=MAX_CHAT_CONTEXT_PAPERS,
     )
     reset = coerce_bool(data.get("reset"), "reset")
-    paper_priorities = data.get("paper_priorities", {}) or {}
-    if not isinstance(paper_priorities, dict):
-        raise ApiError("paper_priorities must be an object", 400)
-    if len(paper_priorities) > _MAX_PRIORITY_ENTRIES:
-        raise ApiError(f"paper_priorities must contain at most {_MAX_PRIORITY_ENTRIES} entries", 400)
+    paper_priorities = coerce_paper_priorities(data.get("paper_priorities"), "paper_priorities")
 
     # Get filters
     sessions = coerce_str_list(data.get("sessions", []), "sessions", max_items=_MAX_FILTER_ITEMS)
-    years = coerce_int_list(data.get("years", []), "years", max_items=_MAX_FILTER_ITEMS)
+    years = coerce_year_list(data.get("years", []), "years", max_items=_MAX_FILTER_ITEMS)
     conferences = coerce_str_list(data.get("conferences", []), "conferences", max_items=_MAX_FILTER_ITEMS)
 
     if not message.strip():
-        return jsonify({"error": "Message is required"}), 400
+        raise ApiError("Message is required", 400)
 
     enforce_client_rate_limit(_client_id())
 
@@ -775,23 +844,32 @@ def reset_chat():
     return jsonify({"success": True, "message": "Conversation reset"})
 
 
-@app.route("/api/clusters/compute", methods=["POST"])
+@app.route("/api/clusters", methods=["GET", "POST"])
 @api_error_handler
-def compute_clusters():
+def get_cached_clusters():
     """
     Return pre-computed clustering results from the database cache.
+
+    This is a read-only endpoint despite accepting an optional POST body; both
+    ``GET`` query parameters and ``POST`` JSON payloads are supported.
 
     Clustering always uses BERTopic with Agglomerative clustering
     (distance_threshold=0.5, linkage=ward) on 5-D UMAP embeddings and
     2-D UMAP visualization.  Results must be populated via the CLI
     ``clustering cache populate`` command.
 
-    Request Body
-    ------------
-    {
-        "conferences": list[str] (optional, filter by conferences),
-        "years": list[int] (optional, filter by years)
-    }
+    Request parameters
+    ------------------
+    conferences : list[str] (optional)
+        Filter by conferences.
+    years : list[int] (optional)
+        Filter by years.
+    locations : list[str] (optional)
+        Filter by presentation locations.
+    hierarchy_levels : int (optional)
+        Number of derived hierarchy levels.
+    hierarchy_level_scale : str (optional)
+        ``"linear"`` or ``"log"``.
 
     Returns
     -------
@@ -799,11 +877,19 @@ def compute_clusters():
         Clustering results with points, statistics, hierarchy levels derived
         from the cached tree, and metadata
     """
-    data = get_json_object()
+    data = get_query_or_json_object(list_keys={"conferences", "years", "locations"})
 
     conferences = coerce_str_list(data.get("conferences"), "conferences", max_items=_MAX_FILTER_ITEMS) or None
-    years = coerce_int_list(data.get("years"), "years", max_items=_MAX_FILTER_ITEMS) or None
-    locations = coerce_str_list(data.get("locations"), "locations", max_items=_MAX_FILTER_ITEMS) or None
+    years = coerce_year_list(data.get("years"), "years", max_items=_MAX_FILTER_ITEMS) or None
+    locations = (
+        coerce_str_list(
+            data.get("locations"),
+            "locations",
+            max_items=_MAX_FILTER_ITEMS,
+            max_item_length=MAX_LOCATION_LENGTH,
+        )
+        or None
+    )
     hierarchy_levels = coerce_limit(
         data.get("hierarchy_levels"),
         default=DEFAULT_NR_LEVELS,
@@ -821,6 +907,8 @@ def compute_clusters():
     )
     if level_scale not in ("linear", "lin", "log", "logarithmic"):
         raise ApiError("hierarchy_level_scale must be 'linear' or 'log'", 400)
+
+    enforce_client_rate_limit(_client_id())
 
     # Get config and database
     config = services.get_config()
@@ -877,13 +965,9 @@ def compute_clusters():
         )
         return jsonify(cached)
 
-    return (
-        jsonify(
-            {
-                "error": "No pre-computed clustering data available for this conference/year combination. "
-                "Run 'abstracts-explorer clustering cache populate' to generate clustering data.",
-            }
-        ),
+    raise ApiError(
+        "No pre-computed clustering data available for this conference/year combination. "
+        "Run 'abstracts-explorer clustering cache populate' to generate clustering data.",
         404,
     )
 
@@ -901,7 +985,7 @@ def search_custom_cluster():
     ------------
     {
         "query": str (required) - The search query text
-        "distance": float (optional, default: 1.1) - Euclidean distance radius
+        "distance": float (optional, default: 1.2) - Euclidean distance radius
         "conference": str (optional) - Single conference, defaults to config
         "year": int (optional) - Single year, defaults to config
         "locations": list[str] (optional) - Filter by presentation locations
@@ -920,21 +1004,29 @@ def search_custom_cluster():
     data = get_json_object()
 
     if not data.get("query"):
-        return jsonify({"error": "Missing required field: query"}), 400
+        raise ApiError("Missing required field: query", 400)
 
     query = coerce_text(data["query"], "query", _MAX_QUERY_LENGTH)
     if not query.strip():
-        return jsonify({"error": "Missing required field: query"}), 400
+        raise ApiError("Missing required field: query", 400)
     distance_threshold = coerce_number(
         data.get("distance"),
         "distance",
-        default=1.1,
+        default=DEFAULT_DISTANCE_THRESHOLD,
         minimum=0.0,
         maximum=_MAX_DISTANCE,
     )
-    conference_value = coerce_text(data.get("conference"), "conference", max_length=200).strip()
+    conference_value = coerce_text(data.get("conference"), "conference", max_length=MAX_CONFERENCE_LENGTH).strip()
     year_value = data.get("year")
-    locations = coerce_str_list(data.get("locations"), "locations", max_items=_MAX_FILTER_ITEMS) or None
+    locations = (
+        coerce_str_list(
+            data.get("locations"),
+            "locations",
+            max_items=_MAX_FILTER_ITEMS,
+            max_item_length=MAX_LOCATION_LENGTH,
+        )
+        or None
+    )
 
     config = services.get_config()
     conference = conference_value or (config.default_conference or "").strip() or None
@@ -945,6 +1037,8 @@ def search_custom_cluster():
             year = int(year_value)
         except (TypeError, ValueError) as exc:
             raise ApiError("year must be an integer", 400) from exc
+        if year < MIN_YEAR or year > MAX_YEAR:
+            raise ApiError(f"year must be between {MIN_YEAR} and {MAX_YEAR}", 400)
     if not conference:
         raise ApiError("A single conference is required", 400)
     if not year:
@@ -989,7 +1083,7 @@ def topic_evolution():
     {
         "topic_keywords": str (required) - Topic keywords to search for
         "conferences": list[str] (optional) - Conference names
-        "distance_threshold": float (optional, default: 1.1) - Distance threshold
+        "distance_threshold": float (optional, default: 1.2) - Distance threshold
     }
 
     Returns
@@ -1000,16 +1094,16 @@ def topic_evolution():
     data = get_json_object()
 
     if not data.get("topic_keywords"):
-        return jsonify({"error": "Missing required field: topic_keywords"}), 400
+        raise ApiError("Missing required field: topic_keywords", 400)
 
     topic_keywords = coerce_text(data["topic_keywords"], "topic_keywords", _MAX_QUERY_LENGTH)
     if not topic_keywords.strip():
-        return jsonify({"error": "Missing required field: topic_keywords"}), 400
+        raise ApiError("Missing required field: topic_keywords", 400)
     conferences = coerce_str_list(data.get("conferences"), "conferences", max_items=_MAX_FILTER_ITEMS) or None
     distance_threshold = coerce_number(
         data.get("distance_threshold"),
         "distance_threshold",
-        default=1.1,
+        default=DEFAULT_DISTANCE_THRESHOLD,
         minimum=0.0,
         maximum=_MAX_DISTANCE,
     )
@@ -1026,7 +1120,7 @@ def topic_evolution():
                 distance_threshold=distance_threshold,
             )
     except ToolError as exc:
-        return jsonify({"error": str(exc)}), 502
+        return error_response(str(exc), 502, ERROR_TOOL_ERROR)
 
     result = json.loads(result_json)
     return jsonify(result)
@@ -1048,7 +1142,7 @@ def papers_per_year():
     dict
         Dictionary with year_counts mapping year to paper count
     """
-    conference = request.args.get("conference")
+    conference = coerce_text(request.args.get("conference"), "conference", MAX_CONFERENCE_LENGTH).strip() or None
     database = services.get_database()
 
     counts = database.get_year_counts(conference=conference)
@@ -1079,41 +1173,25 @@ def export_interesting_papers():
         Zip file containing folder structure with README.md and search term markdown files
     """
     data = get_json_object()
-    paper_ids = data.get("paper_ids", [])
-    priorities = data.get("priorities", {})
-    if not isinstance(paper_ids, list):
-        raise ApiError("paper_ids must be a list", 400)
-    if len(paper_ids) > 1000:
-        raise ApiError("Too many paper IDs (maximum 1000)", 400)
+    paper_ids = coerce_str_list(
+        data.get("paper_ids"),
+        "paper_ids",
+        max_items=MAX_BATCH_PAPER_IDS,
+        max_item_length=MAX_PAPER_UID_LENGTH,
+    )
+    priorities = coerce_paper_priorities(data.get("priorities"), "priorities")
     sort_order = coerce_text(data.get("sort_order"), "sort_order", 50, default="search-rating-poster")
     if sort_order not in _EXPORT_SORT_ORDERS:
         raise ApiError("Invalid sort_order", 400)
 
     if not paper_ids:
-        return jsonify({"error": "No paper IDs provided"}), 400
+        raise ApiError("No paper IDs provided", 400)
 
-    if not isinstance(priorities, dict):
-        return jsonify({"error": "Invalid priorities format. Expected a dict keyed by paper UID."}), 400
-    if len(priorities) > _MAX_PRIORITY_ENTRIES:
-        raise ApiError(f"priorities must contain at most {_MAX_PRIORITY_ENTRIES} entries", 400)
-
-    for paper_uid, priority_data in priorities.items():
-        if not isinstance(priority_data, dict):
-            return (
-                jsonify(
-                    {
-                        "error": (
-                            f"Invalid rating format for paper '{paper_uid}': expected a dict with "
-                            "'priority' and optional 'searchTerm'."
-                        )
-                    }
-                ),
-                400,
-            )
+    enforce_client_rate_limit(_client_id())
 
     # Fetch papers from database in one batch to avoid an N+1 query.
     database = services.get_database()
-    requested_uids = [str(paper_id) for paper_id in paper_ids]
+    requested_uids = paper_ids
     fetched_papers = database.get_papers_by_uids(requested_uids)
     fetched_uids = {paper.get("uid") for paper in fetched_papers}
     for paper_uid in requested_uids:
@@ -1124,11 +1202,7 @@ def export_interesting_papers():
     for paper in fetched_papers:
         paper_uid = str(paper.get("uid", ""))
         priority_data = priorities.get(paper_uid, {})
-        try:
-            priority_value = int(priority_data.get("priority", 0))
-        except (TypeError, ValueError) as exc:
-            raise ApiError(f"Invalid priority for paper '{paper_uid}'", 400) from exc
-        paper["priority"] = max(0, min(priority_value, 5))
+        paper["priority"] = max(0, min(int(priority_data.get("priority", 0)), 5))
         paper["searchTerm"] = coerce_text(
             priority_data.get("searchTerm", "Unknown"),
             "searchTerm",
@@ -1138,7 +1212,7 @@ def export_interesting_papers():
         papers.append(paper)
 
     if not papers:
-        return jsonify({"error": "No papers found"}), 404
+        raise ApiError("No papers found", 404)
 
     # Use export utility function to sort and generate ZIP
     zip_buffer = export_papers_to_zip(papers, sort_order)
@@ -1159,8 +1233,9 @@ def donate_data():
 
     Parameters
     ----------
-    paperPriorities : dict
-        Dictionary mapping paper UIDs to priority data (dict with priority and searchTerm)
+    paper_priorities : dict
+        Dictionary mapping paper UIDs to priority data (``priority`` and
+        ``searchTerm``).
 
     Returns
     -------
@@ -1168,17 +1243,12 @@ def donate_data():
         Success message with count of donated papers
     """
     data = get_json_object()
-    paper_priorities = data.get("paperPriorities", {})
+    paper_priorities = coerce_paper_priorities(data.get("paper_priorities"), "paper_priorities")
 
     if not paper_priorities:
-        return jsonify({"error": "No data provided"}), 400
-    if not isinstance(paper_priorities, dict):
-        raise ApiError("paperPriorities must be an object", 400)
-    if len(paper_priorities) > _MAX_PRIORITY_ENTRIES:
-        raise ApiError(f"paperPriorities must contain at most {_MAX_PRIORITY_ENTRIES} entries", 400)
-    if any(not isinstance(value, dict) for value in paper_priorities.values()):
-        raise ApiError("Invalid data format. Expected dict with priority and searchTerm", 400)
+        raise ApiError("No data provided", 400)
 
+    enforce_client_rate_limit(_client_id())
     database = services.get_database()
 
     try:
@@ -1216,11 +1286,12 @@ def donate_chat():
         Success message with donation ID.
     """
     data = get_json_object()
-    rating = data.get("rating")
+    rating_value = data.get("rating")
     transcript = data.get("transcript")
 
-    if not rating or not transcript:
-        return jsonify({"error": "Both 'rating' and 'transcript' are required"}), 400
+    if rating_value is None or not transcript:
+        raise ApiError("Both 'rating' and 'transcript' are required", 400)
+    rating = coerce_rating(rating_value)
     if not isinstance(transcript, list):
         raise ApiError("transcript must be a list", 400)
     if len(transcript) > _MAX_TRANSCRIPT_MESSAGES:
@@ -1234,6 +1305,7 @@ def donate_chat():
     if total_chars > _MAX_TRANSCRIPT_CHARS:
         raise ApiError(f"transcript must contain at most {_MAX_TRANSCRIPT_CHARS} characters", 400)
 
+    enforce_client_rate_limit(_client_id())
     database = services.get_database()
 
     try:
@@ -1250,22 +1322,45 @@ def donate_chat():
     )
 
 
+def _html_error_response(message: str, status_code: int) -> Response:
+    """Return a minimal HTML error page for non-API routes."""
+    body = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        f"<title>{status_code} {message}</title></head><body>"
+        f"<h1>{status_code} {message}</h1></body></html>"
+    )
+    return Response(body, status=status_code, mimetype="text/html")
+
+
+def _error_handler_response(message: str, status_code: int, code: str) -> Response:
+    """Return JSON for ``/api/*`` routes and HTML for page routes."""
+    if request.path.startswith("/api/"):
+        return error_response(message, status_code, code)
+    return _html_error_response(message, status_code)
+
+
 @app.errorhandler(404)
 def not_found(e):
-    """Handle 404 errors."""
-    return jsonify({"error": "Not found"}), 404
+    """Handle 404 errors with JSON for API routes and HTML for pages."""
+    return _error_handler_response("Not found", 404, ERROR_NOT_FOUND)
+
+
+@app.errorhandler(405)
+def method_not_allowed(e):
+    """Handle unsupported HTTP methods with JSON for API routes."""
+    return _error_handler_response("Method not allowed", 405, ERROR_METHOD_NOT_ALLOWED)
 
 
 @app.errorhandler(413)
 def payload_too_large(e):
     """Handle requests larger than MAX_CONTENT_LENGTH."""
-    return jsonify({"error": "Request body too large"}), 413
+    return _error_handler_response("Request body too large", 413, ERROR_PAYLOAD_TOO_LARGE)
 
 
 @app.errorhandler(500)
 def internal_error(e):
-    """Handle 500 errors."""
-    return jsonify({"error": "Internal server error"}), 500
+    """Handle 500 errors with JSON for API routes and HTML for pages."""
+    return _error_handler_response("Internal server error", 500, ERROR_INTERNAL)
 
 
 def _port_conflict_message(host: str, port: int) -> str:
@@ -1302,6 +1397,78 @@ def _port_in_use(host: str, port: int) -> bool:
         return False
 
 
+def _resolve_threads(config, threads) -> int:
+    """Return the worker thread count, validating the configured/custom value."""
+    resolved = config.web_ui_threads if threads is None else threads
+    if resolved < 1:
+        raise ValueError(f"threads must be >= 1, got {resolved}")
+    return resolved
+
+
+def _restrict_debug_to_loopback(host: str, debug: bool) -> bool:
+    """Disable debug mode when binding to a non-loopback host."""
+    if debug and host not in ("127.0.0.1", "localhost", "::1"):
+        logger.warning("Debug mode is disabled for non-loopback hosts; use -v for INFO logging instead.")
+        return False
+    return debug
+
+
+def _validate_database(config) -> None:
+    """Raise ``FileNotFoundError`` when a configured SQLite database is missing."""
+    if not config.database_url.startswith("sqlite:///"):
+        # PostgreSQL connections are validated at runtime.
+        return
+    db_path = config.database_url.replace("sqlite:///", "")
+    if os.path.exists(db_path):
+        return
+    logger.error(
+        "Database not found: %s. Create and populate it with "
+        "'abstracts-explorer data download --conference neurips --year 2025', "
+        "then optionally 'abstracts-explorer embeddings create'.",
+        db_path,
+    )
+    raise FileNotFoundError(f"Database not found: {db_path}")
+
+
+def _prepare_app(config) -> None:
+    """Apply runtime configuration and warm up shared resources."""
+    _ensure_secret_key(persist=True)
+    _configure_proxy_fix(config)
+    init_profiling(app)
+    warm_up()
+
+
+def _log_startup(config, host: str, port: int) -> None:
+    """Log startup details and warn about an occupied port."""
+    logger.info("Starting Abstracts Explorer Web Interface")
+    logger.info("Database: %s", config.masked_database_url)
+    logger.info("Embeddings: %s", config.embedding_db)
+    if config.read_only:
+        logger.info("Mode: read-only (database and embedding writes are disabled)")
+    if _port_in_use(host, port):
+        logger.warning(_port_conflict_message(host, port))
+    logger.info("Server: http://%s:%s", host, port)
+
+
+def _serve(config, host: str, port: int, debug: bool, dev: bool, threads: int) -> None:
+    """Run the Flask development server or the Waitress production server."""
+    if dev:
+        logger.warning("Using Flask development server (not suitable for production)")
+        app.run(host=host, port=port, debug=debug)
+        return
+    try:
+        from waitress import serve  # type: ignore[import-untyped]
+    except ImportError:
+        logger.warning("Waitress not installed, falling back to Flask development server")
+        app.run(host=host, port=port, debug=debug)
+        return
+    logger.info("Using Waitress production WSGI server with %s threads", threads)
+    if debug:
+        logger.warning("Debug mode enabled (logging level set to DEBUG via -vv)")
+    app.debug = debug
+    serve(app, host=host, port=port, threads=threads)
+
+
 def run_server(host="127.0.0.1", port=5001, debug=False, dev=False, threads=None):
     """
     Run the Flask web server.
@@ -1327,95 +1494,21 @@ def run_server(host="127.0.0.1", port=5001, debug=False, dev=False, threads=None
     FileNotFoundError
         If the database file does not exist.
     """
-    config = services.get_config()  # Get config lazily
-
-    if threads is None:
-        threads = config.web_ui_threads
-
-    if threads < 1:
-        raise ValueError(f"threads must be >= 1, got {threads}")
-
-    if debug and host not in ("127.0.0.1", "localhost", "::1"):
-        print(
-            "⚠️  Debug mode is disabled for non-loopback hosts; use -v for INFO logging instead.",
-            file=sys.stderr,
-        )
-        debug = False
-
-    # Check if database is accessible before starting server
-    # For SQLite databases, check if the file exists
-    if config.database_url.startswith("sqlite:///"):
-        db_path = config.database_url.replace("sqlite:///", "")
-        if not os.path.exists(db_path):
-            print("\n❌ Error: Database not found!", file=sys.stderr)
-            print(f"\nThe database file does not exist: {db_path}", file=sys.stderr)
-            print("\nTo create and populate the database, run one of these commands:", file=sys.stderr)
-            print("  # Download NeurIPS papers:", file=sys.stderr)
-            print("  abstracts-explorer data download --conference neurips --year 2025", file=sys.stderr)
-            print("\n  # Or use a different conference/year:", file=sys.stderr)
-            print("  abstracts-explorer data download --conference iclr --year 2025", file=sys.stderr)
-            print("\n  # List available plugins:", file=sys.stderr)
-            print("  abstracts-explorer data download --list-plugins", file=sys.stderr)
-            print("\nAfter downloading papers, you may also want to create embeddings:", file=sys.stderr)
-            print("  abstracts-explorer embeddings create", file=sys.stderr)
-            raise FileNotFoundError(f"Database not found: {db_path}")
-    # For PostgreSQL, we can't check file existence - connection will be validated at runtime
-
-    init_profiling(app)
-
-    # Prime the database connection, schema cache, and metadata queries so the
-    # first page load does not pay the cold-start cost.
-    warm_up()
-
-    print("Starting Abstracts Explorer Web Interface...")
-    print(f"Database: {config.masked_database_url}")
-
-    # Print embeddings configuration
-    print(f"Embeddings: {config.embedding_db}")
-
-    if config.read_only:
-        print("Mode: read-only (database and embedding writes are disabled)")
-
-    if _port_in_use(host, port):
-        print(f"\n⚠️  {_port_conflict_message(host, port)}", file=sys.stderr)
-
-    print(f"Server: http://{host}:{port}")
+    config = services.get_config()
+    threads = _resolve_threads(config, threads)
+    debug = _restrict_debug_to_loopback(host, debug)
+    _validate_database(config)
+    _prepare_app(config)
+    _log_startup(config, host, port)
 
     # Register SIGTERM handler for graceful shutdown (e.g., docker stop).
     # Without this, PID 1 in a container ignores SIGTERM by default, forcing Docker
     # to wait the full stop-timeout before sending SIGKILL.
     signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
-
     services.start_chat_history_cleanup()
 
     try:
-        # Use Flask development server if explicitly requested
-        if dev:
-            print("\n⚠️  Using Flask development server (not suitable for production)")
-            print("   Use without --dev flag for production server")
-            print("\nPress CTRL+C to stop the server")
-            # LGTM: Debug mode only used when explicitly requested via --dev flag or -vv
-            # This is intentionally for development/debugging purposes only
-            app.run(host=host, port=port, debug=debug)
-        else:
-            # Use Waitress production server (debug mode works with Waitress too)
-            try:
-                from waitress import serve  # type: ignore[import-untyped]
-
-                print("\n✅ Using Waitress production WSGI server")
-                if debug:
-                    print("⚠️  Debug mode enabled (logging level set to DEBUG via -vv)")
-                print(f"Waitress threads: {threads}")
-                print("\nPress CTRL+C to stop the server")
-                # Set Flask debug mode even with Waitress for better error messages
-                app.debug = debug
-                serve(app, host=host, port=port, threads=threads)
-            except ImportError:
-                print("\n⚠️  Waitress not installed, falling back to Flask development server", file=sys.stderr)
-                print("   Install Waitress with: pip install waitress", file=sys.stderr)
-                print("   Or install web extras: pip install abstracts-explorer[web]", file=sys.stderr)
-                print("\nPress CTRL+C to stop the server")
-                app.run(host=host, port=port, debug=debug)
+        _serve(config, host, port, debug, dev, threads)
     except OSError as exc:
         raise ValueError(_port_conflict_message(host, port)) from exc
 

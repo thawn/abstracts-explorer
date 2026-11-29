@@ -1006,7 +1006,7 @@ class TestWebUIErrorHandlingPaths:
         host, port, base_url = web_server
 
         # Request pre-computed clustering data (no clustering config needed)
-        response = requests.post(f"{base_url}/api/clusters/compute", json={}, timeout=30)
+        response = requests.post(f"{base_url}/api/clusters", json={}, timeout=30)
 
         # Should return 404 since no pre-computed data exists
         assert response.status_code == 404
@@ -1025,7 +1025,7 @@ class TestWebUIErrorHandlingPaths:
             "years": [2024],
         }
 
-        response = requests.post(f"{base_url}/api/clusters/compute", json=cluster_data, timeout=30)
+        response = requests.post(f"{base_url}/api/clusters", json=cluster_data, timeout=30)
 
         # Should return 404 since no pre-computed data exists for this combo
         assert response.status_code == 404

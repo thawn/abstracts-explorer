@@ -64,7 +64,7 @@ export async function loadStats(): Promise<void> {
         const statsParams = new URLSearchParams();
         if (selectedYears.length === 1) statsParams.append('year', String(selectedYears[0]));
         if (selectedConference) statsParams.append('conference', selectedConference);
-        if (selectedLocation) statsParams.append('location', selectedLocation);
+        if (selectedLocation) statsParams.append('locations', selectedLocation);
 
         const response = await fetch(`${API_BASE}/api/stats?${statsParams.toString()}`);
         const data = await parseJsonResponse(response);

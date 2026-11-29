@@ -806,7 +806,7 @@ export async function donateInterestingPapersData(): Promise<void> {
                 'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-                paperPriorities: getAllPaperPriorities()
+                paper_priorities: getAllPaperPriorities()
             })
         });
 

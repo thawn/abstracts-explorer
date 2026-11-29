@@ -345,7 +345,7 @@ export async function loadFilterOptions(): Promise<void> {
         if (selectedYears.length === 1) filterParams.append('year', String(selectedYears[0]));
         if (selectedConference) filterParams.append('conference', selectedConference);
         const selectedLocation = getSelectedLocation();
-        if (selectedLocation) filterParams.append('location', selectedLocation);
+        if (selectedLocation) filterParams.append('locations', selectedLocation);
 
         const filtersResponse = await fetch(`${API_BASE}/api/filters?${filterParams.toString()}`);
         const filtersData = await parseJsonResponse(filtersResponse);
