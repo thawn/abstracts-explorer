@@ -244,9 +244,9 @@ def _resolve_conference_arg(conference: Optional[str]) -> Optional[str]:
     Resolve a CLI ``--conference`` value to the canonical conference name.
 
     Opens the local database, calls
-    :py:meth:`~abstracts_explorer.database.DatabaseManager.resolve_conference_name`,
+    :py:meth:`~abstracts_explorer.db.DatabaseManager.resolve_conference_name`,
     and returns the result.  If *conference* is ``None``, ``None`` is
-    returned.  Raises :class:`~abstracts_explorer.database.DatabaseError`
+    returned.  Raises :class:`~abstracts_explorer.db.DatabaseError`
     when the database cannot be reached or the conference is unknown.
 
     This helper should be called **once** at the entry point of every CLI
@@ -267,7 +267,7 @@ def _resolve_conference_arg(conference: Optional[str]) -> Optional[str]:
     """
     if not conference:
         return conference
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
 
     with DatabaseManager() as db:
         db.create_tables()

@@ -14,7 +14,7 @@ from packaging.version import Version
 
 from abstracts_explorer.config import get_config
 from abstracts_explorer.plugins import get_all_plugins
-from abstracts_explorer.registry import RegistryClient, _parse_version_from_tag
+from abstracts_explorer.oci_registry import RegistryClient, _parse_version_from_tag
 
 # GitHub rejects an empty dynamic matrix, so emit a single inert entry when
 # there is nothing to do. The refresh job is skipped via the `has_work` output.

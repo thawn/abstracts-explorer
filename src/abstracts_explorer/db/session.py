@@ -22,6 +22,7 @@ from abstracts_explorer.db_models import (
 from abstracts_explorer.metadata_cache import MetadataCache
 
 
+from abstracts_explorer.db.constants import MIN_SQLITE_VERSION
 from abstracts_explorer.db.errors import DatabaseError
 from abstracts_explorer.utils.read_only import ReadOnlyError
 
@@ -31,9 +32,6 @@ _SCHEMA_READY_URLS: set[str] = set()
 _SCHEMA_LOCK = threading.Lock()
 _SCHEMA_CREATE_LOCK = threading.Lock()
 _METADATA_CACHE = MetadataCache()
-
-# SQLite 3.32.0 raised the default SQLITE_MAX_VARIABLE_NUMBER from 999 to 32766.
-MIN_SQLITE_VERSION = (3, 32, 0)
 
 
 def _require_supported_sqlite() -> None:
@@ -310,11 +308,11 @@ class SessionMixin:
             self.SessionLocal = None
             logger.debug("Database connection closed")
 
-    def __enter__(self):
+    def __enter__(self) -> Any:
         """Context manager entry."""
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         """Context manager exit."""
         self.close()
 

@@ -17,14 +17,16 @@ from unittest.mock import patch, Mock
 # Add src to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.mcp import close_mcp_resources
 from abstracts_explorer.rag import shutdown_tool_executor
 from tests.conftest import set_test_db
 from tests.helpers import (
+    assert_error_envelope,
     find_free_port,
     raw_query,
     requires_lm_studio,
+    seed_clustering_cache,
     sse_final_payload,
     stop_test_server,
 )
@@ -168,7 +170,7 @@ def web_server(test_database, tmp_path_factory):
         em.create_collection(reset=True)
 
         # Add embeddings for test papers
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         set_test_db(str(test_database))
         db = DatabaseManager()
@@ -809,7 +811,7 @@ class TestWebUIChatEndpointFull:
         Test chat endpoint with reset flag.
 
         This integration test verifies conversation reset with real API.
-        For unit testing without LM Studio, see TestRAGChatConversation.test_reset_conversation in test_rag.py.
+        For unit testing without LM Studio, see TestRAGManagerConversation.test_reset_conversation in test_rag.py.
         """
         host, port, base_url = web_server
 
@@ -849,7 +851,7 @@ class TestWebUIChatEndpointFull:
         Test chat endpoint with custom n_papers parameter.
 
         This integration test verifies custom paper count with real API.
-        For unit testing without LM Studio, see TestRAGChatQuery.test_query_with_limit in test_rag.py.
+        For unit testing without LM Studio, see TestRAGManagerQuery.test_query_with_limit in test_rag.py.
         """
         host, port, base_url = web_server
 
@@ -1006,7 +1008,7 @@ class TestWebUIErrorHandlingPaths:
         host, port, base_url = web_server
 
         # Request pre-computed clustering data (no clustering config needed)
-        response = requests.post(f"{base_url}/api/clusters/compute", json={}, timeout=30)
+        response = requests.post(f"{base_url}/api/clusters", json={}, timeout=30)
 
         # Should return 404 since no pre-computed data exists
         assert response.status_code == 404
@@ -1025,7 +1027,7 @@ class TestWebUIErrorHandlingPaths:
             "years": [2024],
         }
 
-        response = requests.post(f"{base_url}/api/clusters/compute", json=cluster_data, timeout=30)
+        response = requests.post(f"{base_url}/api/clusters", json=cluster_data, timeout=30)
 
         # Should return 404 since no pre-computed data exists for this combo
         assert response.status_code == 404
@@ -1402,8 +1404,8 @@ class TestTopicEvolutionIntegration:
         """
         Test that omitting conferences causes the MCP tool to return an error.
 
-        The endpoint returns HTTP 200 but the response body contains an "error"
-        key because the MCP tool itself enforces the conference requirement.
+        The MCP tool enforces the conference requirement; the endpoint maps that
+        failure to a non-success status while keeping the error in the JSON body.
         """
         host, port, base_url = web_server
 
@@ -1413,8 +1415,7 @@ class TestTopicEvolutionIntegration:
             timeout=10,
         )
 
-        # The MCP tool returns a JSON error rather than raising — endpoint stays 200
-        assert response.status_code == 200
+        assert response.status_code == 502
         data = response.json()
         assert "error" in data
 
@@ -1473,3 +1474,384 @@ class TestTopicEvolutionIntegration:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "-s"])
+
+
+# ---------------------------------------------------------------------------
+# Stabilization contract tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def clustered_web_server(web_server):
+    """Web server fixture with realistic clustering cache entries."""
+    from abstracts_explorer.config import get_config
+    from abstracts_explorer.embeddings import EmbeddingsManager
+
+    config = get_config()
+    database = DatabaseManager()
+    database.create_tables()
+    embeddings = EmbeddingsManager(collection_name=config.collection_name)
+    scopes = [(None, None)]
+    for year in (2016, 2017, 2019):
+        scopes.append(("NeurIPS", year))
+    seed_clustering_cache(database, embeddings, config.collection_name, scopes)
+    embeddings.close()
+    database.close()
+    return web_server
+
+
+@pytest.fixture(autouse=True)
+def _reset_web_rate_limiter():
+    """Keep the per-client rate limiter from leaking across contract tests."""
+    from abstracts_explorer.web_ui.rate_limit import reset_client_rate_limiter
+
+    reset_client_rate_limiter()
+    yield
+    reset_client_rate_limiter()
+
+
+class TestApiRouteInventory:
+    """The `/api/*` route inventory is part of the public contract."""
+
+    def test_expected_api_routes(self):
+        from abstracts_explorer.web_ui.app import app as flask_app
+
+        rules = {rule.rule for rule in flask_app.url_map.iter_rules() if rule.rule.startswith("/api/")}
+        expected = {
+            "/api/stats",
+            "/api/embedding-model-check",
+            "/api/filters",
+            "/api/available-filters",
+            "/api/search",
+            "/api/paper/<string:paper_uid>",
+            "/api/papers/batch",
+            "/api/chat",
+            "/api/chat/reset",
+            "/api/clusters",
+            "/api/clusters/search",
+            "/api/topic-evolution",
+            "/api/papers-per-year",
+            "/api/export/interesting-papers",
+            "/api/donate-data",
+            "/api/donate-chat",
+        }
+
+        assert rules == expected
+
+
+class TestApiErrorContract:
+    """Every API error uses the shared status + envelope contract."""
+
+    @pytest.mark.parametrize(
+        ("method", "path", "kwargs", "expected_status", "expected_code"),
+        [
+            ("get", "/api/does-not-exist", {}, 404, "not_found"),
+            ("get", "/api/chat", {}, 405, "method_not_allowed"),
+            (
+                "post",
+                "/api/search",
+                {"data": "not json", "headers": {"Content-Type": "text/plain"}},
+                415,
+                "unsupported_media_type",
+            ),
+            (
+                "post",
+                "/api/search",
+                {"data": "{broken", "headers": {"Content-Type": "application/json"}},
+                400,
+                "invalid_json",
+            ),
+            ("post", "/api/search", {"json": {"query": "   "}}, 400, "bad_request"),
+            ("post", "/api/search", {"json": {"query": "test", "years": [1800]}}, 400, "bad_request"),
+            (
+                "post",
+                "/api/search",
+                {"json": {"query": "test", "distance_threshold": "Infinity"}},
+                400,
+                "bad_request",
+            ),
+            ("post", "/api/chat", {"json": {"message": "   "}}, 400, "bad_request"),
+            ("post", "/api/chat", {"json": {"message": "x" * 9000}}, 400, "bad_request"),
+            ("get", "/api/paper/does-not-exist", {}, 404, "not_found"),
+            ("post", "/api/papers/batch", {"json": {}}, 400, "bad_request"),
+            ("post", "/api/papers/batch", {"json": {"paper_ids": []}}, 400, "bad_request"),
+            ("post", "/api/clusters/search", {"json": {"query": "   "}}, 400, "bad_request"),
+            ("post", "/api/clusters/search", {"json": {"query": "test", "distance": -1}}, 400, "bad_request"),
+            ("post", "/api/clusters/search", {"json": {"distance": 100}}, 400, "bad_request"),
+            ("post", "/api/topic-evolution", {"json": {"topic_keywords": "   "}}, 400, "bad_request"),
+            ("post", "/api/topic-evolution", {"json": {}}, 400, "bad_request"),
+            ("post", "/api/donate-data", {"json": {"paperPriorities": {"p1": {"priority": 5}}}}, 400, "bad_request"),
+            ("post", "/api/donate-data", {"json": {"paper_priorities": {}}}, 400, "bad_request"),
+            ("post", "/api/donate-chat", {"json": {"transcript": []}}, 400, "bad_request"),
+            ("post", "/api/donate-chat", {"json": {"rating": "sideways", "transcript": []}}, 400, "bad_request"),
+            ("post", "/api/donate-chat", {"json": {"rating": "up"}}, 400, "bad_request"),
+        ],
+    )
+    def test_error_responses_use_shared_envelope(
+        self, clustered_web_server, method, path, kwargs, expected_status, expected_code
+    ):
+        _, _, base_url = clustered_web_server
+        response = getattr(requests, method)(f"{base_url}{path}", timeout=10, **kwargs)
+
+        assert response.status_code == expected_status
+        data = assert_error_envelope(response)
+        assert data["code"] == expected_code
+
+    def test_unknown_page_route_returns_html(self, clustered_web_server):
+        _, _, base_url = clustered_web_server
+        response = requests.get(f"{base_url}/not-an-api-route", timeout=5)
+
+        assert response.status_code == 404
+        assert response.headers["Content-Type"].startswith("text/html")
+
+    def test_tool_error_returns_non_2xx(self, clustered_web_server):
+        from abstracts_explorer.mcp.errors import ToolError
+
+        _, _, base_url = clustered_web_server
+        with patch("abstracts_explorer.mcp.get_topic_evolution", side_effect=ToolError("backend unavailable")):
+            response = requests.post(
+                f"{base_url}/api/topic-evolution",
+                json={"topic_keywords": "transformers"},
+                timeout=10,
+            )
+
+        assert response.status_code >= 500
+        assert_error_envelope(response)
+
+
+class TestApiSuccessContracts:
+    """Success responses keep the documented shapes and consistency rules."""
+
+    def _first_paper_uid(self, base_url: str) -> str:
+        response = requests.post(
+            f"{base_url}/api/search",
+            json={"query": "attention", "use_embeddings": False, "limit": 1},
+            timeout=10,
+        )
+        assert response.status_code == 200
+        papers = response.json()["papers"]
+        assert papers
+        return papers[0]["uid"]
+
+    def test_read_workflow_shapes(self, clustered_web_server):
+        _, _, base_url = clustered_web_server
+
+        available = requests.get(f"{base_url}/api/available-filters", timeout=10)
+        assert available.status_code == 200
+        available_data = available.json()
+        assert {"conferences", "years", "conference_years", "default_distance_threshold"} <= set(available_data)
+        assert available_data["default_distance_threshold"] == 1.2
+
+        stats = requests.get(
+            f"{base_url}/api/stats?conference=NeurIPS&year=2017&locations=Poster",
+            timeout=10,
+        )
+        assert stats.status_code == 200
+        assert isinstance(stats.json(), dict)
+
+        filters = requests.get(
+            f"{base_url}/api/filters?conference=NeurIPS&year=2017&locations=Poster",
+            timeout=10,
+        )
+        assert filters.status_code == 200
+        assert isinstance(filters.json()["sessions"], list)
+
+        keyword = requests.post(
+            f"{base_url}/api/search",
+            json={"query": "attention", "use_embeddings": False, "limit": 5},
+            timeout=10,
+        )
+        assert keyword.status_code == 200
+        keyword_data = keyword.json()
+        assert {"papers", "count", "query", "use_embeddings", "related_topics"} <= set(keyword_data)
+        assert keyword_data["count"] == len(keyword_data["papers"])
+        for paper in keyword_data["papers"]:
+            assert isinstance(paper["authors"], list)
+            assert {"uid", "title", "conference", "abstract"} <= set(paper)
+
+        paper_uid = self._first_paper_uid(base_url)
+        detail = requests.get(f"{base_url}/api/paper/{paper_uid}", timeout=10)
+        assert detail.status_code == 200
+        assert detail.json()["uid"] == paper_uid
+
+        batch = requests.post(
+            f"{base_url}/api/papers/batch",
+            json={"paper_ids": [paper_uid]},
+            timeout=10,
+        )
+        assert batch.status_code == 200
+        assert batch.json()["papers"][0]["uid"] == paper_uid
+
+    def test_cluster_and_topic_shapes(self, clustered_web_server):
+        _, _, base_url = clustered_web_server
+
+        get_clusters = requests.get(
+            f"{base_url}/api/clusters?conferences=NeurIPS&years=2017",
+            timeout=10,
+        )
+        assert get_clusters.status_code == 200
+        get_data = get_clusters.json()
+        assert {"points", "statistics", "cluster_centers", "hierarchy"} <= set(get_data)
+
+        post_clusters = requests.post(
+            f"{base_url}/api/clusters",
+            json={"conferences": ["NeurIPS"], "years": [2017]},
+            timeout=10,
+        )
+        assert post_clusters.status_code == 200
+        assert post_clusters.json()["statistics"] == get_data["statistics"]
+
+        cluster_search = requests.post(
+            f"{base_url}/api/clusters/search",
+            json={"query": "attention", "conference": "NeurIPS", "year": 2017},
+            timeout=10,
+        )
+        assert cluster_search.status_code == 200
+        cluster_data = cluster_search.json()
+        assert cluster_data["distance"] == 1.2
+        assert "papers" in cluster_data
+
+        topic_evolution = requests.post(
+            f"{base_url}/api/topic-evolution",
+            json={"topic_keywords": "attention", "conferences": ["NeurIPS"]},
+            timeout=30,
+        )
+        assert topic_evolution.status_code == 200
+        assert {"topic", "conferences", "conference_data"} <= set(topic_evolution.json())
+
+        per_year = requests.get(f"{base_url}/api/papers-per-year?conference=NeurIPS", timeout=10)
+        assert per_year.status_code == 200
+        assert isinstance(per_year.json(), dict)
+
+    def test_export_and_donation_shapes(self, clustered_web_server):
+        _, _, base_url = clustered_web_server
+        paper_uid = self._first_paper_uid(base_url)
+
+        export = requests.post(
+            f"{base_url}/api/export/interesting-papers",
+            json={
+                "paper_ids": [paper_uid, "unknown-paper"],
+                "priorities": {paper_uid: {"priority": 5, "searchTerm": "attention"}},
+            },
+            timeout=30,
+        )
+        assert export.status_code == 200
+        assert export.headers["Content-Type"].startswith("application/zip")
+
+        donate = requests.post(
+            f"{base_url}/api/donate-data",
+            json={"paper_priorities": {paper_uid: {"priority": 5, "searchTerm": "attention"}}},
+            timeout=10,
+        )
+        assert donate.status_code == 200
+        assert "message" in donate.json()
+
+        chat_donate = requests.post(
+            f"{base_url}/api/donate-chat",
+            json={"rating": "up", "transcript": [{"role": "user", "text": "hello"}]},
+            timeout=10,
+        )
+        assert chat_donate.status_code == 200
+
+
+class TestApiIntegrationRegressions:
+    """Phase 1 fixes hold through the real server and database."""
+
+    def test_string_false_use_embeddings(self, clustered_web_server):
+        _, _, base_url = clustered_web_server
+        response = requests.post(
+            f"{base_url}/api/search",
+            json={"query": "attention", "use_embeddings": "false"},
+            timeout=10,
+        )
+        assert response.status_code == 200
+        assert response.json()["use_embeddings"] is False
+
+    def test_empty_cluster_tree_with_centers_is_rejected(self, clustered_web_server):
+        _, _, base_url = clustered_web_server
+        cached = {
+            "points": [],
+            "statistics": {"n_clusters": 0, "total_papers": 0},
+            "cluster_centers": {},
+            "hierarchy": {"method": "bertopic", "n_topics": 0, "tree": []},
+        }
+        with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
+            with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
+                mock_config.return_value = Mock(embedding_model="test-model")
+                mock_db = Mock()
+                mock_db.get_clustering_cache.return_value = cached
+                mock_get_db.return_value = mock_db
+                response = requests.get(f"{base_url}/api/clusters", timeout=10)
+
+        assert response.status_code == 409
+        assert_error_envelope(response)
+
+    def test_export_db_error_returns_500(self, clustered_web_server):
+        _, _, base_url = clustered_web_server
+        with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
+            mock_db = Mock()
+            mock_db.get_papers_by_uids.side_effect = RuntimeError("Database connection lost")
+            mock_get_db.return_value = mock_db
+            response = requests.post(
+                f"{base_url}/api/export/interesting-papers",
+                json={"paper_ids": ["p1"], "priorities": {}},
+                timeout=10,
+            )
+
+        assert response.status_code == 500
+        assert_error_envelope(response)
+
+
+class TestApiRateLimitIntegration:
+    """Expensive routes enforce the real per-client limiter."""
+
+    def test_second_request_is_rate_limited(self, clustered_web_server, monkeypatch):
+        from abstracts_explorer.config import get_config
+        from abstracts_explorer.web_ui.rate_limit import reset_client_rate_limiter
+        from tests.conftest import get_env_test_path
+
+        _, _, base_url = clustered_web_server
+        monkeypatch.setenv("WEB_RATE_LIMIT_PER_MINUTE", "1")
+        try:
+            get_config(reload=True, env_path=get_env_test_path())
+            reset_client_rate_limiter()
+
+            first = requests.post(f"{base_url}/api/papers/batch", json={"paper_ids": ["p1"]}, timeout=10)
+            second = requests.post(f"{base_url}/api/papers/batch", json={"paper_ids": ["p1"]}, timeout=10)
+
+            assert first.status_code == 200
+            assert second.status_code == 429
+            data = assert_error_envelope(second)
+            assert data["code"] == "rate_limited"
+            assert "Retry-After" in second.headers
+        finally:
+            reset_client_rate_limiter()
+            get_config(reload=True, env_path=get_env_test_path())
+
+
+class TestApiTransportCaching:
+    """Metadata responses keep ETag/304 and gzip behavior."""
+
+    def test_metadata_etag_and_conditional_request(self, clustered_web_server):
+        _, _, base_url = clustered_web_server
+        first = requests.get(f"{base_url}/api/stats?conference=NeurIPS", timeout=10)
+        assert first.status_code == 200
+        etag = first.headers.get("ETag")
+        assert etag
+
+        second = requests.get(
+            f"{base_url}/api/stats?conference=NeurIPS",
+            headers={"If-None-Match": etag},
+            timeout=10,
+        )
+        assert second.status_code == 304
+
+    def test_large_json_is_gzipped(self, clustered_web_server):
+        _, _, base_url = clustered_web_server
+        response = requests.get(
+            f"{base_url}/api/clusters?conferences=NeurIPS&years=2017",
+            headers={"Accept-Encoding": "gzip"},
+            timeout=10,
+        )
+        assert response.status_code == 200
+        assert response.content

@@ -27,9 +27,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from abstracts_explorer._version import __version__
-from abstracts_explorer.database import DatabaseManager, EmbeddingModelConflictError
+from abstracts_explorer.db import DatabaseManager, EmbeddingModelConflictError
 from abstracts_explorer.plugin import LightweightPaper
-from abstracts_explorer.registry import (
+from abstracts_explorer.oci_registry import (
     EmbeddingModelMismatchError,
     RegistryClient,
     RegistryError,
@@ -286,7 +286,7 @@ class TestNulByteSanitization:
 
         with DatabaseManager() as db:
             db.create_tables()
-            paper = db.get_paper({"conference": "neurips", "year": 2024}, limit=1)[0]
+            paper = db.find_papers({"conference": "neurips", "year": 2024}, limit=1)[0]
 
         assert "\x00" not in paper["title"]
         assert "\x00" not in paper["abstract"]
@@ -447,7 +447,7 @@ class TestImportYearIntegration:
             client = RegistryClient("ghcr.io/thawn/abstracts-data", token="token")
 
         with patch(
-            "abstracts_explorer.database.DatabaseManager.import_papers_from_sqlite",
+            "abstracts_explorer.db.DatabaseManager.import_papers_from_sqlite",
             side_effect=EmbeddingModelConflictError("local-model", "remote-model"),
         ):
             with pytest.raises(EmbeddingModelMismatchError) as exc_info:
@@ -631,7 +631,7 @@ class TestConferenceNameResolution:
 
     def test_resolve_raises_when_not_found(self, tmp_path):
         """resolve_conference_name raises DatabaseError when no match exists in DB or plugins."""
-        from abstracts_explorer.database import DatabaseError
+        from abstracts_explorer.db import DatabaseError
 
         set_test_db(tmp_path / "test.db")
         with DatabaseManager() as db:
@@ -778,7 +778,7 @@ class TestCLIRegistryDispatch:
             yes=True,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.upload.return_value = {
                 "tag": "neurips-2024_model",
@@ -815,7 +815,7 @@ class TestCLIRegistryDispatch:
             yes=True,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.upload_all.return_value = []
 
@@ -842,7 +842,7 @@ class TestCLIRegistryDispatch:
             embedding_model="model-a",
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.download.return_value = {
                 "tag": "neurips-2024_model-a",
@@ -874,7 +874,7 @@ class TestCLIRegistryDispatch:
             embedding_model=None,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.download_all.return_value = []
 
@@ -900,9 +900,9 @@ class TestCLIRegistryDispatch:
             yes=True,
             embedding_model="model-a",
         )
-        ensure = mocker.patch("abstracts_explorer.cli.registry.ensure_pg_search_indexes")
+        ensure = mocker.patch("abstracts_explorer.cli.registry_commands.ensure_pg_search_indexes")
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.download.return_value = {"paper_count": 1, "embedding_count": 1, "years": [2024]}
 
@@ -928,9 +928,9 @@ class TestCLIRegistryDispatch:
             yes=True,
             embedding_model=None,
         )
-        ensure = mocker.patch("abstracts_explorer.cli.registry.ensure_pg_search_indexes")
+        ensure = mocker.patch("abstracts_explorer.cli.registry_commands.ensure_pg_search_indexes")
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             MockClient.return_value.download_all.return_value = []
             result = registry_download_command(args)
 
@@ -955,11 +955,11 @@ class TestCLIRegistryDispatch:
             embedding_model="model-a",
         )
         mocker.patch(
-            "abstracts_explorer.cli.registry.ensure_pg_search_indexes",
+            "abstracts_explorer.cli.registry_commands.ensure_pg_search_indexes",
             side_effect=RuntimeError("boom"),
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.download.return_value = {"paper_count": 1, "embedding_count": 1, "years": [2024]}
 
@@ -982,7 +982,7 @@ class TestCLIRegistryDispatch:
             yes=True,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.upload_all.return_value = []
 

@@ -8,7 +8,7 @@ structure and error handling.
 
 ```python
 from abstracts_explorer.paper_utils import format_search_results
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 
 db = DatabaseManager()
 

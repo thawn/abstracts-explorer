@@ -12,9 +12,9 @@ from typing import Any, Dict, List, Optional
 
 
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager, EmbeddingsError
-from abstracts_explorer.rag import RAGChat, RAGError
+from abstracts_explorer.rag import RAGManager, RAGError
 
 
 from abstracts_explorer.cli._common import (
@@ -240,7 +240,7 @@ def chat_command(args: argparse.Namespace) -> int:
                     chat_years = [year]
 
                 # Initialize RAG chat
-                chat = RAGChat(
+                chat = RAGManager(
                     embeddings_manager=em,
                     database=db,
                     backend_url=args.llm_backend_url,

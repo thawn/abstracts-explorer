@@ -18,7 +18,7 @@ from abstracts_explorer.plugins.igarss_downloader import (
     _strip_highlight_tags,
 )
 from abstracts_explorer.plugin.persistence import FailureSidecar
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from tests.conftest import set_test_db
 from tests.helpers import raw_query, mock_plugin_current_year_probe
 

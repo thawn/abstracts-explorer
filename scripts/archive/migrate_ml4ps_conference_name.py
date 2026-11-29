@@ -23,7 +23,7 @@ from typing import Any, Dict, List
 
 from sqlalchemy import func, select, update
 
-from abstracts_explorer.database import DatabaseError, DatabaseManager
+from abstracts_explorer.db import DatabaseError, DatabaseManager
 from abstracts_explorer.db_models import ClusteringCache, Paper, ValidationData
 
 

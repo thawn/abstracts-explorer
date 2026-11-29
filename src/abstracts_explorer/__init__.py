@@ -109,38 +109,50 @@ def _configure_package_logging() -> None:
     logging.getLogger("abstracts_explorer").setLevel(level)
 
 
-_configure_package_logging()
-
 from typing import TYPE_CHECKING, Any  # noqa: E402
 
 if TYPE_CHECKING:
+    from abstracts_explorer.clustering import ClusteringError, ClusteringManager, perform_clustering
     from abstracts_explorer.config import Config, get_config
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.consistency import ConsistencyReport, check_consistency
+    from abstracts_explorer.db import DatabaseManager
     from abstracts_explorer.embeddings import EmbeddingsManager
-    from abstracts_explorer.clustering import ClusteringManager, ClusteringError, perform_clustering
-    from abstracts_explorer.rag import RAGChat
-    from abstracts_explorer.registry import RegistryClient, RegistryError
+    from abstracts_explorer.evaluation import EvaluationManager
+    from abstracts_explorer.metadata_cache import MetadataCache
+    from abstracts_explorer.oci_registry import EmbeddingModelMismatchError, RegistryClient, RegistryError
+    from abstracts_explorer.plugin import HTTPDownloaderPlugin, LightweightPaper
     from abstracts_explorer.plugins import (
         DownloaderPlugin,
         PluginRegistry,
-        register_plugin,
         get_plugin,
-        list_plugins,
         list_plugin_names,
+        list_plugins,
+        register_plugin,
     )
+    from abstracts_explorer.rag import PaperCitationRegistry, RAGManager, RAGQueryOptions, RAGToolContext
 
 _LAZY_IMPORTS = {
     "Config": "abstracts_explorer.config",
     "get_config": "abstracts_explorer.config",
-    "DatabaseManager": "abstracts_explorer.database",
+    "DatabaseManager": "abstracts_explorer.db",
     "EmbeddingsManager": "abstracts_explorer.embeddings",
     "ClusteringManager": "abstracts_explorer.clustering",
     "ClusteringError": "abstracts_explorer.clustering",
     "perform_clustering": "abstracts_explorer.clustering",
-    "RAGChat": "abstracts_explorer.rag",
-    "RegistryClient": "abstracts_explorer.registry",
-    "RegistryError": "abstracts_explorer.registry",
+    "RAGManager": "abstracts_explorer.rag",
+    "RAGQueryOptions": "abstracts_explorer.rag",
+    "RAGToolContext": "abstracts_explorer.rag",
+    "PaperCitationRegistry": "abstracts_explorer.rag",
+    "EvaluationManager": "abstracts_explorer.evaluation",
+    "MetadataCache": "abstracts_explorer.metadata_cache",
+    "check_consistency": "abstracts_explorer.consistency",
+    "ConsistencyReport": "abstracts_explorer.consistency",
+    "RegistryClient": "abstracts_explorer.oci_registry",
+    "RegistryError": "abstracts_explorer.oci_registry",
+    "EmbeddingModelMismatchError": "abstracts_explorer.oci_registry",
     "DownloaderPlugin": "abstracts_explorer.plugins",
+    "HTTPDownloaderPlugin": "abstracts_explorer.plugins",
+    "LightweightPaper": "abstracts_explorer.plugins",
     "PluginRegistry": "abstracts_explorer.plugins",
     "register_plugin": "abstracts_explorer.plugins",
     "get_plugin": "abstracts_explorer.plugins",
@@ -148,12 +160,18 @@ _LAZY_IMPORTS = {
     "list_plugin_names": "abstracts_explorer.plugins",
 }
 
+_logging_configured = False
+
 
 def __getattr__(name: str) -> Any:
     """Lazily import heavy public API symbols on first access (PEP 562)."""
+    global _logging_configured
     module_path = _LAZY_IMPORTS.get(name)
     if module_path is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    if not _logging_configured:
+        _logging_configured = True
+        _configure_package_logging()
     import importlib
 
     module = importlib.import_module(module_path)
@@ -169,7 +187,7 @@ def __dir__() -> list[str]:
 try:
     from abstracts_explorer._version import __version__
 except ImportError:
-    __version__ = "0.1.0"
+    __version__ = "0.0.0"
 __all__ = [
     "Config",
     "get_config",
@@ -178,10 +196,20 @@ __all__ = [
     "ClusteringManager",
     "ClusteringError",
     "perform_clustering",
-    "RAGChat",
+    "RAGManager",
+    "RAGQueryOptions",
+    "RAGToolContext",
+    "PaperCitationRegistry",
+    "EvaluationManager",
+    "MetadataCache",
+    "check_consistency",
+    "ConsistencyReport",
     "RegistryClient",
     "RegistryError",
+    "EmbeddingModelMismatchError",
     "DownloaderPlugin",
+    "HTTPDownloaderPlugin",
+    "LightweightPaper",
     "PluginRegistry",
     "register_plugin",
     "get_plugin",

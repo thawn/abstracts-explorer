@@ -15,7 +15,7 @@ from abstracts_explorer.clustering.constants import (
 )
 from abstracts_explorer.clustering.errors import ClusteringError
 from abstracts_explorer.clustering.manager import ClusteringManager
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 
 logger = logging.getLogger(__name__)

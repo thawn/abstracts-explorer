@@ -131,7 +131,7 @@ describe('Clustering Module', () => {
             }
         };
 
-        it('should load clusters via POST to compute endpoint', async () => {
+        it('should load clusters via GET from the cached endpoint', async () => {
             global.fetch.mockResolvedValueOnce({
                 ok: true,
                 json: async () => mockClusterData
@@ -140,11 +140,8 @@ describe('Clustering Module', () => {
             await loadClusters();
 
             expect(global.fetch).toHaveBeenCalledWith(
-                '/api/clusters/compute',
-                expect.objectContaining({
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' }
-                })
+                expect.stringContaining('/api/clusters'),
+                expect.objectContaining({ method: 'GET' })
             );
             expect(areClustersLoaded()).toBe(true);
         });
@@ -163,9 +160,9 @@ describe('Clustering Module', () => {
 
             await loadClusters();
 
-            const requestBody = JSON.parse(global.fetch.mock.calls[0][1].body);
-            expect(requestBody.conferences).toEqual(['NeurIPS']);
-            expect(requestBody.years).toEqual([2025]);
+            const requestUrl = global.fetch.mock.calls[0][0];
+            expect(requestUrl).toContain('conferences=NeurIPS');
+            expect(requestUrl).toContain('years=2025');
         });
 
         it('should handle error response', async () => {

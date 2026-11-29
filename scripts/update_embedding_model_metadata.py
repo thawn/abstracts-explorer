@@ -11,7 +11,7 @@ import argparse
 import os
 import sys
 
-from abstracts_explorer.database import DatabaseError, DatabaseManager
+from abstracts_explorer.db import DatabaseError, DatabaseManager
 
 
 def parse_args() -> argparse.Namespace:

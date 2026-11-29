@@ -25,6 +25,7 @@ uv run abstracts-explorer registry pull \
 ```
 
 Options:
+
 - `--conference`: Conference to download (default: all conferences)
 - `--year`: Conference year (e.g., 2025; default: all available years)
 - `--force`: Force re-download even if papers already exist
@@ -79,6 +80,7 @@ uv run abstracts-explorer embeddings create
 ```
 
 Options:
+
 - `--conference`: Only embed papers from this conference
 - `--year`: Only embed papers from this year
 - `--collection`: Collection name in ChromaDB (default: `papers`)
@@ -110,6 +112,7 @@ uv run abstracts-explorer papers chat
 ```
 
 In the chat interface:
+
 - Ask questions about papers
 - Get AI-generated responses with paper references
 - Type `exit` or `quit` to leave
@@ -126,22 +129,28 @@ To enable the optional offline input guard, run Ollaya locally and set
 ### Database Operations
 
 ```python
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager, KeywordSearchOptions, PaperFilters
 
 # Open database (connection settings come from PAPER_DB)
 db = DatabaseManager()
 
 # Get all papers (limit=0 disables the default limit)
-papers = db.get_paper(limit=0)
+papers = db.find_papers(limit=0)
 
 # Keyword search across title, abstract, and keywords
 results = db.keyword_search(keyword="transformer")
 
 # Field-specific substring search
-title_matches = db.keyword_search(field_filters={"title": "attention"})
+title_matches = db.keyword_search(
+    options=KeywordSearchOptions(
+        filters=PaperFilters(field_filters={"title": "attention"}),
+    )
+)
 
 # Filter by year
-papers_2025 = db.keyword_search(years=[2025])
+papers_2025 = db.keyword_search(
+    options=KeywordSearchOptions(filters=PaperFilters(years=[2025])),
+)
 
 # Authors are stored on the paper record as a semicolon-separated string
 authors = papers[0]["authors"] if papers else None
@@ -191,7 +200,7 @@ query = QueryEmbedding("transformer attention mechanism", em)
 results = em.search_similar(query, limit=5)
 
 # Search with metadata filter
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 
 db = DatabaseManager()
 uids = db.resolve_paper_uids(years=[2025])
@@ -205,14 +214,17 @@ results = em.search_similar(
 ### RAG Chat
 
 ```python
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
-from abstracts_explorer.rag import RAGChat
+from abstracts_explorer.rag import RAGManager
 
-# Initialize
+# Initialize (both the embeddings manager and database are required)
 em = EmbeddingsManager()
+db = DatabaseManager()
 
-chat = RAGChat(
+chat = RAGManager(
     em,
+    db,
     backend_url="http://localhost:1234",
     model="diffbot-small-xl-2508"
 )
@@ -262,16 +274,20 @@ config = get_config()
 ### Programmatic Search
 
 ```python
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager, KeywordSearchOptions, PaperFilters
 
 db = DatabaseManager()
 
-# Complex search with multiple filters
+# Combine a keyword with structured filters
 papers = db.keyword_search(
-    title="learning",
-    abstract="neural network",
-    year=2025,
-    limit=20
+    keyword="learning",
+    options=KeywordSearchOptions(
+        filters=PaperFilters(
+            years=[2025],
+            field_filters={"abstract": "neural network"},
+        ),
+        limit=20,
+    ),
 )
 
 for paper in papers:

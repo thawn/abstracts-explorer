@@ -37,7 +37,7 @@ class TestGeneratedKeywordsSchema:
         )
         connected_db.session.commit()
 
-        stored = connected_db.get_paper({"uid": uid}, limit=1)[0]
+        stored = connected_db.find_papers({"uid": uid}, limit=1)[0]
         assert stored["generated_keywords"] == ["neural networks", "optimization"]
 
         summary = connected_db.get_paper_summaries_by_uids([uid])[0]
@@ -46,7 +46,7 @@ class TestGeneratedKeywordsSchema:
     def test_source_keywords_remain_stored(self, connected_db):
         paper = _paper("p1", "Neural Networks", "Optimization.", keywords=["source keyword"])
         uid = connected_db.add_paper(paper)
-        stored = connected_db.get_paper({"uid": uid}, limit=1)[0]
+        stored = connected_db.find_papers({"uid": uid}, limit=1)[0]
         assert stored["keywords"] == ["source keyword"]
 
 

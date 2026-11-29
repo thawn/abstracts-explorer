@@ -72,6 +72,7 @@ uv sync --extra dev
 ```
 
 This includes:
+
 - **pytest**: For running tests
 - **pytest-cov**: For test coverage reports
 - **pytest-mock**: For test mocking
@@ -96,6 +97,7 @@ uv sync --extra web
 ```
 
 This includes:
+
 - **flask**: Web framework
 - **flask-cors**: CORS support for API endpoints
 
@@ -108,6 +110,7 @@ uv sync --extra docs
 ```
 
 This includes:
+
 - **sphinx**: Documentation generator
 - **sphinx-rtd-theme**: Read the Docs theme
 - **myst-parser**: Markdown support

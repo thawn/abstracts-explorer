@@ -12,7 +12,7 @@ import pytest
 
 from abstracts_explorer.plugins.chi_downloader import CHIDownloaderPlugin
 from abstracts_explorer.plugin import LightweightPaper
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from tests.conftest import set_test_db
 from tests.helpers import raw_query
 
@@ -653,8 +653,8 @@ class TestCHIPluginDatabaseIntegration:
 
         with DatabaseManager() as db:
             db.create_tables()
-            count = db.add_papers(papers)
-            assert count == len(papers)
+            inserted = db.add_papers(papers)
+            assert len(inserted) == len(papers)
 
             rows = raw_query(db, "SELECT title, year, conference, authors FROM papers")
             titles = [r["title"] for r in rows]

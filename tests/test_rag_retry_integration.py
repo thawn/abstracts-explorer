@@ -16,7 +16,7 @@ from pydantic_ai.providers.openai import OpenAIProvider
 
 import abstracts_explorer.rag.agent as agent_module
 from abstracts_explorer.config import get_config
-from abstracts_explorer.rag import RAGChat
+from abstracts_explorer.rag import RAGManager
 from abstracts_explorer.rate_limiter import CooldownAwareTransport, set_global_cooldown
 
 
@@ -63,7 +63,7 @@ def _no_sdk_sleep(monkeypatch):
 
 @pytest.fixture
 def mock_database():
-    """Minimal mock database for RAGChat."""
+    """Minimal mock database for RAGManager."""
     return Mock()
 
 
@@ -129,7 +129,7 @@ class TestPydanticAIRetryIntegration:
         cooldown.async_wait = AsyncMock()
         set_global_cooldown(cooldown)
 
-        chat = RAGChat(
+        chat = RAGManager(
             mock_embeddings_manager,
             mock_database,
             backend_url="http://test",

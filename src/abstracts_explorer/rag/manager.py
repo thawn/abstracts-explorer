@@ -1,7 +1,7 @@
 """
 RAG chat facade.
 
-:class:`RAGChat` composes the agent, conversation, and extraction mixins.
+:class:`RAGManager` composes the agent, conversation, and extraction mixins.
 """
 
 import logging
@@ -13,7 +13,7 @@ from abstracts_explorer.rag.extraction import ExtractionMixin
 logger = logging.getLogger(__name__)
 
 
-class RAGChat(AgentMixin, ConversationMixin, ExtractionMixin):
+class RAGManager(AgentMixin, ConversationMixin, ExtractionMixin):
     """
     Retrieval-Augmented Generation chat for conference abstracts.
 

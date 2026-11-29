@@ -9,7 +9,7 @@ from typing import Any, Optional
 import httpx2
 from openai import OpenAI
 
-from abstracts_explorer.database import DatabaseManager, normalize_model_name
+from abstracts_explorer.db import DatabaseManager, normalize_model_name
 from abstracts_explorer.embeddings.errors import translate_errors
 from abstracts_explorer.rate_limiter import CooldownAwareTransport, RateLimitedTransport
 from abstracts_explorer.utils.http_utils import build_llm_timeout, is_llm_timeout

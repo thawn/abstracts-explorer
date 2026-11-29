@@ -408,3 +408,16 @@ class EvalResult(Base):
             f"<EvalResult(id={self.id}, run='{self.run_id}', "
             f"qa_pair={self.qa_pair_id}, score={self.answer_score})>"
         )
+
+
+__all__ = [
+    "Base",
+    "timestamp_column",
+    "Paper",
+    "EmbeddingsMetadata",
+    "ClusteringCache",
+    "ValidationData",
+    "ChatDonation",
+    "EvalQAPair",
+    "EvalResult",
+]

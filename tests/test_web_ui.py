@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from abstracts_explorer.web_ui import app as flask_app
 from abstracts_explorer.web_ui import request_services as web_services
-from abstracts_explorer.database import DatabaseError, DatabaseManager
+from abstracts_explorer.db import DatabaseError, DatabaseManager
 from abstracts_explorer.config import get_config
 from tests.helpers import raw_query, parse_sse_payloads, sse_final_payload
 
@@ -136,52 +136,40 @@ class TestWebInterface:
 
     def test_index_imprint_link_shown_when_configured(self, client):
         """Test that the imprint link is shown when IMPRINT_LINK is configured."""
-        import importlib
-
-        web_app_module = importlib.import_module("abstracts_explorer.web_ui.app")
-
-        original_imprint_link = web_app_module._config.imprint_link
+        original_imprint_link = get_config().imprint_link
         try:
-            web_app_module._config.imprint_link = "https://example.com/imprint"
+            get_config().imprint_link = "https://example.com/imprint"
             response = client.get("/")
             assert response.status_code == 200
             assert b"Imprint" in response.data
             assert b"https://example.com/imprint" in response.data
         finally:
-            web_app_module._config.imprint_link = original_imprint_link
+            get_config().imprint_link = original_imprint_link
 
     def test_index_read_only_hides_donation_and_sets_flag(self, client):
         """Read-only mode sets window.readOnly and omits the donate button."""
-        import importlib
-
-        web_app_module = importlib.import_module("abstracts_explorer.web_ui.app")
-
-        original_read_only = web_app_module._config.read_only
+        original_read_only = get_config().read_only
         try:
-            web_app_module._config.read_only = True
+            get_config().read_only = True
             response = client.get("/")
             assert response.status_code == 200
             assert b"window.readOnly = true;" in response.data
             assert b"donate-data-btn" not in response.data
             assert b"Donate Data" not in response.data
         finally:
-            web_app_module._config.read_only = original_read_only
+            get_config().read_only = original_read_only
 
     def test_index_writable_shows_donation_and_sets_flag(self, client):
         """Writable mode sets window.readOnly to false and shows the donate button."""
-        import importlib
-
-        web_app_module = importlib.import_module("abstracts_explorer.web_ui.app")
-
-        original_read_only = web_app_module._config.read_only
+        original_read_only = get_config().read_only
         try:
-            web_app_module._config.read_only = False
+            get_config().read_only = False
             response = client.get("/")
             assert response.status_code == 200
             assert b"window.readOnly = false;" in response.data
             assert b"donate-data-btn" in response.data
         finally:
-            web_app_module._config.read_only = original_read_only
+            get_config().read_only = original_read_only
 
     def test_stats_endpoint_no_db(self, client):
         """Test stats endpoint when database doesn't exist."""
@@ -212,7 +200,7 @@ class TestWebInterface:
         MagicMock
             Configured mock database.
         """
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         mock_db = MagicMock()
         mock_db.get_conference_years_from_db.return_value = conferences_with_years
@@ -369,26 +357,20 @@ class TestWebInterface:
 
     def test_index_llm_backend_not_shown_for_unknown_url(self, client):
         """Test that no LLM backend reference is shown for an unknown backend URL."""
-        import sys
-
-        app_module = sys.modules["abstracts_explorer.web_ui.app"]
-        original_url = app_module._config.llm_backend_url
+        original_url = get_config().llm_backend_url
         try:
-            app_module._config.llm_backend_url = "http://unknown.example.com:5678"
+            get_config().llm_backend_url = "http://unknown.example.com:5678"
             response = client.get("/")
             assert response.status_code == 200
             assert b"LLM provided by" not in response.data
         finally:
-            app_module._config.llm_backend_url = original_url
+            get_config().llm_backend_url = original_url
 
     def test_index_llm_backend_blablador_shown(self, client):
         """Test that the Blablador backend link is shown when configured."""
-        import sys
-
-        app_module = sys.modules["abstracts_explorer.web_ui.app"]
-        original_url = app_module._config.llm_backend_url
+        original_url = get_config().llm_backend_url
         try:
-            app_module._config.llm_backend_url = "https://api.helmholtz-blablador.fz-juelich.de/v1"
+            get_config().llm_backend_url = "https://api.helmholtz-blablador.fz-juelich.de/v1"
             response = client.get("/")
             assert response.status_code == 200
             assert b"LLM provided by" in response.data
@@ -396,38 +378,32 @@ class TestWebInterface:
             assert b"helmholtz-blablador.fz-juelich.de" in response.data
             assert b"blablador-logo.png" in response.data
         finally:
-            app_module._config.llm_backend_url = original_url
+            get_config().llm_backend_url = original_url
 
     def test_index_llm_backend_lmstudio_shown(self, client):
         """Test that the LM Studio backend link is shown when configured."""
-        import sys
-
-        app_module = sys.modules["abstracts_explorer.web_ui.app"]
-        original_url = app_module._config.llm_backend_url
+        original_url = get_config().llm_backend_url
         try:
-            app_module._config.llm_backend_url = "http://localhost:1234/v1"
+            get_config().llm_backend_url = "http://localhost:1234/v1"
             response = client.get("/")
             assert response.status_code == 200
             assert b"LLM provided by" in response.data
             assert b"LM Studio" in response.data
             assert b"lmstudio.ai" in response.data
         finally:
-            app_module._config.llm_backend_url = original_url
+            get_config().llm_backend_url = original_url
 
     def test_index_llm_backend_rossendorf_shown(self, client):
         """Test that the chat.fz-rossendorf.de backend link is shown when configured."""
-        import sys
-
-        app_module = sys.modules["abstracts_explorer.web_ui.app"]
-        original_url = app_module._config.llm_backend_url
+        original_url = get_config().llm_backend_url
         try:
-            app_module._config.llm_backend_url = "https://chat.fz-rossendorf.de/v1"
+            get_config().llm_backend_url = "https://chat.fz-rossendorf.de/v1"
             response = client.get("/")
             assert response.status_code == 200
             assert b"LLM provided by" in response.data
             assert b"chat.fz-rossendorf.de" in response.data
         finally:
-            app_module._config.llm_backend_url = original_url
+            get_config().llm_backend_url = original_url
 
 
 class TestGetLLMBackendInfo:
@@ -435,7 +411,7 @@ class TestGetLLMBackendInfo:
 
     def setup_method(self):
         """Import the function once for all tests."""
-        from abstracts_explorer.web_ui.app import get_llm_backend_info
+        from abstracts_explorer.web_ui.request_services import get_llm_backend_info
 
         self.get_llm_backend_info = get_llm_backend_info
 
@@ -769,98 +745,15 @@ class TestSearchEndpoint:
         assert response.status_code == 200
         data = json.loads(response.data)
         assert data["count"] == 1
-        # Field-filter-only query should not trigger query_ids_within_distance
-        mock_em.query_ids_within_distance.assert_not_called()
+        # Field-filter-only query should not trigger find_ids_within_distance
+        mock_em.find_ids_within_distance.assert_not_called()
         # Totals are no longer part of the search response
         assert "total_similar" not in data
         assert "include_total" not in mock_db.search.call_args.kwargs
 
 
-class TestExtractTopKeywords:
-    """Tests for the extract_top_keywords helper function."""
-
-    def test_returns_empty_list_for_empty_input(self):
-        """Should return empty list when no papers are provided."""
-        from abstracts_explorer.paper_utils import extract_top_keywords
-
-        result = extract_top_keywords([])
-        assert result == []
-
-    def test_returns_empty_list_for_papers_without_text(self):
-        """Should return empty list when all papers have no title or abstract."""
-        from abstracts_explorer.paper_utils import extract_top_keywords
-
-        result = extract_top_keywords([{"uid": "p1"}, {"uid": "p2"}])
-        assert result == []
-
-    def test_extracts_keywords_from_single_paper(self):
-        """Should extract keywords from a single paper."""
-        from abstracts_explorer.paper_utils import extract_top_keywords
-
-        papers = [
-            {
-                "title": "Neural Network Optimization",
-                "abstract": "We study gradient descent optimization for neural networks.",
-            }
-        ]
-        result = extract_top_keywords(papers, n_keywords=3)
-        assert isinstance(result, list)
-        assert len(result) <= 3
-        assert all(isinstance(kw, str) for kw in result)
-
-    def test_extracts_keywords_from_multiple_papers(self):
-        """Should extract keywords from multiple papers."""
-        from abstracts_explorer.paper_utils import extract_top_keywords
-
-        papers = [
-            {
-                "title": "Deep Learning for Vision",
-                "abstract": "Convolutional neural networks for image classification.",
-            },
-            {"title": "Transformer Models", "abstract": "Attention mechanism in deep learning for NLP tasks."},
-            {
-                "title": "Reinforcement Learning",
-                "abstract": "Policy gradient methods for deep reinforcement learning agents.",
-            },
-        ]
-        result = extract_top_keywords(papers, n_keywords=5)
-        assert isinstance(result, list)
-        assert len(result) <= 5
-        assert all(isinstance(kw, str) for kw in result)
-        # All keywords should be multi-word phrases (bigrams or trigrams)
-        assert all(len(kw.split()) >= 2 for kw in result)
-        # "deep learning" should appear in keywords given its frequency
-        all_kw = " ".join(result).lower()
-        assert "deep learning" in all_kw
-
-    def test_respects_n_keywords_parameter(self):
-        """Should return at most n_keywords results."""
-        from abstracts_explorer.paper_utils import extract_top_keywords
-
-        papers = [
-            {"title": "Neural Networks", "abstract": "Deep learning optimization with gradient descent algorithms."},
-            {
-                "title": "Convolutional Networks",
-                "abstract": "Image recognition with convolutional neural network layers.",
-            },
-        ]
-        for n in [1, 3, 5]:
-            result = extract_top_keywords(papers, n_keywords=n)
-            assert len(result) <= n
-
-    def test_supports_custom_ngram_range(self):
-        """Should honor a custom n-gram range such as unigrams and bigrams."""
-        from abstracts_explorer.paper_utils import extract_top_keywords
-
-        papers = [
-            {"title": "Deep Learning for Vision"},
-            {"title": "Deep Learning at Scale"},
-        ]
-
-        result = extract_top_keywords(papers, n_keywords=5, ngram_range=(1, 2))
-
-        assert result
-        assert all(len(keyword.split()) <= 2 for keyword in result)
+class TestSearchRelatedTopics:
+    """Tests for related_topics in search responses."""
 
     def test_search_response_includes_related_topics(self, client):
         """Test that search response includes related_topics field."""
@@ -1171,7 +1064,7 @@ class TestWebUISemanticSearchDetails:
                         },
                     ]
                     mock_db.search.return_value = mock_papers
-                    mock_em.query_ids_within_distance.return_value = {"ids": ["uid"] * 25}
+                    mock_em.find_ids_within_distance.return_value = {"ids": ["uid"] * 25}
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
 
@@ -1210,7 +1103,7 @@ class TestWebUISemanticSearchDetails:
                     mock_em = Mock()
                     mock_db = Mock()
                     mock_db.search.return_value = []
-                    mock_em.query_ids_within_distance.return_value = {"ids": []}
+                    mock_em.find_ids_within_distance.return_value = {"ids": []}
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
 
@@ -1231,11 +1124,11 @@ class TestWebUISemanticSearchDetails:
         with app.test_client() as client:
             with patch("abstracts_explorer.web_ui.request_services.get_embeddings_manager") as mock_get_em:
                 with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
-                    with patch("abstracts_explorer.web_ui.app._SIMILAR_DISTANCE_THRESHOLD", 1.2):
+                    with patch("abstracts_explorer.web_ui.app.DEFAULT_SEARCH_DISTANCE_THRESHOLD", 1.2):
                         mock_em = Mock()
                         mock_db = Mock()
                         mock_db.search.return_value = []
-                        mock_em.query_ids_within_distance.return_value = {"ids": []}
+                        mock_em.find_ids_within_distance.return_value = {"ids": []}
                         mock_get_em.return_value = mock_em
                         mock_get_db.return_value = mock_db
 
@@ -1258,7 +1151,7 @@ class TestWebUISemanticSearchDetails:
                     mock_em = Mock()
                     mock_db = Mock()
                     mock_db.search.return_value = []
-                    mock_em.query_ids_within_distance.return_value = {"ids": []}
+                    mock_em.find_ids_within_distance.return_value = {"ids": []}
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
 
@@ -1671,7 +1564,7 @@ class TestWebUIDatabaseModes:
         """Test that get_database works with local SQLite database path."""
         from abstracts_explorer.web_ui.app import app
         from abstracts_explorer.web_ui.request_services import get_database
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         # Create a real SQLite database
         db_path = tmp_path / "test.db"
@@ -1704,7 +1597,7 @@ class TestWebUIDatabaseModes:
         """Test that get_database works with SQLite database URL (converted from path)."""
         from abstracts_explorer.web_ui.app import app
         from abstracts_explorer.web_ui.request_services import get_database
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         # Create a real SQLite database
         db_path = tmp_path / "test.db"
@@ -1736,7 +1629,7 @@ class TestWebUIDatabaseModes:
     def test_stats_endpoint_with_sqlite_database(self, tmp_path):
         """Test that stats endpoint works with local SQLite database."""
         from abstracts_explorer.web_ui.app import app
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
         from abstracts_explorer.plugin import LightweightPaper
 
         # Create a real SQLite database with test data
@@ -1956,7 +1849,7 @@ class TestWebUIRunServer:
                     # Debug mode is intentionally disabled on non-loopback binds
                     assert not app.debug
 
-    def test_run_server_database_not_found(self, capsys):
+    def test_run_server_database_not_found(self, caplog):
         """Test that run_server raises FileNotFoundError when database doesn't exist."""
         from abstracts_explorer.web_ui import run_server
 
@@ -1972,11 +1865,10 @@ class TestWebUIRunServer:
             # On Unix: "/nonexistent/test.db", on Windows: "D:\nonexistent\test.db"
             assert "test.db" in str(exc_info.value)
 
-        # Verify helpful error message was printed
-        captured = capsys.readouterr()
-        assert "Database not found" in captured.err
-        assert "abstracts-explorer data download" in captured.err
-        assert "embeddings create" in captured.err
+        # Verify a helpful error message was logged
+        assert "Database not found" in caplog.text
+        assert "abstracts-explorer data download" in caplog.text
+        assert "embeddings create" in caplog.text
 
     def test_run_server_registers_sigterm_handler(self):
         """Test that run_server registers a SIGTERM handler for graceful shutdown."""
@@ -2042,7 +1934,7 @@ class TestPortConflictDetection:
             port = sock.getsockname()[1]
         assert _port_in_use("127.0.0.1", port) is False
 
-    def test_run_server_warns_on_port_conflict(self, capsys):
+    def test_run_server_warns_on_port_conflict(self, caplog):
         """run_server warns with an AirPlay hint when the port is already bound."""
         from abstracts_explorer.web_ui import run_server
 
@@ -2061,9 +1953,8 @@ class TestPortConflictDetection:
                 with pytest.raises(KeyboardInterrupt):
                     run_server(host="127.0.0.1", port=5000)
 
-        captured = capsys.readouterr()
-        assert "already in use" in captured.err
-        assert "AirPlay" in captured.err
+        assert "already in use" in caplog.text
+        assert "AirPlay" in caplog.text
 
     def test_run_server_reports_bind_failure_with_hint(self):
         """A bind failure is converted into an actionable ValueError."""
@@ -2138,7 +2029,7 @@ class TestServerInitialization:
     def test_run_server_with_waitress_available(self, tmp_path):
         """Test that run_server uses Waitress by default when available."""
         from abstracts_explorer.web_ui.app import run_server
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         # Create a test database
         db_path = tmp_path / "test.db"
@@ -2163,7 +2054,7 @@ class TestServerInitialization:
     def test_run_server_with_dev_flag(self, tmp_path):
         """Test that run_server uses Flask dev server when dev=True."""
         from abstracts_explorer.web_ui.app import run_server, app
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         # Create a test database
         db_path = tmp_path / "test.db"
@@ -2191,7 +2082,7 @@ class TestServerInitialization:
     def test_run_server_with_debug_flag(self, tmp_path):
         """Test that run_server uses Waitress with debug enabled when debug=True."""
         from abstracts_explorer.web_ui.app import run_server, app
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         # Create a test database
         db_path = tmp_path / "test.db"
@@ -2224,7 +2115,7 @@ class TestServerInitialization:
     def test_run_server_waitress_not_available(self, tmp_path):
         """Test that run_server falls back to Flask when Waitress is not available."""
         from abstracts_explorer.web_ui.app import run_server, app
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         # Create a test database
         db_path = tmp_path / "test.db"
@@ -2275,7 +2166,7 @@ class TestServerInitialization:
     def test_run_server_default_threads(self, tmp_path):
         """Test that run_server uses the config default of 6 threads."""
         from abstracts_explorer.web_ui.app import run_server
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         db_path = tmp_path / "test.db"
         set_test_db(db_path)
@@ -2296,7 +2187,7 @@ class TestServerInitialization:
     def test_run_server_threads_from_config(self, tmp_path, monkeypatch):
         """Test that run_server uses WEB_UI_THREADS when threads is omitted."""
         from abstracts_explorer.web_ui.app import run_server
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         db_path = tmp_path / "test.db"
         set_test_db(db_path)
@@ -2319,7 +2210,7 @@ class TestServerInitialization:
     def test_run_server_custom_threads(self, tmp_path):
         """Test that run_server forwards a custom threads value to waitress.serve."""
         from abstracts_explorer.web_ui.app import run_server
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         db_path = tmp_path / "test.db"
         set_test_db(db_path)
@@ -2400,7 +2291,7 @@ class TestServerInitialization:
         """Test that create_tables is called when connecting to database."""
         from abstracts_explorer.web_ui.app import app
         from abstracts_explorer.web_ui.request_services import get_database
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
         from abstracts_explorer.plugin import LightweightPaper
 
         # Create a database with only old tables (simulate migration scenario)
@@ -2450,9 +2341,7 @@ class TestServerInitialization:
                         mock_em.collection = None
                         mock_get_em.return_value = mock_em
 
-                        response = client.post(
-                            "/api/clusters/compute", json={"reduction_method": "pca", "n_components": 2}
-                        )
+                        response = client.post("/api/clusters", json={"reduction_method": "pca", "n_components": 2})
 
                     assert response.status_code == 500
                     data = response.get_json()
@@ -2497,7 +2386,7 @@ class TestSessionScopedChatHistory:
         chats, factory = self._make_chat_factory()
 
         with (
-            patch("abstracts_explorer.web_ui.request_services.RAGChat", side_effect=factory),
+            patch("abstracts_explorer.web_ui.request_services.RAGManager", side_effect=factory),
             patch("abstracts_explorer.web_ui.request_services.get_database"),
             patch("abstracts_explorer.web_ui.request_services.get_embeddings_manager"),
             patch("abstracts_explorer.web_ui.request_services.get_config", return_value=mock_config),
@@ -2542,7 +2431,7 @@ class TestSessionScopedChatHistory:
             return chat
 
         with (
-            patch("abstracts_explorer.web_ui.request_services.RAGChat", side_effect=factory),
+            patch("abstracts_explorer.web_ui.request_services.RAGManager", side_effect=factory),
             patch("abstracts_explorer.web_ui.request_services.get_database"),
             patch("abstracts_explorer.web_ui.request_services.get_embeddings_manager"),
             patch("abstracts_explorer.web_ui.request_services.get_config", return_value=mock_config),
@@ -2581,7 +2470,7 @@ class TestSessionScopedChatHistory:
         _, factory = self._make_chat_factory()
 
         with (
-            patch("abstracts_explorer.web_ui.request_services.RAGChat", side_effect=factory),
+            patch("abstracts_explorer.web_ui.request_services.RAGManager", side_effect=factory),
             patch("abstracts_explorer.web_ui.request_services.get_database"),
             patch("abstracts_explorer.web_ui.request_services.get_embeddings_manager"),
             patch("abstracts_explorer.web_ui.request_services.get_config", return_value=mock_config),
@@ -2684,7 +2573,7 @@ class TestSessionScopedChatHistory:
 
         services.stop_chat_history_cleanup()
         calls = []
-        monkeypatch.setattr(services, "_CHAT_HISTORY_SWEEP_INTERVAL_SECONDS", 0.01)
+        monkeypatch.setattr(services, "CHAT_HISTORY_SWEEP_INTERVAL_SECONDS", 0.01)
         monkeypatch.setattr(services, "_purge_expired_chat_sessions", lambda: calls.append(1))
 
         try:
@@ -2701,7 +2590,8 @@ class TestSessionScopedChatHistory:
 
     def test_session_id_generated_on_first_request(self):
         """_session_id should be auto-generated when absent from session."""
-        from abstracts_explorer.web_ui.app import app, _get_session_id
+        from abstracts_explorer.web_ui.app import app
+        from abstracts_explorer.web_ui.request_services import _get_session_id
 
         with app.test_request_context():
             from flask import session as flask_session
@@ -2716,7 +2606,8 @@ class TestSessionScopedChatHistory:
 
     def test_cache_evicts_oldest_when_full(self):
         """When the session cache exceeds its limit, the oldest entry is evicted."""
-        from abstracts_explorer.web_ui.app import _chat_sessions, _CHAT_SESSION_CACHE_MAX
+        from abstracts_explorer.web_ui.constants import CHAT_SESSION_CACHE_MAX
+        from abstracts_explorer.web_ui.request_services import _chat_sessions
         from abstracts_explorer.web_ui.request_services import (
             _get_chat_session_state,
             _reset_rag_chat_local,
@@ -2725,15 +2616,15 @@ class TestSessionScopedChatHistory:
         _reset_rag_chat_local()
         _chat_sessions.clear()
 
-        for i in range(_CHAT_SESSION_CACHE_MAX):
+        for i in range(CHAT_SESSION_CACHE_MAX):
             _get_chat_session_state(f"session-{i}")
 
-        assert len(_chat_sessions) == _CHAT_SESSION_CACHE_MAX
+        assert len(_chat_sessions) == CHAT_SESSION_CACHE_MAX
 
-        overflow_sid = f"session-{_CHAT_SESSION_CACHE_MAX}"
+        overflow_sid = f"session-{CHAT_SESSION_CACHE_MAX}"
         _get_chat_session_state(overflow_sid)
 
-        assert len(_chat_sessions) == _CHAT_SESSION_CACHE_MAX
+        assert len(_chat_sessions) == CHAT_SESSION_CACHE_MAX
         assert "session-0" not in _chat_sessions, "Oldest entry should have been evicted"
         assert overflow_sid in _chat_sessions
 
@@ -2783,7 +2674,7 @@ class TestSessionScopedChatHistory:
         _, factory = self._make_chat_factory()
 
         with (
-            patch("abstracts_explorer.web_ui.request_services.RAGChat", side_effect=factory),
+            patch("abstracts_explorer.web_ui.request_services.RAGManager", side_effect=factory),
             patch("abstracts_explorer.web_ui.request_services.get_database"),
             patch("abstracts_explorer.web_ui.request_services.get_embeddings_manager"),
             patch("abstracts_explorer.web_ui.request_services.get_config", return_value=mock_config),
@@ -2801,7 +2692,7 @@ class TestSessionScopedChatHistory:
 
     def test_reset_rag_chat_local_outside_request_context_clears_all(self):
         """_reset_rag_chat_local() should clear all states outside a request context."""
-        from abstracts_explorer.web_ui.app import _chat_sessions, _reset_rag_chat_local
+        from abstracts_explorer.web_ui.request_services import _chat_sessions, _reset_rag_chat_local
 
         _chat_sessions.clear()
         _chat_sessions["a"] = Mock()
@@ -2814,7 +2705,8 @@ class TestSessionScopedChatHistory:
 
     def test_reset_rag_chat_local_inside_request_context_clears_only_session(self):
         """_reset_rag_chat_local() inside a request context should only clear the current session."""
-        from abstracts_explorer.web_ui.app import app, _chat_sessions, _reset_rag_chat_local
+        from abstracts_explorer.web_ui.app import app
+        from abstracts_explorer.web_ui.request_services import _chat_sessions, _reset_rag_chat_local
 
         _chat_sessions.clear()
         _chat_sessions["session-x"] = Mock()
@@ -2875,9 +2767,22 @@ class TestClusteringEndpoint:
         # Note: JSON serialization converts int keys to strings
         cached_results = {
             "points": [{"id": "test", "x": 1.0, "y": 2.0, "cluster": 0}],
-            "statistics": {"n_clusters": 1, "total_papers": 1},
+            "statistics": {"n_clusters": 1, "total_papers": 1, "cluster_sizes": {0: 1}},
             "cluster_centers": {"0": {"x": 1.0, "y": 2.0}},
-            "hierarchy": {"method": "bertopic", "n_topics": 1, "tree": []},
+            "hierarchy": {
+                "method": "bertopic",
+                "n_topics": 1,
+                "tree": [
+                    {
+                        "id": 10,
+                        "topics": [0],
+                        "label": "Parent",
+                        "description": "Parent desc.",
+                        "distance": 0.1,
+                        "center": {"x": 1.0, "y": 2.0},
+                    }
+                ],
+            },
         }
 
         with app.test_client() as client:
@@ -2889,13 +2794,15 @@ class TestClusteringEndpoint:
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
-                        "/api/clusters/compute",
+                        "/api/clusters",
                         json={},
                     )
 
                     assert response.status_code == 200
                     data = response.get_json()
-                    assert data == cached_results
+                    assert data["points"] == cached_results["points"]
+                    assert data["cluster_centers"] == cached_results["cluster_centers"]
+                    assert data["hierarchy"]["levels"]
                     # Verify cache was queried with fixed parameters
                     mock_db.get_clustering_cache.assert_called_once()
                     call_kwargs = mock_db.get_clustering_cache.call_args[1]
@@ -2947,7 +2854,7 @@ class TestClusteringEndpoint:
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
-                        "/api/clusters/compute",
+                        "/api/clusters",
                         json={"hierarchy_levels": 1},
                     )
 
@@ -2977,7 +2884,7 @@ class TestClusteringEndpoint:
                     mock_db.get_clustering_cache.return_value = cached_results
                     mock_get_db.return_value = mock_db
 
-                    response = client.post("/api/clusters/compute", json={})
+                    response = client.post("/api/clusters", json={})
 
                     assert response.status_code == 409
                     assert "outdated" in response.get_json()["error"].lower()
@@ -3005,7 +2912,7 @@ class TestClusteringEndpoint:
                     mock_db.get_clustering_cache.return_value = cached_results
                     mock_get_db.return_value = mock_db
 
-                    response = client.post("/api/clusters/compute", json={})
+                    response = client.post("/api/clusters", json={})
 
                     assert response.status_code == 409
                     assert "backfill_cluster_centers_median" in response.get_json()["error"]
@@ -3023,7 +2930,7 @@ class TestClusteringEndpoint:
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
-                        "/api/clusters/compute",
+                        "/api/clusters",
                         json={"hierarchy_level_scale": "quadratic"},
                     )
 
@@ -3043,7 +2950,7 @@ class TestClusteringEndpoint:
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
-                        "/api/clusters/compute",
+                        "/api/clusters",
                         json={},
                     )
 
@@ -3058,9 +2965,22 @@ class TestClusteringEndpoint:
 
         cached_results = {
             "points": [],
-            "statistics": {"n_clusters": 0, "total_papers": 0},
+            "statistics": {"n_clusters": 0, "total_papers": 0, "cluster_sizes": {}},
             "cluster_centers": {},
-            "hierarchy": {"method": "bertopic", "n_topics": 0, "tree": []},
+            "hierarchy": {
+                "method": "bertopic",
+                "n_topics": 1,
+                "tree": [
+                    {
+                        "id": 10,
+                        "topics": [],
+                        "label": "Parent",
+                        "description": "",
+                        "distance": 0.1,
+                        "center": {"x": 0.0, "y": 0.0},
+                    }
+                ],
+            },
         }
 
         with app.test_client() as client:
@@ -3072,7 +2992,7 @@ class TestClusteringEndpoint:
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
-                        "/api/clusters/compute",
+                        "/api/clusters",
                         json={
                             "conferences": ["NeurIPS"],
                             "years": [2024],
@@ -3217,7 +3137,7 @@ class TestClusteringEndpoint:
 
                     assert response.status_code == 200
                     data = response.get_json()
-                    assert data["distance"] == 1.1  # New default value
+                    assert data["distance"] == 1.2  # New default value
                     assert data["query"] == "Test query"
 
     def test_search_custom_cluster_no_embeddings(self):
@@ -3303,7 +3223,7 @@ class TestDataDonationEndpoint:
 
         with app.test_client() as client:
             response = client.post(
-                "/api/donate-data", json={"paperPriorities": paper_priorities}, content_type="application/json"
+                "/api/donate-data", json={"paper_priorities": paper_priorities}, content_type="application/json"
             )
 
             assert response.status_code == 200
@@ -3333,7 +3253,7 @@ class TestDataDonationEndpoint:
 
     def test_donate_data_empty_priorities(self, client):
         """Test data donation with empty priorities."""
-        response = client.post("/api/donate-data", json={"paperPriorities": {}}, content_type="application/json")
+        response = client.post("/api/donate-data", json={"paper_priorities": {}}, content_type="application/json")
 
         assert response.status_code == 400
         data = response.get_json()
@@ -3356,14 +3276,14 @@ class TestDataDonationEndpoint:
 
         with app.test_client() as client:
             response = client.post(
-                "/api/donate-data", json={"paperPriorities": paper_priorities}, content_type="application/json"
+                "/api/donate-data", json={"paper_priorities": paper_priorities}, content_type="application/json"
             )
 
             # Should return 400 error for invalid format
             assert response.status_code == 400
             data = response.get_json()
             assert "error" in data
-            assert "Invalid data format" in data["error"]
+            assert "Invalid rating format" in data["error"]
 
     def test_donate_data_database_error(self, client):
         """Test data donation with database error."""
@@ -3378,7 +3298,7 @@ class TestDataDonationEndpoint:
 
                 response = client.post(
                     "/api/donate-data",
-                    json={"paperPriorities": {"test1": {"priority": 5, "searchTerm": "test"}}},
+                    json={"paper_priorities": {"test1": {"priority": 5, "searchTerm": "test"}}},
                     content_type="application/json",
                 )
 
@@ -3489,7 +3409,7 @@ class TestChatDonationEndpoint:
             assert response.status_code == 400
             data = response.get_json()
             assert "error" in data
-            assert "Invalid rating" in data["error"]
+            assert "rating must be" in data["error"]
 
     def test_donate_chat_empty_body(self, client):
         """Test chat donation with empty body."""
@@ -3508,7 +3428,7 @@ class TestValidationDataModel:
     def test_validation_data_creation(self, tmp_path):
         """Test creating a validation data entry."""
         from abstracts_explorer.db_models import ValidationData
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
         from sqlalchemy.orm import Session
 
         # Create test database
@@ -3925,7 +3845,7 @@ class TestTopicEvolutionEndpoint:
             with patch("abstracts_explorer.web_ui.app.json") as mock_json:
                 mock_json.loads.return_value = mock_result
                 with patch(
-                    "abstracts_explorer.mcp_server.get_topic_evolution",
+                    "abstracts_explorer.mcp.get_topic_evolution",
                     return_value='{"topic": "transformers"}',
                 ):
                     response = client.post(
@@ -3957,7 +3877,7 @@ class TestTopicEvolutionEndpoint:
             with patch("abstracts_explorer.web_ui.app.json") as mock_json:
                 mock_json.loads.side_effect = Exception("Parse error")
                 with patch(
-                    "abstracts_explorer.mcp_server.get_topic_evolution",
+                    "abstracts_explorer.mcp.get_topic_evolution",
                     return_value="{}",
                 ):
                     response = client.post(
@@ -4006,7 +3926,7 @@ class TestExportInterestingPapersPriorities:
             with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
                 with patch("abstracts_explorer.web_ui.app.export_papers_to_zip") as mock_export:
                     mock_db = Mock()
-                    mock_db.get_paper_by_uid.return_value = paper
+                    mock_db.get_papers_by_uids.return_value = [paper]
                     mock_get_db.return_value = mock_db
                     mock_export.return_value = io.BytesIO(b"zip-bytes")
 
@@ -4171,7 +4091,7 @@ class TestHttpCaching:
         with patch.object(web_services, "get_database", return_value=mock_db):
             with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
                 mock_config.return_value = Mock(embedding_model="test-model")
-                return client.post("/api/clusters/compute", json=payload or {}, headers=headers or {})
+                return client.post("/api/clusters", json=payload or {}, headers=headers or {})
 
     def test_large_json_response_is_gzipped_when_accepted(self, client):
         payload = self._cluster_payload()
@@ -4224,9 +4144,9 @@ class TestHttpCaching:
         assert second.data == b""
 
     def test_metadata_cache_endpoint_set_covers_all_targets(self):
-        from abstracts_explorer.web_ui.app import _METADATA_CACHE_ENDPOINTS
+        from abstracts_explorer.web_ui.constants import METADATA_CACHE_ENDPOINTS
 
-        assert set(_METADATA_CACHE_ENDPOINTS) == {
+        assert set(METADATA_CACHE_ENDPOINTS) == {
             "available-filters",
             "filters",
             "stats",
@@ -4247,3 +4167,274 @@ class TestHttpCaching:
             response = client.get("/api/paper/unknown")
 
         assert response.headers.get("Cache-Control") == "no-store"
+
+
+class TestPhase1CorrectnessRegressions:
+    """Regression tests for Phase 1 correctness fixes."""
+
+    def test_search_rejects_whitespace_only_query(self, client):
+        response = client.post("/api/search", json={"query": "   "})
+
+        assert response.status_code == 400
+        assert "error" in response.get_json()
+
+    def test_search_treats_string_false_as_false(self, client):
+        mock_db = Mock()
+        mock_db.search.return_value = []
+
+        with (
+            patch.object(web_services, "get_database", return_value=mock_db),
+            patch.object(web_services, "get_embeddings_manager") as mock_embeddings,
+        ):
+            response = client.post("/api/search", json={"query": "test", "use_embeddings": "false"})
+
+        assert response.status_code == 200
+        mock_embeddings.assert_not_called()
+
+    def test_chat_rejects_whitespace_only_message(self, client):
+        response = client.post("/api/chat", json={"message": "   "})
+
+        assert response.status_code == 400
+        assert "error" in response.get_json()
+
+    def test_chat_treats_string_false_reset_as_false(self):
+        from abstracts_explorer.web_ui.request_services import _reset_rag_chat_local
+
+        _reset_rag_chat_local()
+        with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
+            mock_config.return_value = Mock(max_context_papers=5)
+            with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
+                mock_get_db.return_value = Mock(get_conferences=Mock(return_value=[]))
+                with patch("abstracts_explorer.web_ui.app.services.chat_session") as mock_chat_session:
+                    mock_chat_session.return_value.__enter__.return_value.query_stream.return_value = iter([])
+                    with flask_app.test_client() as local_client:
+                        local_client.post("/api/chat", json={"message": "Hello", "reset": "false"})
+
+        assert mock_chat_session.call_args.kwargs["reset"] is False
+
+    def test_custom_cluster_search_rejects_whitespace_query(self, client):
+        response = client.post("/api/clusters/search", json={"query": "   "})
+
+        assert response.status_code == 400
+        assert "error" in response.get_json()
+
+    def test_topic_evolution_rejects_whitespace_keywords(self, client):
+        response = client.post("/api/topic-evolution", json={"topic_keywords": "   "})
+
+        assert response.status_code == 400
+        assert "error" in response.get_json()
+
+    def test_topic_evolution_tool_error_returns_error_status(self, client):
+        from abstracts_explorer.mcp.errors import ToolError
+
+        with patch(
+            "abstracts_explorer.mcp.get_topic_evolution",
+            side_effect=ToolError("backend unavailable"),
+        ):
+            response = client.post("/api/topic-evolution", json={"topic_keywords": "transformers"})
+
+        assert response.status_code >= 500
+        assert "backend unavailable" in response.get_json()["error"]
+
+    def test_compute_clusters_rejects_empty_tree_even_with_centers(self):
+        cached_results = {
+            "points": [],
+            "statistics": {"n_clusters": 0, "total_papers": 0},
+            "cluster_centers": {},
+            "hierarchy": {"method": "bertopic", "n_topics": 0, "tree": []},
+        }
+
+        with flask_app.test_client() as local_client:
+            with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
+                with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
+                    mock_config.return_value = Mock(embedding_model="test-model")
+                    mock_db = Mock()
+                    mock_db.get_clustering_cache.return_value = cached_results
+                    mock_get_db.return_value = mock_db
+
+                    response = local_client.post("/api/clusters", json={})
+
+        assert response.status_code == 409
+        assert "precomputed centers" in response.get_json()["error"]
+
+    def test_filter_cluster_results_ignores_malformed_cluster_ids(self):
+        import importlib
+
+        app_module = importlib.import_module("abstracts_explorer.web_ui.app")
+
+        cached = {
+            "points": [
+                {"id": "p1", "cluster": "not-an-int", "x": 0.0, "y": 0.0, "location": "Poster"},
+            ],
+            "statistics": {},
+            "hierarchy": {},
+        }
+
+        with patch.object(app_module, "build_cluster_centers_from_points", return_value={}):
+            result = app_module._filter_cluster_results_by_locations(cached, ["Poster"])
+
+        assert result["statistics"]["cluster_sizes"] == {}
+        assert result["statistics"]["n_clusters"] == 0
+
+    def test_export_uses_batch_fetch(self):
+        import io
+
+        paper = {"uid": "p1", "title": "Paper", "year": 2026, "conference": "ICLR"}
+
+        with flask_app.test_client() as local_client:
+            with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
+                with patch("abstracts_explorer.web_ui.app.export_papers_to_zip") as mock_export:
+                    mock_db = Mock()
+                    mock_db.get_papers_by_uids.return_value = [paper]
+                    mock_get_db.return_value = mock_db
+                    mock_export.return_value = io.BytesIO(b"zip-bytes")
+
+                    response = local_client.post(
+                        "/api/export/interesting-papers",
+                        json={"paper_ids": ["p1"], "priorities": {}},
+                    )
+
+        assert response.status_code == 200
+        mock_db.get_papers_by_uids.assert_called_once_with(["p1"])
+        mock_db.get_paper_by_uid.assert_not_called()
+
+    def test_export_database_error_returns_500(self):
+        with flask_app.test_client() as local_client:
+            with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
+                mock_db = Mock()
+                mock_db.get_papers_by_uids.side_effect = RuntimeError("Database connection lost")
+                mock_get_db.return_value = mock_db
+
+                response = local_client.post(
+                    "/api/export/interesting-papers",
+                    json={"paper_ids": ["p1"], "priorities": {}},
+                )
+
+        assert response.status_code == 500
+        assert "error" in response.get_json()
+
+
+class TestPhase2ApiContracts:
+    """Contract guarantees introduced by the Phase 2 web API redesign."""
+
+    def test_unknown_api_route_returns_json_error_with_code(self, client):
+        response = client.get("/api/does-not-exist")
+        assert response.status_code == 404
+        assert response.mimetype == "application/json"
+        data = response.get_json()
+        assert data["code"] == "not_found"
+        assert isinstance(data["error"], str)
+
+    def test_unknown_page_route_returns_html(self, client):
+        response = client.get("/this-page-does-not-exist")
+        assert response.status_code == 404
+        assert response.mimetype == "text/html"
+
+    def test_api_method_not_allowed_returns_json_with_code(self, client):
+        response = client.get("/api/chat")
+        assert response.status_code == 405
+        assert response.mimetype == "application/json"
+        assert response.get_json()["code"] == "method_not_allowed"
+
+    def test_search_validation_error_has_code(self, client):
+        response = client.post("/api/search", json={"query": "   "})
+        assert response.status_code == 400
+        assert response.get_json()["code"] == "bad_request"
+
+    def test_search_rejects_out_of_range_year(self, client):
+        response = client.post("/api/search", json={"query": "test", "years": [1800]})
+        assert response.status_code == 400
+        assert response.get_json()["code"] == "bad_request"
+
+    def test_clusters_read_route_accepts_get(self, client):
+        mock_db = Mock()
+        mock_db.get_clustering_cache.return_value = None
+        with patch.object(web_services, "get_database", return_value=mock_db):
+            with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
+                mock_config.return_value = Mock(embedding_model="test-model")
+                response = client.get("/api/clusters?conferences=NeurIPS&years=2025")
+
+        assert response.status_code == 404
+        assert response.get_json()["code"] == "not_found"
+        mock_db.get_clustering_cache.assert_called_once()
+
+    def test_stats_accepts_plural_locations(self, client):
+        mock_db = MagicMock()
+        mock_db.get_stats.return_value = {"total_papers": 1}
+        with patch.object(web_services, "get_database", return_value=mock_db):
+            response = client.get("/api/stats?conference=NeurIPS&year=2025&locations=Poster")
+
+        assert response.status_code == 200
+        assert mock_db.get_stats.call_args.kwargs["locations"] == ["Poster"]
+
+    def test_filters_accepts_plural_locations(self, client):
+        mock_db = MagicMock()
+        mock_db.get_sessions.return_value = []
+        with patch.object(web_services, "get_database", return_value=mock_db):
+            response = client.get("/api/filters?conference=NeurIPS&year=2025&locations=Poster")
+
+        assert response.status_code == 200
+        assert mock_db.get_sessions.call_args.kwargs["location"] == "Poster"
+
+    def test_donate_data_accepts_snake_case_paper_priorities(self, client):
+        response = client.post("/api/donate-data", json={"paper_priorities": {}})
+        assert response.status_code == 400
+        assert response.get_json()["code"] == "bad_request"
+
+    def test_donate_data_rejects_camel_case_paper_priorities(self, client):
+        response = client.post(
+            "/api/donate-data",
+            json={"paperPriorities": {"p1": {"priority": 5, "searchTerm": "x"}}},
+        )
+        assert response.status_code == 400
+
+    def test_filter_cluster_results_does_not_mutate_input(self):
+        import importlib
+
+        app_module = importlib.import_module("abstracts_explorer.web_ui.app")
+        cached = {
+            "points": [
+                {"id": "p1", "cluster": 0, "x": 0.0, "y": 0.0, "location": "Poster"},
+                {"id": "p2", "cluster": 0, "x": 1.0, "y": 1.0, "location": "Oral"},
+            ],
+            "statistics": {"total_papers": 2},
+            "cluster_centers": {"0": {"x": 0.5, "y": 0.5}},
+            "hierarchy": {"tree": []},
+        }
+        original = json.loads(json.dumps(cached))
+
+        with patch.object(app_module, "build_cluster_centers_from_points", return_value={}):
+            result = app_module._filter_cluster_results_by_locations(cached, ["Poster"])
+
+        assert cached == original
+        assert result["statistics"]["total_papers"] == 1
+        assert len(cached["points"]) == 2
+
+    @pytest.mark.parametrize(
+        "method,path,payload",
+        [
+            ("post", "/api/papers/batch", {"paper_ids": ["p1"]}),
+            ("post", "/api/export/interesting-papers", {"paper_ids": ["p1"], "priorities": {}}),
+            ("post", "/api/donate-data", {"paper_priorities": {"p1": {"priority": 5}}}),
+            ("post", "/api/donate-chat", {"rating": "up", "transcript": [{"role": "user", "text": "hi"}]}),
+            ("get", "/api/clusters", None),
+        ],
+    )
+    def test_expensive_endpoints_enforce_client_rate_limit(self, client, method, path, payload):
+        import importlib
+
+        app_module = importlib.import_module("abstracts_explorer.web_ui.app")
+
+        with patch.object(
+            app_module,
+            "enforce_client_rate_limit",
+            side_effect=app_module.ApiError("Rate limit exceeded", 429),
+        ) as mock_limit:
+            if method == "get":
+                response = client.get(path)
+            else:
+                response = client.post(path, json=payload)
+
+        assert mock_limit.called
+        assert response.status_code == 429
+        assert response.get_json()["code"] == "rate_limited"

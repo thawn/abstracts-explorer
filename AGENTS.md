@@ -17,6 +17,15 @@ Guidance for AI coding agents working on **abstracts-explorer** (Python package 
 - NumPy-style docstrings on all public functions/classes/methods.
 - No comments unless asked.
 
+## Constants
+
+- Reusable package constants live in the nearest `constants.py`; root
+  `constants.py` is only for cross-package primitives.
+- Use `UPPER_SNAKE_CASE`; `_UPPER_SNAKE_CASE` is module-private and must not
+  be imported across modules. Do not create `_X = X` aliases.
+- See [the constants conventions](docs/contributing.md#constants) for naming,
+  unit suffixes, and what stays module-local.
+
 ## Test Driven Development
 
 - Write a failing test first, then implement the feature/bugfix, then run tests to verify.
@@ -48,6 +57,7 @@ them with `--no-verify` unless explicitly asked.
   - `rag/`: agent, tool wrappers, conversation, extraction.
   - `evaluation/`: prompts, formatting, generator, runner.
   - `interesting_papers/`: loading, summary, recommendations.
+  - `keywords/`: keyword extraction, aggregation, and generation.
   - `export/`: markdown/ZIP export (`export_utils.py` is a facade).
   - `utils/`: shared time/json/url/conference/paper-presentation helpers.
   - Top-level: `config.py`, `db_models.py`, `paper_utils.py`, `registry.py`, `rate_limiter.py`, `metadata_cache.py`, `llm_utils.py`, `web_ui/` (Flask + `request_services.py` + TypeScript modules bundled with esbuild).

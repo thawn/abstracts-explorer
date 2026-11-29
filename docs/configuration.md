@@ -67,6 +67,7 @@ nano .env
   - Default: `abstracts.db`
 
 The configuration automatically detects the database type based on the format:
+
 - URLs starting with `postgresql://`, `sqlite://`, or other database schemes are treated as database URLs
 - Other values are treated as SQLite file paths (relative to DATA_DIR unless absolute)
 
@@ -167,6 +168,7 @@ For container deployments, see [Docker: Create PostgreSQL search indexes](docker
   - Default: `chroma_db`
 
 The configuration automatically detects the type based on the format:
+
 - URLs starting with `http://` or `https://` are treated as remote ChromaDB services
 - Other values are treated as local file paths (relative to DATA_DIR unless absolute)
 

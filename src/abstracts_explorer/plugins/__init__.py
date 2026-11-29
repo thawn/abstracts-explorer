@@ -46,18 +46,41 @@ from abstracts_explorer.plugin import (
     validate_lightweight_papers,
 )
 
-# Import actual plugin implementations
-from abstracts_explorer.plugins.aaai_downloader import AAAIDownloaderPlugin
-from abstracts_explorer.plugins.aistats_downloader import AISTATSDownloaderPlugin
-from abstracts_explorer.plugins.agu_downloader import AGUDownloaderPlugin
-from abstracts_explorer.plugins.chi_downloader import CHIDownloaderPlugin
-from abstracts_explorer.plugins.haicon_downloader import HAICONDownloaderPlugin
-from abstracts_explorer.plugins.iclr_downloader import ICLRDownloaderPlugin
-from abstracts_explorer.plugins.icml_downloader import ICMLDownloaderPlugin
-from abstracts_explorer.plugins.igarss_downloader import IGARSSDownloaderPlugin
-from abstracts_explorer.plugins.ieeevis_downloader import IEEEVISDownloaderPlugin
-from abstracts_explorer.plugins.ml4ps_downloader import ML4PSDownloaderPlugin
-from abstracts_explorer.plugins.neurips_downloader import NeurIPSDownloaderPlugin
+
+import importlib
+from typing import Any
+
+_PLUGIN_CLASS_MODULES = {
+    "AAAIDownloaderPlugin": "abstracts_explorer.plugins.aaai_downloader",
+    "AISTATSDownloaderPlugin": "abstracts_explorer.plugins.aistats_downloader",
+    "AGUDownloaderPlugin": "abstracts_explorer.plugins.agu_downloader",
+    "CHIDownloaderPlugin": "abstracts_explorer.plugins.chi_downloader",
+    "HAICONDownloaderPlugin": "abstracts_explorer.plugins.haicon_downloader",
+    "ICLRDownloaderPlugin": "abstracts_explorer.plugins.iclr_downloader",
+    "ICMLDownloaderPlugin": "abstracts_explorer.plugins.icml_downloader",
+    "IGARSSDownloaderPlugin": "abstracts_explorer.plugins.igarss_downloader",
+    "IEEEVISDownloaderPlugin": "abstracts_explorer.plugins.ieeevis_downloader",
+    "ML4PSDownloaderPlugin": "abstracts_explorer.plugins.ml4ps_downloader",
+    "NeurIPSDownloaderPlugin": "abstracts_explorer.plugins.neurips_downloader",
+}
+
+
+def load_plugins() -> None:
+    """Import built-in plugin modules once, registering them lazily."""
+    for module_path in sorted(set(_PLUGIN_CLASS_MODULES.values())):
+        importlib.import_module(module_path)
+
+
+def __getattr__(name: str) -> Any:
+    """Lazily import a built-in plugin class on first access."""
+    module_path = _PLUGIN_CLASS_MODULES.get(name)
+    if module_path is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module = importlib.import_module(module_path)
+    value = getattr(module, name)
+    globals()[name] = value
+    return value
+
 
 __all__ = [
     # Plugin base classes

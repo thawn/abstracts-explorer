@@ -8,7 +8,7 @@ rendering datetimes in CLI/API output.
 from datetime import datetime, timezone
 from typing import Optional
 
-DEFAULT_TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M"
+from abstracts_explorer.utils.constants import DEFAULT_TIMESTAMP_FORMAT
 
 
 def utcnow() -> datetime:

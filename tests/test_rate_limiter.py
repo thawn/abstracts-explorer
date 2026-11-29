@@ -423,7 +423,10 @@ class TestRateLimitedTransport:
         set_global_rate_limiter(limiter)
         before = limiter._tokens
 
-        transport = RateLimitedTransport(httpx2.AsyncHTTPTransport(), requests_per_minute=60)
+        async def handler(request):
+            return httpx2.Response(200, json={"ok": True})
+
+        transport = RateLimitedTransport(httpx2.MockTransport(handler), requests_per_minute=60)
 
         async def send():
             request = httpx2.Request("GET", "http://example.com")

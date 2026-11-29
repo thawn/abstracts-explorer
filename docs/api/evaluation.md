@@ -13,14 +13,14 @@ an LLM-as-judge approach.
 ## Quick Start
 
 ```python
-from abstracts_explorer.evaluation import Evaluator
+from abstracts_explorer.evaluation import EvaluationManager
 from abstracts_explorer.embeddings import EmbeddingsManager
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 
 em = EmbeddingsManager()
 db = DatabaseManager()
 
-evaluator = Evaluator(em, db)
+evaluator = EvaluationManager(em, db)
 
 # Generate Q/A pairs using the LLM
 pairs = evaluator.generate_qa_pairs(n_pairs_per_tool=2)

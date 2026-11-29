@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import httpx2
 import pytest
 
-from abstracts_explorer.rag.guard import DEFAULT_REFUSAL_MESSAGE, InputGuard
+from abstracts_explorer.rag.constants import DEFAULT_REFUSAL_MESSAGE
+from abstracts_explorer.rag.guard import InputGuard
 
 
 def _config(**overrides):

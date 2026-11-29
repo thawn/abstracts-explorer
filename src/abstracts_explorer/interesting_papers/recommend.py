@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 from abstracts_explorer.interesting_papers.constants import DEFAULT_RECOMMENDATION_LIMIT
 from abstracts_explorer.interesting_papers.loading import (
@@ -19,7 +19,7 @@ from abstracts_explorer.interesting_papers.loading import (
     load_interesting_papers,
 )
 from abstracts_explorer.interesting_papers.summary import _paper_record
-from abstracts_explorer.paper_utils import extract_top_keywords, top_keywords_from_papers
+from abstracts_explorer.keywords import extract_top_keywords, top_keywords_from_papers
 
 logger = logging.getLogger(__name__)
 

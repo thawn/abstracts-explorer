@@ -10,7 +10,7 @@ from typing import Any, Optional
 
 
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 
 
 from abstracts_explorer.cli._common import (

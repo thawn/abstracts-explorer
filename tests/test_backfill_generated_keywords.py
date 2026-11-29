@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.plugin import LightweightPaper
 from tests.conftest import set_test_db
 from tests.helpers import raw_query

@@ -1,8 +1,8 @@
 """
 Paper export helpers (Markdown and ZIP).
 
-The public API is re-exported here; ``abstracts_explorer.export_utils`` remains
-as an import-compatibility facade.
+The public API is re-exported here; ``abstracts_explorer.export`` is the
+canonical import path.
 """
 
 from abstracts_explorer.export.markdown import (

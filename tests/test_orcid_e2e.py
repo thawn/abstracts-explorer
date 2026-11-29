@@ -11,7 +11,7 @@ import json
 import pytest
 
 from abstracts_explorer import orcid
-from abstracts_explorer.mcp_server import suggest_search_terms_from_orcid as mcp_suggest_search_terms
+from abstracts_explorer.mcp import suggest_search_terms_from_orcid as mcp_suggest_search_terms
 from abstracts_explorer.orcid import fetch_orcid_record, suggest_search_terms_from_orcid
 from tests.helpers import (
     ORCID_FIXTURE_ID,

@@ -170,6 +170,35 @@ See the [Docker Guide](docker.md) for more details.
 - Maximum line length: 88 characters (Black default)
 - Use type hints where appropriate
 
+### Constants
+
+Place reusable constants in the nearest `constants.py` module:
+
+- Package-specific values live in `<package>/constants.py`.
+- The root `constants.py` is only for genuinely cross-package primitives.
+- Top-level modules without a package own their public constants.
+
+Use `UPPER_SNAKE_CASE` for module-level constants. A leading underscore means
+the constant is module-private:
+
+- Do not create `_X = X` aliases.
+- Do not import underscore-prefixed constants from another module.
+- Use `DEFAULT_`, `MAX_`, and `MIN_` prefixes and unit suffixes such as
+  `_SECONDS`, `_BYTES`, and `_RATIO` where applicable.
+- Add domain prefixes only when needed to disambiguate names in a shared or
+  multi-domain constants module.
+
+Keep implementation details local to their module: compiled regexes, locks,
+mutable state, prompts, and one-module data tables are not configuration
+constants.
+
+```python
+MAX_QUERY_LENGTH = 2000
+PROFILING_SKIP_PATHS = frozenset({"/health"})
+
+_HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")  # module-local
+```
+
 ### Example Function
 
 ```python
@@ -246,8 +275,9 @@ uv run pytest tests/test_stress.py -m stress --server-url http://localhost:5000 
 uv run pytest -m ""
 ```
 
-**Note about slow tests:** Tests requiring LM Studio are marked as `slow` and skipped by default. This allows for faster development cycles. To run slow tests, you need:
-- LM Studio running at the configured URL (default: http://localhost:1234)
+**Note about slow tests:** Tests requiring LM Studio are marked as `slow` and skipped by default. This allows for faster development cycles. The live full-pipeline test is additionally marked `staging` and runs only against a loopback staging URL. To run slow tests, you need:
+
+- LM Studio running at the configured URL (default: <http://localhost:1234>)
 - A chat model loaded in LM Studio
 - Use `pytest -m slow` to run only slow tests
 
@@ -286,15 +316,18 @@ List local model identifiers with `curl http://localhost:1234/v1/models`.
 **One test file per module**: Each source module should have exactly one corresponding test file. This makes tests easy to find and maintain.
 
 Examples:
-- `src/abstracts_explorer/database.py` → `tests/test_database.py`
+
+- `src/abstracts_explorer/db/` → `tests/test_database.py`
 - `src/abstracts_explorer/plugin.py` → `tests/test_plugin.py`
 - `src/abstracts_explorer/web_ui/app.py` → `tests/test_web_ui.py`
 
 **Shared test code**:
+
 - `tests/conftest.py` - Shared pytest fixtures
 - `tests/helpers.py` - Shared helper functions
 
 **Exception for test types**: Different test types may have separate files:
+
 - `test_integration.py` - Cross-module integration tests
 - `test_web_integration.py` - Web UI integration tests
 - `test_web_e2e.py` - End-to-end browser tests
@@ -314,7 +347,7 @@ Examples:
 import pytest
 
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.plugin import LightweightPaper
 
 @pytest.fixture
@@ -384,10 +417,12 @@ npm test -- --verbose
 #### JavaScript Test Coverage
 
 Current JavaScript test coverage (excluding vendor files):
+
 - **Overall**: ~86% line coverage
 - **Target**: >90% coverage for all modules
 
 Coverage by module:
+
 - **Utility modules**: 100% coverage (api-utils, cluster-utils, constants, dom-utils, sort-utils)
 - **Core modules**: 70-100% coverage (state, search, chat, tabs, clustering, filters)
 - **Integration modules**: Tested via end-to-end browser tests
@@ -424,10 +459,10 @@ describe('My Module', () => {
         document.body.innerHTML = `
             <div id="test-element"></div>
         `;
-        
+
         // Mock fetch
         global.fetch = jest.fn();
-        
+
         // Reset mocks
         jest.clearAllMocks();
     });
@@ -435,10 +470,10 @@ describe('My Module', () => {
     test('should perform expected behavior', () => {
         // Arrange
         const input = 'test input';
-        
+
         // Act
         const result = myFunction(input);
-        
+
         // Assert
         expect(result).toBe('expected output');
     });
@@ -463,27 +498,29 @@ describe('My Module', () => {
    - Verify DOM changes and state updates
 
 4. **Async testing:**
+
    ```javascript
    test('should load data', async () => {
        global.fetch.mockResolvedValueOnce({
            json: async () => ({ data: 'test' })
        });
-       
+
        await loadData();
-       
+
        expect(fetch).toHaveBeenCalled();
    });
    ```
 
 5. **Event handling:**
+
    ```javascript
    test('should handle click event', () => {
        const button = document.getElementById('my-button');
        const mockHandler = jest.fn();
-       
+
        button.addEventListener('click', mockHandler);
        button.click();
-       
+
        expect(mockHandler).toHaveBeenCalled();
    });
    ```
@@ -500,7 +537,7 @@ describe('Search Module', () => {
             <input id="search-input" value="transformers" />
             <div id="search-results"></div>
         `;
-        
+
         global.fetch = jest.fn();
         jest.clearAllMocks();
     });
@@ -521,7 +558,7 @@ describe('Search Module', () => {
             expect.stringContaining('/api/search'),
             expect.any(Object)
         );
-        
+
         const results = document.getElementById('search-results');
         expect(results.innerHTML).toContain('Test Paper');
     });
@@ -538,6 +575,7 @@ open coverage/index.html
 ```
 
 The report shows:
+
 - Line-by-line coverage highlighting
 - Branch coverage details
 - Function coverage
@@ -674,11 +712,13 @@ Abstracts Explorer supports both SQLite and PostgreSQL backends through SQLAlche
 ### Architecture
 
 **Core Components:**
+
 - `db_models.py` - SQLAlchemy ORM models (Paper, EmbeddingsMetadata)
-- `database.py` - DatabaseManager with SQLAlchemy session management
+- `db/` - DatabaseManager mixins with SQLAlchemy session management
 - `config.py` - Database URL configuration
 
 **Configuration:**
+
 ```bash
 # SQLite (default)
 PAPER_DB=data/abstracts.db
@@ -690,8 +730,9 @@ PAPER_DB=postgresql://user:pass@localhost/abstracts
 ### Working with Databases
 
 **Using DatabaseManager:**
+
 ```python
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 
 # SQLite (legacy)
 db = DatabaseManager(db_path="abstracts.db")
@@ -705,12 +746,14 @@ with db:
 ```
 
 **Adding Database Fields:**
+
 1. Update ORM model in `db_models.py`
 2. Create migration if needed (manual for now)
 3. Update `DatabaseManager` methods if necessary
 4. Add tests for new fields
 
 **Testing Different Backends:**
+
 ```bash
 # SQLite tests (always run)
 uv run pytest tests/test_database.py
@@ -721,6 +764,7 @@ uv run pytest tests/test_multi_database.py
 ```
 
 **Best Practices:**
+
 - Use SQLAlchemy ORM for new queries
 - Maintain backward compatibility with existing API
 - Test with both SQLite and PostgreSQL when possible
@@ -780,17 +824,19 @@ python -c "import pstats; p = pstats.Stats('profile.stats'); p.sort_stats('cumul
 The web UI uses a production-ready WSGI server (Waitress) by default to avoid security risks associated with Flask's development server.
 
 **Key Points:**
+
 - **Production mode (default)**: Uses Waitress WSGI server (secure)
 - **Development mode**: Use `--dev` flag to enable Flask development server for easier debugging
 - **Debug mode**: Use `-vv` (double verbose) to enable Flask debug mode, which works with either server
 - Debug mode should only be used during development, never in production
 
 **Example:**
+
 ```bash
 # Production (secure, default)
 abstracts-explorer serve web
 
-# Development with debug mode  
+# Development with debug mode
 abstracts-explorer serve web --dev -vv
 
 # Production with debug logging (still secure)

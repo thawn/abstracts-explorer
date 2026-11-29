@@ -68,7 +68,7 @@ def search_papers(
         collection_name = collection_name or config.collection_name
 
         with resources._get_mcp_resources(collection_name) as (em, db):
-            assert em is not None
+            em = resources._require_embeddings(em)
 
             search_desc = f"papers from {years}" if years else "papers"
             logger.info(f"Searching for {search_desc} about: {topic_keywords}")
@@ -105,7 +105,7 @@ def search_papers(
         raise
     except Exception as e:
         logger.exception("Failed to search papers: %s", e)
-        raise ToolError("Paper search failed; check server logs for details.") from e
+        raise ToolError.from_exception(e, "Paper search failed") from e
 
 
 @mcp.tool()
@@ -180,7 +180,7 @@ def get_paper_details(
                     if year is not None:
                         title_filters.append({"year": year})
                     combined = title_filters[0] if len(title_filters) == 1 else {"$and": title_filters}
-                    result_papers = db.get_paper(combined, limit=limit)
+                    result_papers = db.find_papers(combined, limit=limit)
 
                 # 3. Broad keyword search only when no title match was found.
                 if not result_papers:

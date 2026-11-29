@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy import inspect, text
 
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.keywords.generation import generate_keywords_for_scope
 
 

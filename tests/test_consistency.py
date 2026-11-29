@@ -303,7 +303,7 @@ class TestCacheIntegrity:
             ]
         )
         connected_db.set_embedding_model("test-model")
-        uids = [paper["uid"] for paper in connected_db.get_paper()]
+        uids = [paper["uid"] for paper in connected_db.find_papers()]
         doc = hash_text("Shared abstract\n\nSame abstract")
         em = FakeEmbeddingsManager({uid: doc for uid in uids})
         connected_db.clear_clustering_cache()

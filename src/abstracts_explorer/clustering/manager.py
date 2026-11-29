@@ -22,7 +22,7 @@ from abstracts_explorer.clustering.hierarchy_levels import level_parent_descript
 from abstracts_explorer.clustering.labels import split_label_description
 from abstracts_explorer.clustering.loading import LoadingMixin
 from abstracts_explorer.clustering.results import build_clustering_results, export_results_to_json
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 
 logger = logging.getLogger(__name__)

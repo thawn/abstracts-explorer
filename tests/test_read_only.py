@@ -5,7 +5,7 @@ import argparse
 import pytest
 
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseError, DatabaseManager, ReadOnlyError
+from abstracts_explorer.db import DatabaseError, DatabaseManager, ReadOnlyError
 from abstracts_explorer.embeddings import EmbeddingsError, EmbeddingsManager
 from abstracts_explorer.embeddings import locking
 from abstracts_explorer.plugin import LightweightPaper

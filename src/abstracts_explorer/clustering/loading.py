@@ -8,7 +8,8 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 
 from abstracts_explorer.clustering.errors import ClusteringError
-from abstracts_explorer.embeddings.batching import EMBEDDING_FETCH_BATCH_SIZE, iter_batches
+from abstracts_explorer.embeddings.batching import iter_batches
+from abstracts_explorer.embeddings.constants import EMBEDDING_FETCH_BATCH_SIZE
 from abstracts_explorer.profiling import profile_span
 
 logger = logging.getLogger(__name__)

@@ -9,6 +9,7 @@ import queue
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
@@ -31,6 +32,7 @@ from pydantic_ai.run import AgentRunResultEvent
 from abstracts_explorer.config import get_config
 from abstracts_explorer.rate_limiter import CooldownAwareTransport, RateLimitedTransport
 from abstracts_explorer.rag.citations import PaperCitationRegistry
+from abstracts_explorer.rag.constants import SLOW_QUERY_WARNING_SECONDS
 from abstracts_explorer.rag.guard import GuardDecision, InputGuard
 from abstracts_explorer.rag.tool_context import RAGToolContext
 from abstracts_explorer.rag.errors import RAGError
@@ -50,9 +52,65 @@ from abstracts_explorer.profiling import instrument_async_transport, profile_spa
 from abstracts_explorer.utils.http_utils import build_llm_timeout
 from abstracts_explorer.utils.time_utils import format_timestamp
 
-logger = logging.getLogger(__name__)
 
-_SLOW_QUERY_WARNING_SECONDS = 120.0
+@dataclass
+class RAGQueryOptions:
+    """
+    Options for :meth:`RAGManager.query` and :meth:`RAGManager.query_stream`.
+
+    Parameters
+    ----------
+    limit : int, optional
+        Number of papers to retrieve for context.
+    system_prompt : str, optional
+        Custom system prompt for the model.
+    conferences : list of str, optional
+        Default conferences for MCP clustering tools and prompt context.
+    years : list of int, optional
+        Default years for MCP clustering tools and prompt context.
+    sessions : list of str, optional
+        Default paper sessions for search tools.
+    available_conferences : list of str, optional
+        Conference names available in the system.
+    paper_priorities : dict, optional
+        Paper ratings supplied by the web UI for interesting-paper tools.
+    """
+
+    limit: Optional[int] = None
+    system_prompt: Optional[str] = None
+    conferences: Optional[List[str]] = None
+    years: Optional[List[int]] = None
+    sessions: Optional[List[str]] = None
+    available_conferences: Optional[List[str]] = None
+    paper_priorities: Optional[Dict[str, Any]] = None
+
+
+def _coerce_query_options(
+    options: Optional[RAGQueryOptions],
+    values: Dict[str, Any],
+) -> RAGQueryOptions:
+    if options is None:
+        base = RAGQueryOptions()
+    elif isinstance(options, RAGQueryOptions):
+        base = options
+    else:
+        raise TypeError("options must be a RAGQueryOptions instance")
+    allowed = {
+        "limit",
+        "system_prompt",
+        "conferences",
+        "years",
+        "sessions",
+        "available_conferences",
+        "paper_priorities",
+    }
+    unknown = set(values) - allowed
+    if unknown:
+        raise TypeError(f"Unexpected keyword arguments: {', '.join(sorted(unknown))}")
+    return replace(base, **values)
+
+
+logger = logging.getLogger(__name__)
 
 _TOOL_EXECUTOR_LOCK = threading.Lock()
 _TOOL_EXECUTOR: Optional[ThreadPoolExecutor] = None
@@ -97,7 +155,7 @@ def shutdown_tool_executor(wait: bool = True) -> None:
     """
     Shut down the shared RAG tool executor.
 
-    A subsequent ``RAGChat`` creates a fresh executor on demand.
+    A subsequent ``RAGManager`` creates a fresh executor on demand.
 
     Parameters
     ----------
@@ -141,11 +199,11 @@ class AgentMixin:
         enable_mcp_tools: bool = True,
         message_history: Optional[List[Any]] = None,
         citation_registry: Optional[PaperCitationRegistry] = None,
-    ):
+    ) -> None:
         if embeddings_manager is None:
             raise RAGError("embeddings_manager is required.")
         if database is None:
-            raise RAGError("database is required. RAGChat cannot operate without database access.")
+            raise RAGError("database is required. RAGManager cannot operate without database access.")
 
         config = get_config()
         self.embeddings_manager = embeddings_manager
@@ -333,13 +391,8 @@ class AgentMixin:
     def query(
         self,
         question: str,
-        limit: Optional[int] = None,
-        system_prompt: Optional[str] = None,
-        conferences: Optional[List[str]] = None,
-        years: Optional[List[int]] = None,
-        sessions: Optional[List[str]] = None,
-        available_conferences: Optional[List[str]] = None,
-        paper_priorities: Optional[Dict[str, Any]] = None,
+        options: Optional[RAGQueryOptions] = None,
+        **option_kwargs: Any,
     ) -> Dict[str, Any]:
         """
         Query the RAG system with a question.
@@ -348,34 +401,9 @@ class AgentMixin:
         ----------
         question : str
             User's question.
-        limit : int, optional
-            Number of papers to retrieve for context.
-        system_prompt : str, optional
-            Custom system prompt for the model (overrides default instructions including
-            conference context).
-        conferences : list of str, optional
-            Default conferences for MCP clustering tools.  Typically set from
-            the web UI conference selector so that clustering tools use cached
-            results for the selected conference.  Also included in the system prompt
-            so the LLM knows the current conference context.
-        years : list of int, optional
-            Default years for MCP clustering tools.  Typically set from the
-            web UI year selector.  Also included in the system prompt so the LLM
-            knows the current year context.  These defaults are scoped to the
-            selected conferences and are dropped for a different conference.
-        sessions : list of str, optional
-            Default paper sessions for search tools.  Typically set from the
-            web UI session selector.  Applied automatically to ``search_papers``
-            results for the selected conference/year; the LLM cannot override
-            this constraint, and it is dropped for a different conference or
-            year.
-        available_conferences : list of str, optional
-            All conference names available in the system (from registered plugins).
-            Included in the system prompt so the LLM can inform the user about
-            which conferences can be queried.
-        paper_priorities : dict, optional
-            Paper ratings from the web UI (``localStorage.paperPriorities``).
-            Used by the interesting-paper summary and recommendation tools.
+        options : RAGQueryOptions, optional
+            Typed query options.  Legacy option keyword arguments are also
+            accepted for convenience.
 
         Returns
         -------
@@ -397,50 +425,23 @@ class AgentMixin:
         >>> print(response["response"])
         >>> print(f"Based on {len(response['papers'])} papers")
         """
+        opts = _coerce_query_options(options, dict(option_kwargs))
         started = time.monotonic()
         try:
             with self._query_lock:
-                return self._query(
-                    question,
-                    limit,
-                    system_prompt,
-                    conferences,
-                    years,
-                    sessions,
-                    available_conferences,
-                    paper_priorities,
-                )
+                return self._query(question, opts)
         finally:
             elapsed = time.monotonic() - started
-            if elapsed > _SLOW_QUERY_WARNING_SECONDS:
+            if elapsed > SLOW_QUERY_WARNING_SECONDS:
                 logger.warning(
                     "RAG query took %.1fs (slow-query warning threshold %.0fs)",
                     elapsed,
-                    _SLOW_QUERY_WARNING_SECONDS,
+                    SLOW_QUERY_WARNING_SECONDS,
                 )
 
-    def _query(
-        self,
-        question: str,
-        limit: Optional[int],
-        system_prompt: Optional[str],
-        conferences: Optional[List[str]],
-        years: Optional[List[int]],
-        sessions: Optional[List[str]],
-        available_conferences: Optional[List[str]],
-        paper_priorities: Optional[Dict[str, Any]],
-    ) -> Dict[str, Any]:
+    def _query(self, question: str, options: RAGQueryOptions) -> Dict[str, Any]:
         try:
-            guard_decision, deps, run_kwargs, blocked = self._prepare_query(
-                question,
-                limit,
-                system_prompt,
-                conferences,
-                years,
-                sessions,
-                available_conferences,
-                paper_priorities,
-            )
+            guard_decision, deps, run_kwargs, blocked = self._prepare_query(question, options)
             if blocked is not None:
                 return blocked
             assert deps is not None
@@ -458,13 +459,8 @@ class AgentMixin:
     def query_stream(
         self,
         question: str,
-        limit: Optional[int] = None,
-        system_prompt: Optional[str] = None,
-        conferences: Optional[List[str]] = None,
-        years: Optional[List[int]] = None,
-        sessions: Optional[List[str]] = None,
-        available_conferences: Optional[List[str]] = None,
-        paper_priorities: Optional[Dict[str, Any]] = None,
+        options: Optional[RAGQueryOptions] = None,
+        **option_kwargs: Any,
     ) -> Iterator[Dict[str, Any]]:
         """
         Stream a RAG query as structured events.
@@ -483,38 +479,24 @@ class AgentMixin:
         dict
             Event payloads for SSE encoding.
         """
+        opts = _coerce_query_options(options, dict(option_kwargs))
         started = time.monotonic()
         try:
             with self._query_lock:
-                yield from self._query_stream(
-                    question,
-                    limit,
-                    system_prompt,
-                    conferences,
-                    years,
-                    sessions,
-                    available_conferences,
-                    paper_priorities,
-                )
+                yield from self._query_stream(question, opts)
         finally:
             elapsed = time.monotonic() - started
-            if elapsed > _SLOW_QUERY_WARNING_SECONDS:
+            if elapsed > SLOW_QUERY_WARNING_SECONDS:
                 logger.warning(
                     "RAG streaming query took %.1fs (slow-query warning threshold %.0fs)",
                     elapsed,
-                    _SLOW_QUERY_WARNING_SECONDS,
+                    SLOW_QUERY_WARNING_SECONDS,
                 )
 
     def _prepare_query(
         self,
         question: str,
-        limit: Optional[int],
-        system_prompt: Optional[str],
-        conferences: Optional[List[str]],
-        years: Optional[List[int]],
-        sessions: Optional[List[str]],
-        available_conferences: Optional[List[str]],
-        paper_priorities: Optional[Dict[str, Any]],
+        options: RAGQueryOptions,
     ) -> Tuple[GuardDecision, Optional[RAGToolContext], Dict[str, Any], Optional[Dict[str, Any]]]:
         guard_decision = self._safe_guard_check(question)
         if guard_decision.blocked:
@@ -530,15 +512,14 @@ class AgentMixin:
             )
             return guard_decision, None, {}, self._blocked_query_result(guard_decision)
 
-        if limit is None:
-            limit = self.max_context_papers
+        limit = options.limit if options.limit is not None else self.max_context_papers
 
         deps = RAGToolContext(
-            conferences=conferences or [],
-            years=years or [],
-            sessions=sessions or [],
+            conferences=options.conferences or [],
+            years=options.years or [],
+            sessions=options.sessions or [],
             limit=limit,
-            paper_priorities=paper_priorities or {},
+            paper_priorities=options.paper_priorities or {},
             citations=self._citations,
         )
 
@@ -552,13 +533,13 @@ class AgentMixin:
             max_retries=max(0, int(config.llm_max_attempts) - 1),
         )
 
-        if system_prompt is not None:
-            instructions = system_prompt
+        if options.system_prompt is not None:
+            instructions = options.system_prompt
         else:
             instructions = self._build_instructions(
-                conferences=conferences,
-                years=years,
-                available_conferences=available_conferences,
+                conferences=options.conferences,
+                years=options.years,
+                available_conferences=options.available_conferences,
             )
 
         run_kwargs: Dict[str, Any] = {
@@ -616,28 +597,9 @@ class AgentMixin:
             "metadata": metadata,
         }
 
-    def _query_stream(
-        self,
-        question: str,
-        limit: Optional[int],
-        system_prompt: Optional[str],
-        conferences: Optional[List[str]],
-        years: Optional[List[int]],
-        sessions: Optional[List[str]],
-        available_conferences: Optional[List[str]],
-        paper_priorities: Optional[Dict[str, Any]],
-    ) -> Iterator[Dict[str, Any]]:
+    def _query_stream(self, question: str, options: RAGQueryOptions) -> Iterator[Dict[str, Any]]:
         try:
-            guard_decision, deps, run_kwargs, blocked = self._prepare_query(
-                question,
-                limit,
-                system_prompt,
-                conferences,
-                years,
-                sessions,
-                available_conferences,
-                paper_priorities,
-            )
+            guard_decision, deps, run_kwargs, blocked = self._prepare_query(question, options)
             if blocked is not None:
                 yield {"event": "final", **blocked}
                 return

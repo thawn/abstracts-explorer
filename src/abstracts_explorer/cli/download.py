@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.db.search_indexes import ensure_pg_search_indexes
 from abstracts_explorer.keywords.generation import generate_keywords_for_scope
 from abstracts_explorer.plugins import (
@@ -207,8 +207,8 @@ def download_command(
 
                 with DatabaseManager() as db:
                     db.create_tables()
-                    count = db.add_papers(papers)
-                    print(f"✅ Loaded {count:,} papers into database")
+                    inserted = db.add_papers(papers)
+                    print(f"✅ Loaded {len(inserted):,} papers into database")
                     if papers:
                         unit_conference = papers[0].conference or plugin.plugin_name
                         try:

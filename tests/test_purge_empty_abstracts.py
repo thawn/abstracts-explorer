@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from abstracts_explorer.database import DatabaseError, DatabaseManager
+from abstracts_explorer.db import DatabaseError, DatabaseManager
 from abstracts_explorer.db_models import Paper
 from abstracts_explorer.plugin import LightweightPaper
 from tests.conftest import set_test_db

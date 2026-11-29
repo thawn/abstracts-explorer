@@ -16,7 +16,7 @@ import sys
 import os
 from pathlib import Path
 from playwright.sync_api import Page, TimeoutError, expect
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.mcp import close_mcp_resources
 from abstracts_explorer.rag import shutdown_tool_executor
 from tests.helpers import (
@@ -281,6 +281,42 @@ def _prepopulate_clustering_cache(test_database, em, collection_name):
     labels = {index: f"Topic {index}" for index in topics}
     keywords = {index: [f"keyword{index}"] for index in topics}
 
+    flat_topics = [int(topic) for topic in topics if int(topic) >= 0]
+    hierarchy_rows: list[dict] = []
+    parent_labels: dict[int, str] = {}
+    if flat_topics:
+        cumulative = [flat_topics[0]]
+        next_parent_id = max(flat_topics) + 1
+        if len(flat_topics) == 1:
+            hierarchy_rows.append(
+                {
+                    "Parent_ID": next_parent_id,
+                    "Parent_Name": "All Topics",
+                    "Topics": list(cumulative),
+                    "Child_Left_ID": flat_topics[0],
+                    "Child_Right_ID": -1,
+                    "Distance": 0.1,
+                }
+            )
+            parent_labels[next_parent_id] = "All Topics"
+        else:
+            for index, topic_id in enumerate(flat_topics[1:], start=1):
+                child_left_id = cumulative[0] if index == 1 else next_parent_id - 1
+                cumulative.append(topic_id)
+                node_id = next_parent_id
+                hierarchy_rows.append(
+                    {
+                        "Parent_ID": node_id,
+                        "Parent_Name": f"Topic Group {node_id}",
+                        "Topics": list(cumulative),
+                        "Child_Left_ID": child_left_id,
+                        "Child_Right_ID": topic_id,
+                        "Distance": 0.1 * index,
+                    }
+                )
+                parent_labels[node_id] = f"Topic Group {node_id}"
+                next_parent_id += 1
+
     results = build_clustering_results(
         paper_ids=paper_ids,
         reduced_embeddings=reduced,
@@ -288,8 +324,8 @@ def _prepopulate_clustering_cache(test_database, em, collection_name):
         topics=topics,
         flat_labels=labels,
         flat_keywords=keywords,
-        hierarchical_topics=pd.DataFrame(columns=["Parent_ID", "Parent_Name", "Topics", "Distance"]),
-        parent_labels={},
+        hierarchical_topics=pd.DataFrame(hierarchy_rows),
+        parent_labels=parent_labels,
     )
 
     clustering_params = dict(DEFAULT_CLUSTERING_PARAMS)
@@ -2904,3 +2940,96 @@ class TestMobileUIE2E:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "-m", "e2e"])
+
+
+@pytest.mark.e2e
+@pytest.mark.slow
+class TestStabilizationContractsE2E:
+    """Browser-level contracts for API errors and interesting-papers storage."""
+
+    def test_search_api_error_envelope_is_surfaced(self, web_server, page: Page):
+        """The built UI displays a structured API error without crashing."""
+        base_url, _ = web_server
+        page.goto(base_url)
+
+        def fulfill_rate_limit(route):
+            route.fulfill(
+                status=429,
+                content_type="application/json",
+                body=json.dumps({"error": "Rate limited", "code": "rate_limited"}),
+            )
+
+        page.route("**/api/search", fulfill_rate_limit)
+
+        search_input = page.locator("#search-input")
+        expect(search_input).to_be_attached()
+        search_input.fill("attention")
+        search_input.press("Enter")
+
+        expect(page.locator("#search-results")).to_contain_text("Rate limited")
+
+    def test_interesting_papers_local_storage_format(self, web_server, page: Page):
+        """Star ratings persist in the canonical localStorage format."""
+        base_url, _ = web_server
+        page.goto(base_url)
+
+        search_input = page.locator("#search-input")
+        expect(search_input).to_be_attached()
+        search_input.fill("attention")
+        search_input.press("Enter")
+
+        expect(page.locator(".paper-star").first).to_be_attached()
+        page.locator(".paper-star").nth(4).click()
+
+        stored = page.evaluate("() => JSON.parse(localStorage.getItem('paperPriorities'))")
+        assert stored, "Expected a rating to be stored"
+        paper_id, rating = next(iter(stored.items()))
+        assert set(rating) == {"priority", "searchTerm"}
+        assert rating["priority"] == 5
+        assert isinstance(rating["priority"], int)
+        assert isinstance(rating["searchTerm"], str)
+        assert rating["searchTerm"] == "attention"
+
+        page.reload()
+        expect(page.locator("#search-input")).to_be_attached()
+        reloaded = page.evaluate("() => JSON.parse(localStorage.getItem('paperPriorities'))")
+        assert reloaded[paper_id] == rating
+
+        page.locator("#tab-interesting").click()
+        expect(page.locator("#interesting-tab")).to_be_visible()
+        expect(page.locator("#interesting-papers-list")).to_contain_text("Attention")
+
+    def test_interesting_papers_json_export_format(self, web_server, page: Page):
+        """The JSON export button emits the canonical export envelope."""
+        base_url, _ = web_server
+        page.goto(base_url)
+
+        search_input = page.locator("#search-input")
+        expect(search_input).to_be_attached()
+        search_input.fill("attention")
+        search_input.press("Enter")
+
+        expect(page.locator(".paper-star").first).to_be_attached()
+        page.locator(".paper-star").nth(2).click()
+
+        page.locator("#tab-interesting").click()
+        expect(page.locator("#interesting-tab")).to_be_visible()
+
+        save_json = page.locator("xpath=//button[contains(., 'Save JSON')]").first
+        expect(save_json).to_be_visible()
+
+        with page.expect_download() as download_info:
+            save_json.click()
+
+        download = download_info.value
+        path = download.path()
+        assert path is not None
+        exported = json.loads(Path(path).read_text(encoding="utf-8"))
+
+        assert set(exported) == {"version", "exportDate", "sortOrder", "paperPriorities", "paperCount"}
+        assert exported["version"] == "1.0"
+        assert exported["paperCount"] == len(exported["paperPriorities"])
+        for rating in exported["paperPriorities"].values():
+            assert set(rating) == {"priority", "searchTerm"}
+            assert isinstance(rating["priority"], int)
+            assert isinstance(rating["searchTerm"], str)

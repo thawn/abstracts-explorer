@@ -9,7 +9,7 @@ import pytest
 from pathlib import Path
 from unittest.mock import Mock
 
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 from abstracts_explorer.plugin import LightweightPaper
 from abstracts_explorer.config import get_config
@@ -39,7 +39,7 @@ def _reset_global_rate_limiter():
 def _reset_process_caches():
     """Reset process-level schema and metadata caches between tests."""
     from abstracts_explorer.cache import reset_all_caches
-    from abstracts_explorer.database import reset_metadata_cache, reset_schema_cache
+    from abstracts_explorer.db import reset_metadata_cache, reset_schema_cache
     from abstracts_explorer.orcid import _ORCID_CACHE, reset_orcid_llm_client
 
     reset_schema_cache()
@@ -621,7 +621,7 @@ def test_database(tmp_path, monkeypatch):
     via DatabaseManager for testing search and retrieval functionality.
     Sets PAPER_DB environment variable to point to the test database.
     """
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
     from abstracts_explorer.plugin import LightweightPaper
 
     db_path = tmp_path / "test.db"

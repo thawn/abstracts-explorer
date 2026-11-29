@@ -19,13 +19,7 @@ from abstracts_explorer.mcp_tools import (
     _format_visualization_result,
     _format_paper_details_result,
     _normalize_args,
-    SEARCH_PAPERS_RULES,
-    GET_TOPIC_EVOLUTION_RULES,
-    ANALYZE_TOPIC_RELEVANCE_RULES,
-    GET_PAPER_DETAILS_RULES,
-    INTERESTING_PAPER_ARRAY_RULES,
-    INTERESTING_PAPER_SINGLE_RULES,
-    SUGGEST_SEARCH_TERMS_FROM_ORCID_RULES,
+    TOOL_SPECS,
     _filter_unknown_kwargs,
     _format_suggest_search_terms_from_orcid_result,
 )
@@ -33,28 +27,28 @@ from abstracts_explorer.mcp_tools import (
 
 def _normalize_search_papers_args(arguments):
     """Test convenience wrapper for the search-papers rule set."""
-    return _normalize_args(arguments, SEARCH_PAPERS_RULES)
+    return _normalize_args(arguments, TOOL_SPECS["search_papers"].rules)
 
 
 def _normalize_get_topic_evolution_args(arguments):
     """Test convenience wrapper for the topic-evolution rule set."""
-    return _normalize_args(arguments, GET_TOPIC_EVOLUTION_RULES)
+    return _normalize_args(arguments, TOOL_SPECS["get_topic_evolution"].rules)
 
 
 def _normalize_analyze_topic_relevance_args(arguments):
     """Test convenience wrapper for the topic-relevance rule set."""
-    return _normalize_args(arguments, ANALYZE_TOPIC_RELEVANCE_RULES)
+    return _normalize_args(arguments, TOOL_SPECS["analyze_topic_relevance"].rules)
 
 
 def _normalize_get_paper_details_args(arguments):
     """Test convenience wrapper for the paper-details rule set."""
-    return _normalize_args(arguments, GET_PAPER_DETAILS_RULES)
+    return _normalize_args(arguments, TOOL_SPECS["get_paper_details"].rules)
 
 
 def _normalize_interesting_paper_tool_args(arguments, array_conference=True):
     """Test convenience wrapper for the interesting-paper rule sets."""
-    rules = INTERESTING_PAPER_ARRAY_RULES if array_conference else INTERESTING_PAPER_SINGLE_RULES
-    return _normalize_args(arguments, rules)
+    name = "recommend_related_papers" if array_conference else "summarize_interesting_papers"
+    return _normalize_args(arguments, TOOL_SPECS[name].rules)
 
 
 def test_execute_mcp_tool_cluster_topics():
@@ -152,6 +146,48 @@ def test_format_conference_topics_result():
     assert "reinforcement learning" in result
     assert "Attention Mechanisms" in result
     assert "50 papers" in result
+
+
+def test_format_conference_topics_result_multiple_conferences():
+    """Multi-conference envelopes are formatted instead of reported as unknown."""
+    data = {
+        "conference_results": [
+            {
+                "conference": "NeurIPS",
+                "n_topics": 1,
+                "total_papers": 150,
+                "topics": [
+                    {
+                        "topic": "Transformers",
+                        "paper_count": 60,
+                        "keywords": ["attention"],
+                    }
+                ],
+            },
+            {
+                "conference": "ICLR",
+                "n_topics": 1,
+                "total_papers": 80,
+                "topics": [
+                    {
+                        "topic": "Diffusion Models",
+                        "paper_count": 40,
+                        "keywords": ["diffusion"],
+                    }
+                ],
+            },
+        ]
+    }
+
+    result = _format_conference_topics_result(data)
+
+    assert "unknown (0 papers, 0 topics)" not in result
+    assert "Conference Topics for NeurIPS" in result
+    assert "150 papers" in result
+    assert "Transformers" in result
+    assert "Conference Topics for ICLR" in result
+    assert "80 papers" in result
+    assert "Diffusion Models" in result
 
 
 def test_format_topic_evolution_result():
@@ -260,7 +296,7 @@ def test_format_visualization_result():
     assert "2D visualization" in result
     assert "500 points" in result
     assert "Clusters: 8" in result
-    assert "Saved to: /tmp/clusters.json" in result
+    assert "Saved to:" not in result
 
 
 def test_format_tool_result_with_error():
@@ -495,7 +531,7 @@ class TestFilterUnknownKwargs:
 
     def test_real_search_papers_unknown_key_dropped(self, caplog):
         """Unknown key 'n_years' is silently dropped for search_papers."""
-        from abstracts_explorer.mcp_server import search_papers
+        from abstracts_explorer.mcp import search_papers
 
         with caplog.at_level("WARNING", logger="abstracts_explorer.mcp_tools"):
             result = _filter_unknown_kwargs(search_papers, {"topic_keywords": "RL", "n_years": 5, "limit": 3})
@@ -716,15 +752,22 @@ class TestExecuteMCPToolE2E:
 
         data = json.loads(result)
         assert "error" not in data
-        assert data["n_topics"] == 1
-        assert data["hierarchy_level"] == 0
-        assert data["hierarchy_max_distance"] == 0.42
-        assert data["topic_sizes"] == {"Papers apply learning methods to practical problems.": 5}
-        assert data["topics"][0]["topic"] == "Papers apply learning methods to practical problems."
-        assert data["topics"][0]["label"] == "Machine Learning"
-        assert data["topics"][0]["paper_count"] == 5
-        assert data["topics"][0]["sample_titles"] == ["Paper 1", "Paper 2", "Paper 3", "Paper 4", "Paper 5"]
-        assert data["topics"][0]["source_topic_count"] == 2
+        conference_data = data["conference_results"][0]
+        assert conference_data["n_topics"] == 1
+        assert conference_data["hierarchy_level"] == 0
+        assert conference_data["hierarchy_max_distance"] == 0.42
+        assert conference_data["topic_sizes"] == {"Papers apply learning methods to practical problems.": 5}
+        assert conference_data["topics"][0]["topic"] == "Papers apply learning methods to practical problems."
+        assert conference_data["topics"][0]["label"] == "Machine Learning"
+        assert conference_data["topics"][0]["paper_count"] == 5
+        assert conference_data["topics"][0]["sample_titles"] == [
+            "Paper 1",
+            "Paper 2",
+            "Paper 3",
+            "Paper 4",
+            "Paper 5",
+        ]
+        assert conference_data["topics"][0]["source_topic_count"] == 2
 
     def test_get_conference_topics_rejects_missing_tree(self):
         """get_conference_topics reports outdated caches without a tree."""
@@ -758,6 +801,42 @@ class TestExecuteMCPToolE2E:
         assert "error" in data
         assert "missing their hierarchy tree" in data["error"]
 
+    def test_get_conference_topics_multiple_conferences_envelope(self):
+        """Multi-conference results use the same envelope and are all formatted."""
+        points = [{"id": "p1", "cluster": 0, "title": "Paper 1"}]
+        tree = [
+            {
+                "id": 10,
+                "topics": [0],
+                "label": "Topic",
+                "description": "A research topic.",
+                "distance": 0.3,
+                "center": {"x": 0.0, "y": 0.0},
+            }
+        ]
+        cached = {
+            "points": points,
+            "statistics": {"n_clusters": 1, "n_noise": 0, "cluster_sizes": {0: 1}, "total_papers": 1},
+            "cluster_labels": {"0": "Topic"},
+            "cluster_keywords": {"0": ["kw"]},
+            "hierarchy": {"method": "bertopic", "n_topics": 1, "tree": tree},
+        }
+        mock_db = Mock()
+        mock_db.get_clustering_cache.side_effect = [dict(cached), dict(cached)]
+
+        with (
+            patch("abstracts_explorer.mcp.resources._get_shared_database", return_value=mock_db),
+            patch("abstracts_explorer.mcp.shared_dependencies.get_config") as mock_cfg,
+        ):
+            mock_cfg.return_value = Mock(collection_name="papers", embedding_model="test-model")
+            result = execute_mcp_tool("get_conference_topics", {"conferences": ["NeurIPS", "ICLR"]})
+
+        data = json.loads(result)
+        assert [item["conference"] for item in data["conference_results"]] == ["NeurIPS", "ICLR"]
+        formatted = format_tool_result_for_llm("get_conference_topics", result)
+        assert "Conference Topics for NeurIPS" in formatted
+        assert "Conference Topics for ICLR" in formatted
+
     # ------------------------------------------------------------------
     # get_topic_evolution
     # ------------------------------------------------------------------
@@ -766,7 +845,7 @@ class TestExecuteMCPToolE2E:
         """get_topic_evolution executes end-to-end with mocked EmbeddingsManager."""
         mock_em = Mock()
 
-        mock_em.query_ids_within_distance.return_value = [("a1", 0.1), ("a2", 0.2), ("a3", 0.3)]
+        mock_em.find_ids_within_distance.return_value = [("a1", 0.1), ("a2", 0.2), ("a3", 0.3)]
         mock_db = Mock()
         mock_db.get_years.return_value = [2022, 2023, 2024]
         mock_db.resolve_paper_uids.return_value = ["a1", "a2", "a3"]
@@ -823,7 +902,7 @@ class TestExecuteMCPToolE2E:
     def test_analyze_topic_relevance_real_execution(self):
         """analyze_topic_relevance executes end-to-end with mocked EmbeddingsManager."""
         mock_em = Mock()
-        mock_em.query_ids_within_distance.return_value = [("p1", 0.5), ("p2", 1.0)]
+        mock_em.find_ids_within_distance.return_value = [("p1", 0.5), ("p2", 1.0)]
         mock_db = Mock()
         mock_db.resolve_paper_uids.return_value = ["p1", "p2"]
         mock_db.get_paper_scopes_by_uids.return_value = {
@@ -855,7 +934,7 @@ class TestExecuteMCPToolE2E:
     def test_analyze_topic_relevance_conference_singular_normalized(self):
         """analyze_topic_relevance maps 'conference' (singular) to 'conferences'."""
         mock_em = Mock()
-        mock_em.query_ids_within_distance.return_value = [("p1", 0.5)]
+        mock_em.find_ids_within_distance.return_value = [("p1", 0.5)]
         mock_db = Mock()
         mock_db.resolve_paper_uids.return_value = ["p1"]
         mock_db.get_paper_scopes_by_uids.return_value = {"p1": {"conference": "NeurIPS", "year": 2025}}
@@ -955,7 +1034,7 @@ class TestExecuteMCPToolE2E:
         """get_paper_details executes end-to-end with mocked DatabaseManager."""
         mock_db = Mock()
         mock_db.get_paper_by_title.return_value = None
-        mock_db.get_paper.return_value = [
+        mock_db.find_papers.return_value = [
             {
                 "uid": "abc123",
                 "original_id": "neurips2023/abc",
@@ -1622,7 +1701,7 @@ def test_normalize_suggest_search_terms_from_orcid_args():
         "n_works": 20,
     }
 
-    result = _normalize_args(args, SUGGEST_SEARCH_TERMS_FROM_ORCID_RULES)
+    result = _normalize_args(args, TOOL_SPECS["suggest_search_terms_from_orcid"].rules)
 
     assert result == {
         "orcid": "https://orcid.org/0000-0002-2315-9247",
@@ -1696,7 +1775,8 @@ def test_format_suggest_search_terms_from_orcid_result_empty():
 
 def test_select_hierarchy_level_derives_from_tree():
     """MCP selects its fixed level from a tree-derived hierarchy."""
-    from abstracts_explorer.mcp.tools.topics import MCP_HIERARCHY_LEVEL, _select_hierarchy_level
+    from abstracts_explorer.mcp.constants import MCP_HIERARCHY_LEVEL
+    from abstracts_explorer.mcp.tools.topics import _select_hierarchy_level
 
     tree = [
         {
@@ -1726,10 +1806,49 @@ def test_select_hierarchy_level_derives_from_tree():
     assert level["level"] == MCP_HIERARCHY_LEVEL
 
 
+class TestBidirectionalAliases:
+    """Tools accept both canonical and alternate argument spellings."""
+
+    def test_search_papers_accepts_topic_alias(self):
+        mock_result = json.dumps({"papers": []})
+        with patch("abstracts_explorer.mcp_tools.search_papers", return_value=mock_result) as mock_fn:
+            execute_mcp_tool("search_papers", {"topic": "llms", "conference": "NeurIPS"})
+
+        assert mock_fn.call_args.kwargs["topic_keywords"] == "llms"
+
+    def test_relevance_accepts_topic_keywords_alias(self):
+        mock_result = json.dumps({"papers": []})
+        with patch("abstracts_explorer.mcp_tools.analyze_topic_relevance", return_value=mock_result) as mock_fn:
+            execute_mcp_tool("analyze_topic_relevance", {"topic_keywords": "llms", "conferences": ["NeurIPS"]})
+
+        assert mock_fn.call_args.kwargs["topic"] == "llms"
+
+    def test_get_paper_details_accepts_paper_ids_alias(self):
+        mock_result = json.dumps({"papers": []})
+        with patch("abstracts_explorer.mcp_tools.get_paper_details", return_value=mock_result) as mock_fn:
+            execute_mcp_tool("get_paper_details", {"paper_ids": ["abc", "def"]})
+
+        assert mock_fn.call_args.kwargs["paper_id"] == "abc"
+
+    def test_interesting_papers_accepts_paper_id_alias(self):
+        mock_result = json.dumps({"papers": []})
+        with patch("abstracts_explorer.mcp_tools.summarize_interesting_papers", return_value=mock_result) as mock_fn:
+            execute_mcp_tool("summarize_interesting_papers", {"paper_id": "abc"})
+
+        assert mock_fn.call_args.kwargs["paper_ids"] == ["abc"]
+
+    def test_unknown_tool_is_logged(self, caplog):
+        with caplog.at_level("WARNING", logger="abstracts_explorer.mcp_tools"):
+            result = execute_mcp_tool("not_a_tool", {})
+
+        assert "Unknown MCP tool" in json.loads(result)["error"]
+        assert "not_a_tool" in caplog.text
+
+
 def _topic_evolution_mocks():
     """Build shared mock resources for topic-evolution cache tests."""
     mock_em = Mock()
-    mock_em.query_ids_within_distance.return_value = [("a1", 0.1)]
+    mock_em.find_ids_within_distance.return_value = [("a1", 0.1)]
     mock_db = Mock()
     mock_db.database_url = "sqlite:///topic-cache.db"
     mock_db.get_years.return_value = [2023]
@@ -1769,5 +1888,5 @@ class TestTopicEvolutionWithoutResultCache:
         second = _execute_topic_evolution(mock_em, mock_db)
 
         assert first == second
-        assert mock_em.query_ids_within_distance.call_count == 2
+        assert mock_em.find_ids_within_distance.call_count == 2
         assert mock_db.get_years.call_count == 2

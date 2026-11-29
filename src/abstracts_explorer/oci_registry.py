@@ -15,7 +15,7 @@ Examples
 --------
 Upload data for a specific year::
 
-    from abstracts_explorer.registry import RegistryClient
+    from abstracts_explorer.oci_registry import RegistryClient
 
     client = RegistryClient(
         repository="ghcr.io/thawn/abstracts-data",
@@ -46,10 +46,6 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-import oras.client
-import oras.defaults
-import oras.oci
-import oras.provider
 import requests
 from packaging.version import InvalidVersion, Version
 
@@ -339,7 +335,9 @@ class RegistryClient:
     ['neurips-2024', 'iclr-2025']
     """
 
-    def __init__(self, repository: str, token: Optional[str] = None):
+    def __init__(self, repository: str, token: Optional[str] = None) -> None:
+        import oras.client
+
         parts = repository.split("/", 1)
         if len(parts) < 2 or not parts[0] or not parts[1]:
             raise RegistryError(
@@ -399,7 +397,7 @@ class RegistryClient:
         list of int
             Sorted list of years.
         """
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
             db.create_tables()
@@ -415,7 +413,7 @@ class RegistryClient:
         str or None
             Embedding model name, or ``None`` if not set.
         """
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
             db.create_tables()
@@ -558,7 +556,7 @@ class RegistryClient:
         After calling this method, the next download will import fresh data and establish
         a new embedding model association in the local database.
         """
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
         from abstracts_explorer.db_models import EmbeddingsMetadata
         from abstracts_explorer.embeddings import EmbeddingsManager
         from sqlalchemy import delete as sa_delete
@@ -566,9 +564,9 @@ class RegistryClient:
         # 1. Clear EmbeddingsMetadata and clustering cache from SQLite
         with DatabaseManager() as db:
             db.create_tables()
-            db._session.execute(sa_delete(EmbeddingsMetadata))  # type: ignore[union-attr]
+            db.session.execute(sa_delete(EmbeddingsMetadata))
             db.clear_clustering_cache()
-            db._session.commit()  # type: ignore[union-attr]
+            db.session.commit()
 
         # 2. Reset the ChromaDB collection
         em = EmbeddingsManager()
@@ -588,7 +586,7 @@ class RegistryClient:
         ``clustering_cache_path``, ``paper_count``, ``embedding_count``,
         and ``clustering_cache_count``.
         """
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
         from abstracts_explorer.embeddings import EmbeddingsManager
 
         # --- paper DB (without clustering cache — it goes into a separate layer) ---
@@ -882,7 +880,7 @@ class RegistryClient:
         RegistryError
             If any file is missing or an import step fails.
         """
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
         from abstracts_explorer.embeddings import EmbeddingsManager
 
         # --- pre-flight: all three files must exist ---
@@ -923,7 +921,7 @@ class RegistryClient:
         try:
             with DatabaseManager() as db:
                 db.create_tables()
-                old_papers = db.get_paper({"conference": conference, "year": year}, limit=0)
+                old_papers = db.find_papers({"conference": conference, "year": year}, limit=0)
                 old_uids = [str(paper["uid"]) for paper in old_papers]
                 old_cache_backup = db.export_clustering_cache_to_json(conference, year)
         except Exception as backup_err:
@@ -1005,7 +1003,7 @@ class RegistryClient:
                 )
                 paper_count = db.get_paper_count({"conference": conference, "year": year})
         except Exception as db_err:
-            from abstracts_explorer.database import EmbeddingModelConflictError
+            from abstracts_explorer.db import EmbeddingModelConflictError
 
             if isinstance(db_err, EmbeddingModelConflictError):
                 raise EmbeddingModelMismatchError(db_err.local_model, db_err.remote_model) from db_err
@@ -1154,6 +1152,8 @@ class RegistryClient:
             config_path.write_text(json.dumps(config_data, indent=2))
             target = f"{self.repository}:{tag}"
             container = self._client.get_container(target)
+
+            import oras.oci
 
             conf, conf_path = oras.oci.ManifestConfig(str(config_path))
             if conf_path is None:
@@ -1955,7 +1955,7 @@ class RegistryClient:
         RegistryError
             If no conferences are found or any upload fails.
         """
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
             db.create_tables()
@@ -2517,3 +2517,14 @@ class RegistryClient:
         action = "would be deleted" if dry_run else "deleted"
         _progress(f"\nDone. {len(deleted)} version(s) {action}.")
         return deleted
+
+
+__all__ = [
+    "PAPER_DB_MEDIA_TYPE",
+    "EMBEDDING_DB_MEDIA_TYPE",
+    "CLUSTERING_CACHE_MEDIA_TYPE",
+    "CONFIG_MEDIA_TYPE",
+    "RegistryError",
+    "EmbeddingModelMismatchError",
+    "RegistryClient",
+]

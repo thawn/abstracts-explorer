@@ -438,7 +438,7 @@ def test_database_insertion(aaai_site, connected_db):
     """Downloaded lightweight papers fit the existing database insertion path."""
     plugin, _, _ = aaai_site
     papers = plugin.download(2026, request_delay=0)
-    assert connected_db.add_papers(papers) == 2
+    assert len(connected_db.add_papers(papers)) == 2
 
 
 def test_section_fallback_and_non_article_link(aaai_site):

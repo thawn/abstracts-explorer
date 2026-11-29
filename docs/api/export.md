@@ -1,4 +1,4 @@
-# Export Utilities Module
+# Export Module
 
 The export utilities module provides functions for generating markdown documents
 and ZIP archives from paper collections.
@@ -13,7 +13,7 @@ and ZIP archives from paper collections.
 ## Quick Start
 
 ```python
-from abstracts_explorer.export_utils import (
+from abstracts_explorer.export import (
     export_papers_to_zip,
     generate_all_papers_markdown,
 )
@@ -22,7 +22,10 @@ from abstracts_explorer.export_utils import (
 markdown = generate_all_papers_markdown(papers, title="Conference Papers")
 
 # Export papers to a ZIP archive
-zip_buffer = export_papers_to_zip(papers=papers, sort_order="search-rating-poster")
+zip_buffer = export_papers_to_zip(
+    papers=papers,
+    sort_order="search-rating-poster",
+)
 
 # Save the ZIP file
 with open("papers.zip", "wb") as f:
@@ -36,7 +39,7 @@ metadata.
 ## API Reference
 
 ```{eval-rst}
-.. automodule:: abstracts_explorer.export_utils
+.. automodule:: abstracts_explorer.export
    :members:
    :undoc-members:
    :show-inheritance:
