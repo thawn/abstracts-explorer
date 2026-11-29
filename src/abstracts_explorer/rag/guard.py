@@ -58,7 +58,7 @@ _SCOPE_QUESTIONS: Dict[str, Any] = {
 }
 
 _warning_lock = threading.Lock()
-_last_warning_at = 0.0
+_last_warning_at = float("-inf")
 
 
 @dataclass(frozen=True)
