@@ -165,6 +165,22 @@ After the script finishes, you only need to:
      cp /path/to/key.pem  ~/abstracts-explorer/certs/
      ```
 
+     `cert.pem` **must contain the full chain** — your server certificate followed
+     by every intermediate certificate.  A leaf-only file makes non-browser
+     clients (Python `requests`, `curl`, monitoring) fail with
+     `unable to get local issuer certificate`, even though browsers may hide the
+     problem by fetching the intermediate via AIA.
+
+     ```bash
+     # concatenate leaf + intermediate(s) into the served chain
+     cat /path/to/leaf.pem /path/to/intermediate.pem > ~/abstracts-explorer/certs/cert.pem
+     cp /path/to/key.pem ~/abstracts-explorer/certs/
+
+     # verify the deployed chain (look for a chain depth > 0 and "Verify return code: 0")
+     openssl s_client -connect abstracts.example.com:443 \
+       -servername abstracts.example.com -showcerts
+     ```
+
 4. **Start all services:**
 
    ```bash

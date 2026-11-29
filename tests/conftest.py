@@ -6,6 +6,7 @@ code duplication and ensure consistency in test setup.
 """
 
 import pytest
+import requests
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -157,6 +158,21 @@ def pytest_addoption(parser):
         help="Base URL of the staging deployment to run staging e2e tests against (e.g. http://localhost:5000)",
     )
     parser.addoption(
+        "--staging-ca-bundle",
+        action="store",
+        default=None,
+        help=(
+            "Path to a CA bundle used to verify the staging deployment's TLS certificate. "
+            "Falls back to STAGING_CA_BUNDLE, REQUESTS_CA_BUNDLE, or CURL_CA_BUNDLE."
+        ),
+    )
+    parser.addoption(
+        "--staging-insecure",
+        action="store_true",
+        default=False,
+        help="Disable TLS certificate verification for staging HTTP requests and Playwright.",
+    )
+    parser.addoption(
         "--server-url",
         action="store",
         default=None,
@@ -292,6 +308,89 @@ def staging_url(request):
     return url.rstrip("/")
 
 
+def _resolve_staging_verify(request: pytest.FixtureRequest) -> bool | str:
+    """
+    Resolve the TLS verification policy for staging HTTP requests.
+
+    Parameters
+    ----------
+    request : pytest.FixtureRequest
+        Pytest request object (provides access to CLI options).
+
+    Returns
+    -------
+    bool or str
+        ``False`` to disable verification, a path to a CA bundle, or ``True``
+        to use the default trust store.
+    """
+    import os
+
+    insecure = request.config.getoption("--staging-insecure") or os.environ.get("STAGING_INSECURE", "")
+    if insecure and str(insecure).lower() not in {"0", "false", "no", ""}:
+        return False
+
+    return (
+        request.config.getoption("--staging-ca-bundle")
+        or os.environ.get("STAGING_CA_BUNDLE")
+        or os.environ.get("REQUESTS_CA_BUNDLE")
+        or os.environ.get("CURL_CA_BUNDLE")
+        or True
+    )
+
+
+@pytest.fixture(scope="session")
+def staging_verify(request):
+    """
+    Resolve TLS verification settings for staging HTTP requests.
+
+    Verification is disabled when ``--staging-insecure`` is passed or
+    ``STAGING_INSECURE`` is truthy.  Otherwise a custom CA bundle is taken
+    from ``--staging-ca-bundle``, ``STAGING_CA_BUNDLE``,
+    ``REQUESTS_CA_BUNDLE``, or ``CURL_CA_BUNDLE``.  When no bundle is
+    configured, standard certificate verification remains enabled.
+
+    Parameters
+    ----------
+    request : FixtureRequest
+        Pytest request object (provides access to CLI options).
+
+    Returns
+    -------
+    bool or str
+        ``False`` to disable verification, a path to a CA bundle, or ``True``
+        to use the default trust store.
+    """
+    return _resolve_staging_verify(request)
+
+
+@pytest.fixture(scope="session")
+def staging_session(staging_verify):
+    """
+    Provide a shared ``requests`` session for staging deployment calls.
+
+    The session applies the verification policy from ``staging_verify`` so all
+    staging HTTP calls use the same CA bundle or insecure mode.
+
+    Parameters
+    ----------
+    staging_verify : bool or str
+        Verification policy resolved by the ``staging_verify`` fixture.
+
+    Yields
+    ------
+    requests.Session
+        Session preconfigured with the staging verification policy.
+    """
+    session = requests.Session()
+    session.verify = staging_verify
+    if staging_verify is False:
+        import urllib3
+
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    yield session
+    session.close()
+
+
 @pytest.fixture(scope="session")
 def server_url(request):
     """
@@ -344,14 +443,24 @@ def stress_mcp_tool(request):
 
 
 @pytest.fixture(scope="module")
-def staging_page(browser):
+def staging_page(browser, staging_verify):
     """
     Create a module-scoped Playwright page for staging e2e tests.
 
     A single browser context and page are shared across all tests in a module
     to avoid the overhead of launching a new browser for every test.  The
     fixture relies on the session-scoped ``browser`` fixture provided by
-    ``pytest-playwright``.
+    ``pytest-playwright``.  When staging verification is disabled, the browser
+    context ignores HTTPS certificate errors as well.  Custom CA bundles are
+    not injected into Chromium; the browser uses the operating system trust
+    store instead.
+
+    Parameters
+    ----------
+    browser : playwright.sync_api.Browser
+        Session-scoped Playwright browser provided by ``pytest-playwright``.
+    staging_verify : bool or str
+        Verification policy resolved by the ``staging_verify`` fixture.
 
     Yields
     ------
@@ -359,7 +468,7 @@ def staging_page(browser):
         A page using a fresh browser context.  The context is closed after the
         module finishes.
     """
-    context = browser.new_context()
+    context = browser.new_context(ignore_https_errors=staging_verify is False)
     page = context.new_page()
     yield page
     context.close()

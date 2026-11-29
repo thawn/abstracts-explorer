@@ -20,6 +20,26 @@ Add ``-s`` (``--capture=no``) to see chat history output in real time::
 
     uv run pytest tests/test_staging_e2e.py -m staging --staging-url http://localhost:5000 -s
 
+TLS verification
+----------------
+The staging deployment must serve its full certificate chain (leaf plus
+intermediates).  If it does not, or if it uses a private CA, point the tests at
+a CA bundle or disable verification for local runs::
+
+    uv run pytest tests/test_staging_e2e.py -m staging \
+        --staging-url https://staging.example.com \
+        --staging-ca-bundle /path/to/fullchain.pem
+
+    STAGING_CA_BUNDLE=/path/to/fullchain.pem uv run pytest tests/test_staging_e2e.py -m staging
+
+    uv run pytest tests/test_staging_e2e.py -m staging \
+        --staging-url https://staging.example.com --staging-insecure
+
+``--staging-ca-bundle`` falls back to ``STAGING_CA_BUNDLE``,
+``REQUESTS_CA_BUNDLE``, and ``CURL_CA_BUNDLE``.  Custom CA bundles are used by
+the HTTP tests; Chromium uses the operating system trust store.  Prefer fixing
+the server chain over ``--staging-insecure``.
+
 Notes
 -----
 * All tests are marked with ``@pytest.mark.staging`` **and**
@@ -1515,7 +1535,7 @@ class TestParallelChatRequests:
         "Find papers about unsupervised learning at NeurIPS 2025.",
     ]  # type: ignore[var-annotated]
 
-    def test_concurrent_chat_api_requests(self, staging_url, staging_page):
+    def test_concurrent_chat_api_requests(self, staging_url, staging_page, staging_session):
         """
         Concurrent RAG chat requests should all complete with HTTP 200.
 
@@ -1532,21 +1552,19 @@ class TestParallelChatRequests:
         num_requests = len(self._RAG_QUERIES)
 
         # First reset the chat to clear prior conversation state
-        _requests.post(
+        staging_session.post(
             f"{staging_url}/api/chat/reset",
             timeout=5,
-            verify=False,
         )
 
         results: list[tuple[int, str | dict | None]] = []
 
         def chat_request(idx: int) -> tuple[int, str | dict | None]:
             try:
-                resp = _requests.post(
+                resp = staging_session.post(
                     f"{staging_url}/api/chat",
                     json={"message": self._RAG_QUERIES[idx], "reset": True},
                     timeout=120,
-                    verify=False,
                 )
                 if resp.status_code == 200:
                     return resp.status_code, sse_final_payload(resp.text)
@@ -1724,7 +1742,7 @@ class TestFullPipelineLive:
 class TestApiContractLive:
     """Fast live checks for the stable web API error envelope."""
 
-    def test_api_error_envelope_smoke(self, staging_url):
+    def test_api_error_envelope_smoke(self, staging_url, staging_session):
         """Cheap invalid requests must all return a non-2xx error envelope."""
         checks = [
             (
@@ -1765,11 +1783,11 @@ class TestApiContractLive:
         ]
 
         for method, path, kwargs, expected_status, expected_code in checks:
-            response = getattr(_requests, method)(f"{staging_url}{path}", timeout=10, **kwargs)
+            response = getattr(staging_session, method)(f"{staging_url}{path}", timeout=10, **kwargs)
             assert response.status_code == expected_status
             data = assert_error_envelope(response)
             assert data["code"] == expected_code
 
-        stats = _requests.get(f"{staging_url}/api/stats", timeout=10)
+        stats = staging_session.get(f"{staging_url}/api/stats", timeout=10)
         assert stats.status_code == 200
         assert isinstance(stats.json(), dict)

@@ -216,6 +216,30 @@ and can be run against any deployment URL::
 Alternatively, set the ``STAGING_URL`` environment variable::
 
     STAGING_URL=https://staging.example.com uv run pytest tests/test_staging_e2e.py -m staging
+
+The staging deployment must serve its **full TLS certificate chain** (leaf plus
+intermediates).  If nginx only sends the leaf certificate, Python requests fail
+with ``unable to get local issuer certificate`` even though browsers may still
+work via AIA fetching.  To diagnose a deployment, inspect the chain::
+
+    openssl s_client -connect staging.example.com:443 -servername staging.example.com -showcerts
+
+For private CAs or deployments that do not yet send the intermediate, provide a
+CA bundle or disable verification locally::
+
+    uv run pytest tests/test_staging_e2e.py -m staging \
+        --staging-url https://staging.example.com \
+        --staging-ca-bundle /path/to/fullchain.pem
+
+    STAGING_CA_BUNDLE=/path/to/fullchain.pem uv run pytest tests/test_staging_e2e.py -m staging
+
+    uv run pytest tests/test_staging_e2e.py -m staging \
+        --staging-url https://staging.example.com --staging-insecure
+
+``--staging-ca-bundle`` falls back to ``STAGING_CA_BUNDLE``,
+``REQUESTS_CA_BUNDLE``, and ``CURL_CA_BUNDLE``.  The bundle is used by the HTTP
+checks; Chromium uses the operating system trust store.  Fixing the nginx chain
+is preferred over ``--staging-insecure``.
 ```
 
 ## Stress tests
