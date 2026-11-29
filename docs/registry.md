@@ -8,11 +8,12 @@ This eliminates the need to re-download paper data, regenerate embeddings, and r
 
 Data is packaged and pushed as [OCI artifacts](https://github.com/opencontainers/image-spec) using the [ORAS](https://oras.land/) protocol. Each artifact tag identifies a conference, year, and embedding model, for example:
 
-```
+```text
 ghcr.io/thawn/abstracts-data:neurips-2024_text-embedding-qwen3-embedding-4b
 ```
 
 Each uploaded artifact contains:
+
 - **Paper database** (`papers-YYYY.db`) — all papers, clustering cache, hierarchical labels, and embedding metadata for the given conference and year
 - **Embeddings** (`embeddings-YYYY.json`) — v1 artifact with paper IDs, content hashes, and vectors
 
@@ -28,20 +29,20 @@ Uploading and deleting data requires a GitHub Personal Access Token (PAT) with t
 
 You can provide the token in three ways:
 
-**1. `.env` file (recommended)**
+### 1. `.env` file (recommended)
 
 ```bash
 GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxx
 REGISTRY_REPOSITORY=ghcr.io/thawn/abstracts-data
 ```
 
-**2. Environment variable**
+### 2. Environment variable
 
 ```bash
 export GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxx
 ```
 
-**3. CLI flag**
+### 3. CLI flag
 
 ```bash
 abstracts-explorer registry push --token $GITHUB_TOKEN -r ghcr.io/thawn/abstracts-data ...
@@ -62,7 +63,7 @@ abstracts-explorer registry push [OPTIONS]
 **Options:**
 
 | Option | Description |
-|--------|-------------|
+| -------- | ------------- |
 | `-r, --repository TEXT` | OCI repository (e.g. `ghcr.io/thawn/abstracts-data`). Falls back to `REGISTRY_REPOSITORY` env var. |
 | `--token TEXT` | Registry authentication token. Falls back to `GITHUB_TOKEN` env var. |
 | `-c, --conference TEXT` | Conference name to upload (e.g. `neurips`). Use `all` to upload every conference. Case-insensitive. |
@@ -110,7 +111,7 @@ abstracts-explorer registry pull [OPTIONS]
 **Options:**
 
 | Option | Description |
-|--------|-------------|
+| -------- | ------------- |
 | `-r, --repository TEXT` | OCI repository. Falls back to `REGISTRY_REPOSITORY` env var. |
 | `--token TEXT` | Registry authentication token. Falls back to `GITHUB_TOKEN` env var. |
 | `-c, --conference TEXT` | Conference name to download (e.g. `neurips`). Use `all` to download every available conference. Case-insensitive. |
@@ -128,10 +129,11 @@ abstracts-explorer registry pull [OPTIONS]
 **Embedding model mismatch recovery:**
 
 If your local database uses a different embedding model from the one stored in the registry artifact, but the **configured `EMBEDDING_MODEL`** matches the remote model, the CLI offers to:
+
 1. Clear all local embeddings, clustering cache, and embedding metadata
 2. Retry the download with the new model
 
-```
+```text
 ⚠️  Embedding model mismatch detected:
   Local database:  'model-a'
   Downloaded data: 'model-b'
@@ -183,7 +185,7 @@ abstracts-explorer registry list [OPTIONS]
 **Options:**
 
 | Option | Description |
-|--------|-------------|
+| -------- | ------------- |
 | `-r, --repository TEXT` | OCI repository. Falls back to `REGISTRY_REPOSITORY` env var. |
 | `--token TEXT` | Registry authentication token. Falls back to `GITHUB_TOKEN` env var. |
 | `--tag TEXT` | Inspect a specific tag and display its metadata (conference, year, embedding model, etc.). |
@@ -205,7 +207,7 @@ abstracts-explorer registry list \
 Tags are automatically derived from the conference, year, and embedding model:
 
 | Data scope | Tag format | Example |
-|-----------|-----------|---------|
+| ----------- | ----------- | --------- |
 | Single year | `{conference}-{year}_{model}` | `neurips-2024_text-embedding-qwen3-embedding-4b` |
 | All years | `{conference}_{model}` | `neurips_text-embedding-qwen3-embedding-4b` |
 
@@ -334,7 +336,7 @@ set explicitly in the workflow environment (defaults match `.env.tests`).
 Optional repository variables:
 
 | Variable | Default | Purpose |
-|----------|---------|---------|
+| ---------- | --------- | --------- |
 | `REGISTRY_REPOSITORY` | `ghcr.io/thawn/abstracts-data` | Target OCI repository |
 | `REFRESH_REF` | `main` | Git ref checked out for the refresh jobs (stable version source) |
 | `LLM_BACKEND_URL` | `https://api.helmholtz-blablador.fz-juelich.de` | Embedding/clustering backend |

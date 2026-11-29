@@ -188,12 +188,14 @@ uv run abstracts-explorer data download \
 ### When to Use Each API
 
 **Use Full Schema API when:**
+
 - Downloading from official sources with rich metadata
 - You need precise control over all ~40+ schema fields
 - Handling complex data transformations
 - Source provides detailed information (PDFs, posters, event times, etc.)
 
 **Use Lightweight API when:**
+
 - Scraping workshops or small conferences
 - Only essential paper information is available
 - You want quick plugin development

@@ -1,6 +1,8 @@
 # Database Module
 
-The database module provides an interface for storing and retrieving conference papers using SQLAlchemy, supporting both SQLite and PostgreSQL backends.
+The database module provides an interface for storing and retrieving
+conference papers using SQLAlchemy, supporting both SQLite and PostgreSQL
+backends.
 
 ## Overview
 
@@ -9,7 +11,8 @@ The `DatabaseManager` class handles all database operations including:
 - Creating and managing the database schema
 - Adding papers and paper metadata
 - Searching and filtering papers
-- Storing embeddings metadata, clustering caches, validation data, and evaluation results
+- Storing embeddings metadata, clustering caches, validation data, and
+  evaluation results
 
 ## Class Reference
 
@@ -26,8 +29,9 @@ The `DatabaseManager` class handles all database operations including:
 
 ### Basic Operations
 
-`DatabaseManager` reads its connection settings from the application configuration
-(`PAPER_DB`). Papers are added as validated `LightweightPaper` objects.
+`DatabaseManager` reads its connection settings from the application
+configuration (`PAPER_DB`). Papers are added as validated `LightweightPaper`
+objects.
 
 ```python
 from abstracts_explorer.db import DatabaseManager
@@ -96,7 +100,8 @@ papers = db.get_result_details(matches, slice(0, 10))
 total_matches = len(matches)
 
 # High-level unified search: up to `limit` distinct papers (extra matches are
-# fetched so distance filtering and duplicate-presentation grouping can backfill)
+# fetched so distance filtering and duplicate-presentation grouping can
+# backfill)
 papers = db.search(
     "graph neural networks",
     limit=10,

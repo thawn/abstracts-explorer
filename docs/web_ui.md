@@ -79,7 +79,7 @@ Chat histories are kept in server memory, are not persisted, and expire after
 tools when you ask certain questions — you do not need to do anything special:
 
 | Tool | What it does | Example prompt |
-|------|-------------|----------------|
+| ------ | ------------- | ---------------- |
 | `analyze_topic_relevance` | Scores how prominent a topic is across conferences | *"How important is uncertainty quantification?"* |
 | `get_topic_evolution` | Tracks year-over-year changes in a topic | *"How has research on diffusion models evolved?"* |
 | `search_papers` | Finds the most relevant papers for a topic | *"Show me top papers on RLHF at NeurIPS"* |
@@ -181,7 +181,7 @@ abstracts-explorer serve web [OPTIONS]
 ```
 
 | Option | Description |
-|--------|-------------|
+| -------- | ------------- |
 | `--host TEXT` | Bind address (default: `127.0.0.1`) |
 | `--port INTEGER` | Port number (default: `5001`) |
 | `--dev` | Use Flask development server instead of Waitress |
@@ -198,7 +198,7 @@ These web UI features require database writes and are hidden when the server
 runs in read-only mode:
 
 | Feature | Behavior in read-only mode |
-|---------|----------------------------|
+| --------- | ---------------------------- |
 | **Donate Data** (Interesting Papers) | Button is not shown. |
 | **Donation prompt before ZIP export** | Prompt is skipped; export works normally. |
 | **Chat feedback (thumbs up/down)** | Feedback buttons are not shown on assistant messages. |

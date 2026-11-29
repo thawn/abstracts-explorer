@@ -8,14 +8,14 @@ codebase, including module relationships, data flow, and function-level flow-cha
 The codebase comprises **~21,200 lines** of Python:
 
 | Module | Lines | Responsibility |
-|--------|------:|----------------|
+| -------- | ------: | ---------------- |
 | `cli/` package | 4,640 | Command-line interface (`main.py` dispatch + `parsers.py` wiring + per-command modules) |
-| `db/` package | 4,061 | SQL database operations as `DatabaseManager` mixins (+ 27-line `database.py` facade) |
+| `db/` package | 4,061 | SQL database operations as `DatabaseManager` mixins |
 | `plugins/` | 4,079 | Conference downloader plugins (11 plugins) |
 | `clustering/` package | — | BERTopic + UMAP, LLM labeling, hierarchy tree, cache |
 | `plugin/` package | 1,753 | Plugin framework, models, registry, HTTP, persistence |
-| `registry.py` | 1,684 | OCI registry push/pull |
-| `mcp/` package | 1,481 | MCP server, resources, cache, tool implementations (8 tools) |
+| `oci_registry.py` | 1,684 | OCI registry push/pull |
+| `mcp/` package | 1,481 | MCP server, resources, cache, tool implementations (10 tools) |
 | `embeddings/` package | 1,426 | ChromaDB store, generation, queries, ingestion, artifacts |
 | `rag/` package | 1,064 | RAG agent, tool wrappers, conversation, extraction |
 | `web_ui/app.py` | 1,037 | Flask web API (19 routes) |
@@ -52,7 +52,7 @@ graph TD
     PLI[plugins/*<br/>11 downloaders]
     EXP[export/<br/>markdown + zip]
     PAP[paper_utils.py<br/>167 lines]
-    REG[registry.py<br/>1684 lines]
+    REG[oci_registry.py<br/>1684 lines]
     EVL[evaluation/<br/>generate + run]
 
     CLI --> CFG
@@ -449,7 +449,7 @@ graph TD
     SRCH -->|semantic| EMB[(EmbeddingsManager)]
     CHAT --> RAG[RAGManager]
     CCMP --> CLU[ClusteringManager]
-    EXPRT --> EXU[export_utils]
+    EXPRT --> EXU[export]
     GPAP --> PAP[paper_utils]
 
     style P1 fill:#ffcccc,stroke:#cc0000
@@ -520,7 +520,7 @@ The major duplication patterns identified during the refactor have been
 resolved. The table records where each concern now lives.
 
 | # | Pattern | Now |
-|---|---------|-----|
+| --- | --------- | ----- |
 | 1 | SQL filter/UID resolution | `db/search.py` (`resolve_paper_uids`, shared filter builder) |
 | 2 | CLI header printing | `cli/_common.py` (`_print_header`) |
 | 3 | TF-IDF keyword extraction | `clustering/tfidf.py` (fit once, shared) |
@@ -533,7 +533,7 @@ resolved. The table records where each concern now lives.
 | 10 | Error handling + traceback pattern | `cli/_common.py` (`_unexpected_error`) |
 | 11 | Faceting query pattern | `db/catalog.py` |
 | 12 | Eval CRUD parallel structures | `db/evaluation.py` |
-| 13 | Progress callback definitions | `registry.py` |
+| 13 | Progress callback definitions | `oci_registry.py` |
 | 14 | Web route error handling | `web_ui/api_utils.py` (`api_error_handler`) |
 | 15 | Timestamps / JSON / URL / conference parsing | `utils/` package |
 | 16 | Tool descriptions/examples (evaluation drift) | `mcp_tools.py` (`TOOL_SPECS`) |

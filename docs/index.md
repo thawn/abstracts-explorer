@@ -97,16 +97,17 @@ mcp_server
 :caption: API Reference
 
 api/modules
-api/database
+api/db
 api/embeddings
 api/clustering
 api/rag
 api/config
 api/plugin
 api/registry
-api/mcp_server
+api/mcp
 api/mcp_tools
-api/export_utils
+api/web_api
+api/export
 api/paper_utils
 api/orcid
 api/db_models
@@ -124,6 +125,6 @@ architecture
 
 ## Indices and tables
 
-* {ref}`genindex`
-* {ref}`modindex`
-* {ref}`search`
+- {ref}`genindex`
+- {ref}`modindex`
+- {ref}`search`

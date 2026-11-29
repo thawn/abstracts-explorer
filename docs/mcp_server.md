@@ -19,6 +19,7 @@ an ORCID-based search-term suggestion tool.
 Analyzes clustered embeddings to identify the most frequently mentioned topics in each cluster.
 
 **Parameters:**
+
 - `conferences` (list of str): Conference names to analyze (e.g., `["NeurIPS"]`). Required.
 - `years` (list of int, optional): Filter by specific years
 - `collection_name` (str, optional): Name of ChromaDB collection
@@ -27,6 +28,7 @@ Analyzes clustered embeddings to identify the most frequently mentioned topics i
 topic entry uses the descriptive sentence as its primary `topic` value (falling
 back to the short legend label when no description is cached) and keeps the
 short label in `label`. Entries also include:
+
 - Keywords and their frequencies
 - Common sessions
 - Year distribution
@@ -39,6 +41,7 @@ short label in `label`. Entries also include:
 Analyzes how specific topics have evolved over the years.
 
 **Parameters:**
+
 - `topic_keywords` (str): Keywords describing the topic (e.g., "transformers attention")
 - `conferences` (list of str, optional): Conference names to analyze (e.g., `["NeurIPS", "ICLR"]`)
 - `start_year` (int, optional): Start year for analysis (inclusive)
@@ -47,6 +50,7 @@ Analyzes how specific topics have evolved over the years.
 - `collection_name` (str, optional): Name of ChromaDB collection
 
 **Returns:** JSON with topic evolution data including:
+
 - Year-by-year paper counts
 - Sample papers from each year
 - Relevance scores
@@ -58,6 +62,7 @@ Analyzes how specific topics have evolved over the years.
 Finds the most important recent developments in a specific topic.
 
 **Parameters:**
+
 - `topic_keywords` (str): Keywords describing the topic
 - `conference` (str, optional): Filter by conference name (required in practice; pass a conference)
 - `years` (list, optional): Years to consider (default: all years)
@@ -67,6 +72,7 @@ Finds the most important recent developments in a specific topic.
 - `collection_name` (str, optional): Name of ChromaDB collection
 
 **Returns:** JSON with recent papers including:
+
 - Paper titles and abstracts
 - Years and conferences
 - Relevance scores
@@ -78,12 +84,14 @@ Finds the most important recent developments in a specific topic.
 Generates visualization data for clustered embeddings.
 
 **Parameters:**
+
 - `conferences` (list of str): Conference names to retrieve visualization for (e.g., `["NeurIPS"]`). Required.
 - `years` (list of int, optional): Filter by specific years
 - `output_path` (str, optional): Path to save visualization JSON
 - `collection_name` (str, optional): Name of ChromaDB collection
 
 **Returns:** JSON with visualization data including:
+
 - Point coordinates (x, y, optionally z)
 - Cluster assignments
 - Paper metadata
@@ -100,12 +108,14 @@ forwarded automatically by the web UI chat. The tool receives them as
 parameters; no ratings are persisted server-side.
 
 **Parameters:**
+
 - `paper_ids` (list of str, optional): Paper UIDs. When omitted, the keys of `priorities` are used.
 - `priorities` (dict, optional): Mapping of paper UID to a dict with `priority` and optional `searchTerm`.
 - `conference` (str, optional): Conference filter (e.g. `"ICLR"` or `"ICLR 2026"`).
 - `years` (list of int, optional): Year filter (e.g. `[2026]`).
 
 **Returns:** JSON with:
+
 - Total interesting papers and rating distribution/average
 - Conferences, years, sessions, search terms, and top keywords
 - Highest-rated papers and compact paper records
@@ -118,6 +128,7 @@ Recommends further papers based on a rating-weighted embedding centroid of the
 user's interesting papers. Papers the user already rated are excluded.
 
 **Parameters:**
+
 - `paper_ids` (list of str, optional): Paper UIDs. When omitted, the keys of `priorities` are used.
 - `priorities` (dict, optional): Mapping of paper UID to a dict with `priority` and optional `searchTerm`.
 - `conferences` (list of str, optional): Restrict recommendations to these conferences. Defaults to the dominant conference of the interesting papers.
@@ -138,6 +149,7 @@ across similar papers, and ranks them by similarity-weighted frequency. Authors
 of papers the user starred are included and marked.
 
 **Parameters:**
+
 - `paper_ids` (list of str, optional): Paper UIDs. When omitted, the keys of `priorities` are used.
 - `priorities` (dict, optional): Mapping of paper UID to a dict with `priority` and optional `searchTerm`.
 - `conferences` (list of str, optional): Restrict similar papers to these conferences. Defaults to the dominant conference of the interesting papers.
@@ -158,6 +170,7 @@ Fetches detailed metadata for one or more papers — for follow-up questions
 after a semantic search, not for topic searches.
 
 **Parameters:**
+
 - `title` (str, optional): Title or partial title to search for (case-insensitive)
 - `paper_id` (str, optional): Paper UID or original conference/OpenReview ID
 - `conference` (str, optional): Filter by conference name (e.g., `"NeurIPS"`)
@@ -165,6 +178,7 @@ after a semantic search, not for topic searches.
 - `limit` (int, optional): Maximum number of papers to return when searching by title (default: 5)
 
 **Returns:** JSON with full paper metadata:
+
 - Authors, URLs, PDF and poster links
 - Session and room information
 - Keywords, awards, and other stored fields
@@ -177,6 +191,7 @@ Counts papers within a distance threshold of a topic's embedding to gauge
 how prominent a research area is.
 
 **Parameters:**
+
 - `topic` (str): The topic or research question to analyze (e.g., "Uncertainty quantification")
 - `conferences` (list of str): Conference names to analyze (e.g., `["NeurIPS"]`). Required.
 - `years` (list of int, optional): Filter by specific years (e.g., `[2024, 2025]`)
@@ -184,6 +199,7 @@ how prominent a research area is.
 - `collection_name` (str, optional): Name of ChromaDB collection
 
 **Returns:** JSON with relevance statistics:
+
 - Number of matching papers per year and overall
 - Share relative to the total number of papers
 
@@ -200,12 +216,14 @@ phrases extracted from work titles.
 The ORCID record must be public; private works are not returned by the API.
 
 **Parameters:**
+
 - `orcid` (str): ORCID iD or profile URL (e.g., `"0000-0002-2315-9247"` or `"https://orcid.org/0000-0002-2315-9247"`)
 - `max_terms` (int, optional): Maximum number of search terms (default: 15, capped at 50)
 - `min_year` (int, optional): Only consider works published in or after this year
 - `max_works` (int, optional): Maximum works sent to the LLM (default: 100, capped at 500)
 
 **Returns:** JSON with:
+
 - Normalized ORCID iD and display name
 - Total public works and works considered after filtering
 - ORCID author keywords
@@ -319,6 +337,7 @@ When an LLM assistant needs to analyze topics, it can call:
 ```
 
 The server will:
+
 1. Load pre-generated clustering results from the database cache
 2. Analyze topics in each cluster
 3. Return structured JSON results

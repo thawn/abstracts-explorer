@@ -1,8 +1,9 @@
 # MCP Server Module
 
-The MCP server module provides a Model Context Protocol (MCP) server that exposes
-tools for analyzing clustered conference paper embeddings. It enables LLM-based
-assistants to answer questions about conference paper topics, trends, and developments.
+The MCP server module provides a Model Context Protocol (MCP) server that
+exposes tools for analyzing clustered conference paper embeddings. It enables
+LLM-based assistants to answer questions about conference paper topics, trends,
+and developments.
 
 ## Features
 

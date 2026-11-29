@@ -119,6 +119,7 @@ initial run) and preserves the existing `abstracts-explorer.env` by merging it
 with the new template.
 
 The script:
+
 1. Downloads all quadlet, configuration, and environment files. If
    `abstracts-explorer.env` already exists, it is merged with the new template:
    existing values are kept, new keys are added, and old-only keys are
@@ -179,7 +180,7 @@ After the script finishes, you only need to:
 
 All non-secret settings live in a single environment file:
 
-```
+```text
 ~/abstracts-explorer/abstracts-explorer.env
 ```
 
@@ -366,10 +367,12 @@ on large databases and temporarily increases disk usage. The script runs
 ## Available Images
 
 Pre-built container images are available from:
+
 - **GitHub Container Registry**: `ghcr.io/thawn/abstracts-explorer:latest`
 - **Docker Hub** (releases only): `thawn/abstracts-explorer:latest`
 
 Available tags (following container best practices):
+
 - `latest` - Latest stable release only (never points to branch builds)
 - `develop` - Latest development branch build
 - `v*.*.*` - Specific version releases (e.g., `v0.1.0`)
@@ -445,11 +448,13 @@ To test changes from a pull request before they're merged:
 ## Data Persistence
 
 All data is stored in named volumes:
+
 - `abstracts-data` - Application data directory
 - `abstracts-chromadb-data` - ChromaDB vector embeddings
 - `abstracts-postgres-data` - PostgreSQL database
 
 ### Backup
+
 ```bash
 # Stop services to ensure data consistency
 systemctl --user stop abstracts-explorer abstracts-postgres abstracts-chromadb

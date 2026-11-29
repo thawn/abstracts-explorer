@@ -354,7 +354,7 @@ chat = RAGManager(
 
 The RAG system builds context from retrieved papers:
 
-```
+```text
 Context includes:
 - Paper titles
 - Paper abstracts
@@ -368,7 +368,7 @@ Formatted for optimal LLM comprehension
 
 Default system prompt:
 
-```
+```text
 You are a helpful research assistant specializing in NeurIPS papers.
 Answer questions based on the provided paper abstracts.
 Cite papers by title when referencing them.

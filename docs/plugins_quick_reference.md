@@ -108,7 +108,7 @@ convert_to_lightweight_schema(
 
 ## Full Schema API
 
-### Minimal Example
+### Minimal Full Schema Example
 
 ```python
 from abstracts_explorer.plugins import DownloaderPlugin, register_plugin

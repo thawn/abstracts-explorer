@@ -25,6 +25,7 @@ uv run abstracts-explorer registry pull \
 ```
 
 Options:
+
 - `--conference`: Conference to download (default: all conferences)
 - `--year`: Conference year (e.g., 2025; default: all available years)
 - `--force`: Force re-download even if papers already exist
@@ -79,6 +80,7 @@ uv run abstracts-explorer embeddings create
 ```
 
 Options:
+
 - `--conference`: Only embed papers from this conference
 - `--year`: Only embed papers from this year
 - `--collection`: Collection name in ChromaDB (default: `papers`)
@@ -110,6 +112,7 @@ uv run abstracts-explorer papers chat
 ```
 
 In the chat interface:
+
 - Ask questions about papers
 - Get AI-generated responses with paper references
 - Type `exit` or `quit` to leave
