@@ -241,8 +241,11 @@ def search_papers(
 #### Running Python Tests
 
 ```bash
-# Run all tests (excludes slow tests by default)
+# Run all tests (excludes slow, e2e, and stress tests by default)
 uv run pytest
+
+# Run in parallel with pytest-xdist (faster wall-clock time)
+uv run pytest -n auto
 
 # Run with coverage
 uv run pytest --cov=src/abstracts_explorer
@@ -258,6 +261,9 @@ uv run pytest -v
 
 # Show print statements
 uv run pytest -s
+
+# Run end-to-end tests (excluded by default)
+uv run pytest -m e2e
 
 # Run only slow tests (requires LM Studio)
 uv run pytest -m slow
@@ -275,7 +281,10 @@ uv run pytest tests/test_stress.py -m stress --server-url http://localhost:5000 
 uv run pytest -m ""
 ```
 
-**Note about slow tests:** Tests requiring LM Studio are marked as `slow` and skipped by default. This allows for faster development cycles. The live full-pipeline test is additionally marked `staging` and runs only against a loopback staging URL. To run slow tests, you need:
+**Note about slow tests:** Tests requiring LM Studio are marked as `slow`, and end-to-end
+tests are marked `e2e`; both are skipped by default (as are `stress` tests). This allows
+for faster development cycles and matches CI. The live full-pipeline test is additionally
+marked `staging` and runs only against a loopback staging URL. To run slow tests, you need:
 
 - LM Studio running at the configured URL (default: <http://localhost:1234>)
 - A chat model loaded in LM Studio

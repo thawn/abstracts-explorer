@@ -65,6 +65,15 @@ def client(app):
     return app.test_client()
 
 
+@pytest.fixture(autouse=True)
+def _ensure_flask_secret_key():
+    """Give the test app a secret key so session-backed endpoints work in any order."""
+    previous = flask_app.secret_key
+    flask_app.secret_key = "test-secret-key"
+    yield
+    flask_app.secret_key = previous
+
+
 # Note: Flask app fixtures (app, client) are kept in this file as they're specific
 # to web testing and not shared with other test modules.
 
@@ -1912,6 +1921,16 @@ class TestWebUIRunServer:
 class TestPortConflictDetection:
     """Test detection of an already-bound web UI port."""
 
+    @pytest.fixture(autouse=True)
+    def _stub_server_preparation(self):
+        """Keep run_server tests from touching the real database or Chroma store."""
+        with (
+            patch("abstracts_explorer.web_ui.app.warm_up"),
+            patch("abstracts_explorer.web_ui.app._ensure_secret_key"),
+            patch("abstracts_explorer.web_ui.app.init_profiling"),
+        ):
+            yield
+
     def test_port_in_use_returns_true_for_bound_port(self):
         """A listening socket on the probe host is detected as in use."""
         import socket
@@ -2028,6 +2047,16 @@ class TestConferencePluginMapping:
 
 class TestServerInitialization:
     """Test server initialization with production and development modes."""
+
+    @pytest.fixture(autouse=True)
+    def _stub_server_preparation(self):
+        """Keep run_server tests from touching the real database or Chroma store."""
+        with (
+            patch("abstracts_explorer.web_ui.app.warm_up"),
+            patch("abstracts_explorer.web_ui.app._ensure_secret_key"),
+            patch("abstracts_explorer.web_ui.app.init_profiling"),
+        ):
+            yield
 
     def test_run_server_with_waitress_available(self, tmp_path):
         """Test that run_server uses Waitress by default when available."""

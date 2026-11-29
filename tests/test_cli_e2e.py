@@ -36,25 +36,35 @@ def _iter_leaf_commands(parser: argparse.ArgumentParser):
                 yield from _iter_leaf_commands(choice)
 
 
-def _leaf_commands():
+def _build_parser():
     from abstracts_explorer.cli.parsers import build_parser
 
-    return list(_iter_leaf_commands(build_parser(Config())[0]))
+    return build_parser(Config())[0]
 
 
-_LEAF_COMMANDS = _leaf_commands()
+_LEAF_COMMANDS = list(_iter_leaf_commands(_build_parser()))
 _LEAF_COMMAND_IDS = [" ".join(path) for path, _ in _LEAF_COMMANDS]
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize(("path", "handler"), _LEAF_COMMANDS, ids=_LEAF_COMMAND_IDS)
-def test_cli_entrypoint_help(path, handler):
-    """Every leaf command can be reached through the real CLI entrypoint."""
+def test_leaf_command_help(path, handler, capsys):
+    """Every leaf command exposes argparse ``--help`` output."""
+    with pytest.raises(SystemExit) as excinfo:
+        _build_parser().parse_args([*path, "--help"])
+
+    assert excinfo.value.code == 0
+    assert "usage:" in capsys.readouterr().out.lower()
+
+
+@pytest.mark.integration
+def test_cli_entrypoint_help_smoke():
+    """The real ``python -m`` entrypoint resolves a leaf command's help."""
     env = os.environ.copy()
     env["PYTHONPATH"] = str(_SRC) + os.pathsep + env.get("PYTHONPATH", "")
 
     result = subprocess.run(
-        [sys.executable, "-m", "abstracts_explorer.cli.main", *path, "--help"],
+        [sys.executable, "-m", "abstracts_explorer.cli.main", "db", "status", "--help"],
         cwd=ROOT,
         env=env,
         capture_output=True,

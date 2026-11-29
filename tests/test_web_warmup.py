@@ -1,8 +1,16 @@
 """Tests for the web UI server-start warm-up."""
 
+import os
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from abstracts_explorer.web_ui.warmup import warm_up
+
+ROOT = Path(__file__).resolve().parent.parent
+_SRC = ROOT / "src"
 
 
 def test_warm_up_primes_database():
@@ -178,3 +186,51 @@ def test_warm_up_respects_embedding_opt_out():
         warm_up()
 
     mock_em_class.assert_not_called()
+
+
+def test_warm_up_imports_openai_at_startup():
+    """The embedding warm-up path imports the OpenAI client at server startup."""
+    code = textwrap.dedent("""
+        import os
+        import sys
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["DATA_DIR"] = tmp
+            os.environ["EMBEDDING_DB"] = os.path.join(tmp, "chroma")
+            os.environ["EMBEDDING_MODEL"] = "test-embed"
+
+            from abstracts_explorer.web_ui import warmup
+
+            config = SimpleNamespace(
+                warmup_embeddings=True,
+                collection_name="warmup_import",
+                default_conference="",
+                default_year=None,
+            )
+            assert "openai" not in sys.modules, "OpenAI imported before warm-up"
+            with (
+                patch("abstracts_explorer.config.get_config", return_value=config),
+                patch("abstracts_explorer.db.DatabaseManager", return_value=Mock()),
+            ):
+                warmup.warm_up()
+            assert "abstracts_explorer.embeddings" in sys.modules
+            assert "openai" in sys.modules
+            print("ok")
+        """)
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(_SRC) + os.pathsep + env.get("PYTHONPATH", "")
+
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
