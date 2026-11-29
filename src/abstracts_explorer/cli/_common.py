@@ -20,6 +20,9 @@ _WRITE_COMMAND_PATHS: frozenset[tuple[str, ...]] = frozenset(
     {
         ("data", "download"),
         ("data", "delete"),
+        ("db", "migrate"),
+        ("db", "stamp"),
+        ("db", "downgrade"),
         ("embeddings", "create"),
         ("clustering", "run"),
         ("clustering", "cache", "populate"),

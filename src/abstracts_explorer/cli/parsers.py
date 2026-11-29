@@ -1388,6 +1388,76 @@ def build_parser(config: Config) -> tuple[argparse.ArgumentParser, dict[str, arg
     )
 
     # -------------------------------------------------------------------------
+    # db
+    # -------------------------------------------------------------------------
+    db_parser = _add_group(
+        subparsers,
+        "db",
+        "Inspect and migrate the paper database schema",
+        description="Manage schema versions for the paper database.",
+    )
+    groups["db"] = db_parser
+    db_subparsers = db_parser.add_subparsers(dest="db_command", help="Database sub-commands")
+
+    db_status_parser = _add_leaf(
+        db_subparsers,
+        "status",
+        "db_status_command",
+        ("db", "status"),
+        help="Show the current and pending schema revisions",
+        description="Print the current schema revision, head revision, and pending migrations.",
+    )
+    db_status_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print machine-readable JSON",
+    )
+
+    db_migrate_parser = _add_leaf(
+        db_subparsers,
+        "migrate",
+        "db_migrate_command",
+        ("db", "migrate"),
+        help="Apply pending schema migrations",
+        description="Apply pending migrations. A fresh database is created and stamped at head.",
+    )
+    db_migrate_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the SQL that would run without changing the database",
+    )
+
+    db_stamp_parser = _add_leaf(
+        db_subparsers,
+        "stamp",
+        "db_stamp_command",
+        ("db", "stamp"),
+        help="Stamp the database at a revision without running migrations",
+        description="Record a revision as applied without executing migrations. Use with care.",
+    )
+    db_stamp_parser.add_argument("revision", help="Revision to stamp (for example 'head' or '0001_baseline')")
+
+    db_downgrade_parser = _add_leaf(
+        db_subparsers,
+        "downgrade",
+        "db_downgrade_command",
+        ("db", "downgrade"),
+        help="Downgrade the database to a revision (destructive)",
+        description="Run revision downgrade steps. Data may be lost; restore from the OCI registry if needed.",
+    )
+    db_downgrade_parser.add_argument("revision", help="Target revision (for example '-1' or 'base')")
+    db_downgrade_parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Skip the confirmation prompt",
+    )
+    db_downgrade_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the SQL that would run without changing the database",
+    )
+
+    # -------------------------------------------------------------------------
     # serve
     # -------------------------------------------------------------------------
     serve_parser = _add_group(

@@ -88,8 +88,11 @@ them with `--no-verify` unless explicitly asked.
 ## Configuration
 
 - Priority: CLI args > env vars > `.env` > built-in defaults.
-- Key vars: `CHAT_MODEL`, `EMBEDDING_MODEL`, `LLM_BACKEND_URL`, `LLM_BACKEND_AUTH_TOKEN`, `PAPER_DB` (SQLite path or PostgreSQL URL), `EMBEDDING_DB`, `COLLECTION_NAME`, `MAX_CONTEXT_PAPERS`, `DATA_DIR`, `WEB_UI_THREADS`.
+- Key vars: `CHAT_MODEL`, `EMBEDDING_MODEL`, `LLM_BACKEND_URL`, `LLM_BACKEND_AUTH_TOKEN`, `PAPER_DB` (SQLite path or PostgreSQL URL), `EMBEDDING_DB`, `COLLECTION_NAME`, `MAX_CONTEXT_PAPERS`, `DATA_DIR`, `WEB_UI_THREADS`, `AUTO_MIGRATE`.
 - Access via `get_config()` from `abstracts_explorer.config`.
+- Schema is versioned with Alembic (`src/abstracts_explorer/db/migrations/`); new
+  changes need a revision (`uv run alembic revision --autogenerate -m ...`).
+  Inspect/apply with `abstracts-explorer db status|migrate`.
 - Never commit `.env` or secrets.
 
 ## Architecture Notes

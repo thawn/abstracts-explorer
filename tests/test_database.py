@@ -264,15 +264,16 @@ class TestDatabaseManager:
     def test_create_tables_force_bypasses_schema_cache(self, db_manager, monkeypatch):
         """force=True re-runs the schema check even when the URL is cached."""
         from abstracts_explorer import db as database_module
+        import abstracts_explorer.db.migrations as migrations_module
 
         database_module.reset_schema_cache()
         monkeypatch.setattr(DatabaseManager, "_schema_cache_applies", lambda self: True)
         try:
-            with patch.object(database_module.Base.metadata, "create_all") as create_all:
+            with patch.object(migrations_module, "run_migrations") as run_migrations:
                 db_manager.create_tables()
                 db_manager.create_tables(force=True)
 
-            assert create_all.call_count == 2
+            assert run_migrations.call_count == 2
         finally:
             database_module.reset_schema_cache()
             db_manager.close()
@@ -288,43 +289,26 @@ class TestDatabaseManager:
         assert db_manager._schema_ready is True
         db_manager.close()
 
-    def test_create_tables_postgres_duplicate_table_is_success(self, db_manager):
-        """PostgreSQL duplicate_table/object SQLSTATEs are treated as success."""
-        from abstracts_explorer import db as database_module
+    def test_postgres_duplicate_table_is_recognized(self):
+        """PostgreSQL duplicate_table/object SQLSTATEs are idempotent schema errors."""
+        from abstracts_explorer.db.migrations.runner import _is_duplicate_schema_error
 
         for sqlstate in ("42P07", "42710"):
-            database_module.reset_schema_cache()
             orig = _FakeOrig(sqlstate=sqlstate, diag=None)
             exc = sqlalchemy_exc.ProgrammingError("CREATE TABLE", {}, orig)
-            db_manager._session = None
-            db_manager.engine = Mock()
-            db_manager.engine.dialect.name = "postgresql"
-            with patch.object(database_module.Base.metadata, "create_all", side_effect=exc):
-                db_manager.create_tables(force=True)
-            assert db_manager._schema_ready is True
+            assert _is_duplicate_schema_error(exc) is True
 
-        database_module.reset_schema_cache()
-        db_manager.close()
+    def test_postgres_pg_type_race_is_recognized(self):
+        """The pg_type unique-violation race is an idempotent schema error."""
+        from abstracts_explorer.db.migrations.runner import _is_duplicate_schema_error
 
-    def test_create_tables_postgres_pg_type_race_is_success(self, db_manager):
-        """The pg_type unique-violation race is treated as success."""
-        from abstracts_explorer import db as database_module
-
-        database_module.reset_schema_cache()
         orig = _FakeOrig(
             sqlstate="23505",
             diag=SimpleNamespace(constraint_name="pg_type_typname_nsp_index"),
         )
         exc = sqlalchemy_exc.IntegrityError("CREATE TABLE", {}, orig)
-        db_manager._session = None
-        db_manager.engine = Mock()
-        db_manager.engine.dialect.name = "postgresql"
-        with patch.object(database_module.Base.metadata, "create_all", side_effect=exc):
-            db_manager.create_tables(force=True)
 
-        assert db_manager._schema_ready is True
-        database_module.reset_schema_cache()
-        db_manager.close()
+        assert _is_duplicate_schema_error(exc) is True
 
     def test_create_tables_unrelated_error_containing_duplicate_raises(self, db_manager):
         """A non-schema error whose text contains 'duplicate' is not swallowed."""

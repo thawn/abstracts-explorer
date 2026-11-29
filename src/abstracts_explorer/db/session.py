@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 from typing import Any, Optional
 
-from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.exc import OperationalError, ProgrammingError, IntegrityError
@@ -16,9 +16,6 @@ from sqlalchemy.exc import OperationalError, ProgrammingError, IntegrityError
 # Import Pydantic models from plugin framework
 
 # Import SQLAlchemy models
-from abstracts_explorer.db_models import (
-    Base,
-)
 from abstracts_explorer.metadata_cache import MetadataCache
 
 
@@ -130,6 +127,7 @@ class SessionMixin:
         config = get_config()
         self.database_url = config.database_url
         self.read_only = bool(config.read_only)
+        self.auto_migrate = bool(config.auto_migrate)
 
         self.engine: Optional[Engine] = None
         self.SessionLocal: Optional[sessionmaker] = None
@@ -159,10 +157,7 @@ class SessionMixin:
             if self._session is None:
                 self.connect()
             if not self._schema_ready:
-                if self.read_only:
-                    self._schema_ready = True
-                else:
-                    self.create_tables()
+                self.create_tables()
             assert self._session is not None
             return self._session
 
@@ -349,17 +344,6 @@ class SessionMixin:
                 self.connect()
             assert self.engine is not None
 
-            if self.read_only:
-                # Verify the existing schema without creating it.
-                schema_inspector = inspect(self.engine)
-                missing = [
-                    table_name for table_name in Base.metadata.tables if not schema_inspector.has_table(table_name)
-                ]
-                if missing:
-                    raise DatabaseError("Database schema is missing in read-only mode: " + ", ".join(sorted(missing)))
-                self._schema_ready = True
-                return
-
             with _SCHEMA_CREATE_LOCK:
                 if not force and self._schema_cache_applies():
                     with _SCHEMA_LOCK:
@@ -367,27 +351,25 @@ class SessionMixin:
                             self._schema_ready = True
                             return
 
+                from abstracts_explorer.db.migrations import run_migrations, verify_schema
+
                 try:
-                    # Create tables only if they don't exist (checkfirst=True is the default)
-                    # This makes the operation idempotent
-                    Base.metadata.create_all(bind=self.engine, checkfirst=True)
+                    if self.read_only:
+                        verify_schema(self.engine, self.database_url)
+                    else:
+                        run_migrations(self.engine, self.database_url, auto_migrate=self.auto_migrate)
                     self._mark_schema_ready()
-                    logger.debug("Database tables created successfully")
+                    logger.debug("Database schema is ready")
+                except DatabaseError:
+                    raise
                 except (OperationalError, ProgrammingError, IntegrityError) as e:
-                    # These exceptions can occur when tables already exist, especially with:
-                    # - Race conditions in concurrent environments
-                    # - PostgreSQL's pg_type_typname_nsp_index constraint
-                    # - SQLite "table already exists" errors
                     if _is_duplicate_schema_error(e, self.engine.dialect.name):
-                        # Tables already exist - this is fine, just log it
                         self._mark_schema_ready()
                         logger.debug(f"Tables already exist (this is normal): {str(e)}")
                         return
-                    # For other database errors, re-raise with context
-                    raise DatabaseError(f"Failed to create tables: {str(e)}") from e
+                    raise DatabaseError(f"Failed to initialize database schema: {str(e)}") from e
                 except Exception as e:
-                    # Catch any other unexpected errors
-                    raise DatabaseError(f"Failed to create tables: {str(e)}") from e
+                    raise DatabaseError(f"Failed to initialize database schema: {str(e)}") from e
 
     def _schema_cache_applies(self) -> bool:
         """

@@ -52,6 +52,12 @@ if TYPE_CHECKING:
         feedback_stats_command,
     )
     from abstracts_explorer.cli.main import __version__, main
+    from abstracts_explorer.cli.migrations import (
+        db_downgrade_command,
+        db_migrate_command,
+        db_stamp_command,
+        db_status_command,
+    )
     from abstracts_explorer.cli.pipeline import (
         _build_pre_process_clustering_args,
         _build_pre_process_embeddings_args,
@@ -87,6 +93,10 @@ _LAZY_IMPORTS = {
     "cluster_embeddings_command": "abstracts_explorer.cli.clustering",
     "pre_generate_clustering_command": "abstracts_explorer.cli.clustering",
     "delete_data_command": "abstracts_explorer.cli.data_mgmt",
+    "db_downgrade_command": "abstracts_explorer.cli.migrations",
+    "db_migrate_command": "abstracts_explorer.cli.migrations",
+    "db_stamp_command": "abstracts_explorer.cli.migrations",
+    "db_status_command": "abstracts_explorer.cli.migrations",
     "consistency_check_command": "abstracts_explorer.cli.consistency",
     "_download_single": "abstracts_explorer.cli.download",
     "_report_failed_downloads": "abstracts_explorer.cli.download",
@@ -167,6 +177,10 @@ __all__ = [
     "cluster_embeddings_command",
     "consistency_check_command",
     "create_embeddings_command",
+    "db_downgrade_command",
+    "db_migrate_command",
+    "db_stamp_command",
+    "db_status_command",
     "delete_data_command",
     "download_command",
     "eval_clear_command",
