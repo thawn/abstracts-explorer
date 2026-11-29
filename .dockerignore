@@ -36,8 +36,8 @@ chroma_db/
 *.db-shm
 *.db-wal
 
-# Documentation
-docs/_build/
+# Documentation (source and built output are not needed in the image)
+docs/
 *.md
 # But include README and DOCKER quick start
 !README.md
@@ -53,6 +53,11 @@ docs/_build/
 # OS
 .DS_Store
 Thumbs.db
+
+# Deployment assets not needed in the application image
+caddy/
+nginx/
+systemd/
 
 # Temporary files
 tmp/
