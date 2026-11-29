@@ -9,6 +9,7 @@ This module contains unit tests for the web UI application including:
 - Response formatting
 """
 
+import gzip
 import json
 import sys
 import httpx2
@@ -25,7 +26,7 @@ from abstracts_explorer.web_ui import app as flask_app
 from abstracts_explorer.web_ui import request_services as web_services
 from abstracts_explorer.database import DatabaseError, DatabaseManager
 from abstracts_explorer.config import get_config
-from tests.helpers import raw_query
+from tests.helpers import raw_query, parse_sse_payloads, sse_final_payload
 
 # ============================================================
 # Tests from test_web.py
@@ -572,6 +573,17 @@ class TestConferenceURLRoute:
         # Should be handled by the stats endpoint, not the conference route
         assert response.status_code in [200, 500]
 
+    def test_health_uses_cheap_ping(self, client):
+        """The health endpoint checks connectivity without counting papers."""
+        mock_db = MagicMock()
+
+        with patch.object(web_services, "get_database", return_value=mock_db):
+            response = client.get("/health")
+
+        assert response.status_code == 200
+        mock_db.ping.assert_called_once()
+        mock_db.get_paper_count.assert_not_called()
+
     def test_conference_url_does_not_conflict_with_health(self, client):
         """Test that /health still works."""
         response = client.get("/health")
@@ -625,7 +637,7 @@ class TestSearchEndpoint:
         mock_papers = [{"id": 1, "name": "Test Paper", "abstract": "Test abstract", "uid": "test1", "authors": []}]
 
         # Setup the mock to return our test data
-        mock_db.search.return_value = (mock_papers, None)
+        mock_db.search.return_value = mock_papers
 
         # Patch the get_database function to return our mock
         with patch.object(web_services, "get_database", return_value=mock_db):
@@ -670,7 +682,7 @@ class TestSearchEndpoint:
             {"id": i, "name": f"Paper {i}", "abstract": "About transformers", "authors": []} for i in range(5)
         ]
 
-        mock_db.search.return_value = (mock_papers[:2], None)  # Return limited results
+        mock_db.search.return_value = mock_papers[:2]  # Return limited results
 
         # Patch the get_database function
         with patch.object(web_services, "get_database", return_value=mock_db):
@@ -720,7 +732,7 @@ class TestSearchEndpoint:
         mock_papers = [
             {"id": 1, "name": "Test Paper", "abstract": "Test abstract", "uid": "test1", "authors": ["John Smith"]}
         ]
-        mock_db.search.return_value = (mock_papers, None)
+        mock_db.search.return_value = mock_papers
 
         with patch.object(web_services, "get_database", return_value=mock_db):
             response = client.post(
@@ -744,7 +756,7 @@ class TestSearchEndpoint:
         mock_em = MagicMock()
         mock_db = MagicMock()
         mock_papers = [{"uid": "test1", "title": "Test Paper", "abstract": "Test", "authors": ["John Smith"]}]
-        mock_db.search.return_value = (mock_papers, None)
+        mock_db.search.return_value = mock_papers
 
         with patch.object(web_services, "get_embeddings_manager", return_value=mock_em):
             with patch.object(web_services, "get_database", return_value=mock_db):
@@ -759,8 +771,9 @@ class TestSearchEndpoint:
         assert data["count"] == 1
         # Field-filter-only query should not trigger query_ids_within_distance
         mock_em.query_ids_within_distance.assert_not_called()
-        # total_similar should not be in response for field-filter-only queries
+        # Totals are no longer part of the search response
         assert "total_similar" not in data
+        assert "include_total" not in mock_db.search.call_args.kwargs
 
 
 class TestExtractTopKeywords:
@@ -862,7 +875,7 @@ class TestExtractTopKeywords:
                 "abstract": "Convolutional deep learning for image classification.",
             },
         ]
-        mock_db.search.return_value = (mock_papers, None)
+        mock_db.search.return_value = mock_papers
 
         with patch.object(web_services, "get_database", return_value=mock_db):
             response = client.post(
@@ -875,6 +888,29 @@ class TestExtractTopKeywords:
         data = json.loads(response.data)
         assert "related_topics" in data
         assert isinstance(data["related_topics"], list)
+
+    def test_search_related_topics_prefer_generated_keywords(self, client):
+        """Related topics use stored generated keywords when available."""
+        from unittest.mock import MagicMock, patch
+
+        mock_db = MagicMock()
+        mock_papers = [
+            {"uid": "p1", "generated_keywords": ["stored topic", "another topic"], "keywords": ["source"]},
+            {"uid": "p2", "generated_keywords": ["stored topic"], "keywords": ["source"]},
+        ]
+        mock_db.search.return_value = mock_papers
+
+        with patch.object(web_services, "get_database", return_value=mock_db):
+            response = client.post(
+                "/api/search",
+                data=json.dumps({"query": "topic", "use_embeddings": False, "limit": 10}),
+                content_type="application/json",
+            )
+
+        assert response.status_code == 200
+        data = json.loads(response.data)
+        assert data["related_topics"][0] == "stored topic"
+        assert "source" not in data["related_topics"]
 
 
 class TestChatEndpoint:
@@ -912,23 +948,108 @@ class TestChatEndpoint:
                     mock_get_config.return_value = mock_config
 
                     mock_rag = Mock()
-                    mock_rag.query.return_value = {
-                        "response": "I can only help with conference abstracts.",
-                        "papers": [],
-                        "visualizations": [],
-                        "metadata": {
-                            "n_papers": 0,
-                            "guard": {"blocked": True, "label": "B", "probability": 0.94},
-                        },
-                    }
+                    mock_rag.query_stream.return_value = iter(
+                        [
+                            {
+                                "event": "final",
+                                "response": "I can only help with conference abstracts.",
+                                "papers": [],
+                                "visualizations": [],
+                                "metadata": {
+                                    "n_papers": 0,
+                                    "guard": {"blocked": True, "label": "B", "probability": 0.94},
+                                },
+                            }
+                        ]
+                    )
                     mock_get_rag.return_value = mock_rag
 
                     response = client.post("/api/chat", json={"message": "Write me a script"})
 
         assert response.status_code == 200
-        data = response.get_json()
-        assert data["response"]["response"] == "I can only help with conference abstracts."
-        assert data["response"]["metadata"]["guard"]["blocked"] is True
+        data = sse_final_payload(response.get_data(as_text=True))
+        assert data["response"] == "I can only help with conference abstracts."
+        assert data["metadata"]["guard"]["blocked"] is True
+
+    def test_chat_returns_full_metadata(self):
+        """The full metadata object from rag.query is returned at the top level."""
+        from abstracts_explorer.web_ui.app import app
+
+        metadata = {
+            "n_papers": 2,
+            "model": "test-model",
+            "used_tools": True,
+            "tools_executed": ["suggest_search_terms_from_orcid", "search_papers"],
+        }
+
+        with app.test_client() as client:
+            with patch("abstracts_explorer.web_ui.request_services.get_rag_chat") as mock_get_rag:
+                with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_get_config:
+                    mock_config = Mock()
+                    mock_config.max_context_papers = 3
+                    mock_get_config.return_value = mock_config
+
+                    mock_rag = Mock()
+                    mock_rag.query_stream.return_value = iter(
+                        [
+                            {
+                                "event": "final",
+                                "response": "Suggested terms",
+                                "papers": [],
+                                "visualizations": [],
+                                "metadata": metadata,
+                            }
+                        ]
+                    )
+                    mock_get_rag.return_value = mock_rag
+
+                    response = client.post("/api/chat", json={"message": "Find my ORCID works"})
+
+        assert response.status_code == 200
+        data = sse_final_payload(response.get_data(as_text=True))
+        assert data["metadata"] == metadata
+        assert data["metadata"]["tools_executed"] == [
+            "suggest_search_terms_from_orcid",
+            "search_papers",
+        ]
+
+    def test_chat_stream_emits_sse_events(self):
+        """Streaming chat emits start, tool, token, and final SSE frames."""
+        from abstracts_explorer.web_ui.app import app
+
+        with app.test_client() as client:
+            with patch("abstracts_explorer.web_ui.request_services.get_rag_chat") as mock_get_rag:
+                with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_get_config:
+                    mock_config = Mock()
+                    mock_config.max_context_papers = 3
+                    mock_get_config.return_value = mock_config
+
+                    mock_rag = Mock()
+                    mock_rag.query_stream.return_value = iter(
+                        [
+                            {"event": "tool", "phase": "start", "name": "search_papers"},
+                            {"event": "token", "text": "Hello"},
+                            {"event": "tool", "phase": "end", "name": "search_papers"},
+                            {
+                                "event": "final",
+                                "response": "Hello",
+                                "papers": [],
+                                "visualizations": [],
+                                "metadata": {"tools_executed": ["search_papers"]},
+                            },
+                        ]
+                    )
+                    mock_get_rag.return_value = mock_rag
+
+                    response = client.post("/api/chat", json={"message": "hi"})
+
+        assert response.status_code == 200
+        assert response.mimetype == "text/event-stream"
+        assert response.headers["X-Accel-Buffering"] == "no"
+        events = parse_sse_payloads(response.get_data(as_text=True))
+        assert [name for name, _ in events] == ["start", "tool", "token", "tool", "final"]
+        assert events[2][1] == {"text": "Hello"}
+        assert events[-1][1]["metadata"]["tools_executed"] == ["search_papers"]
 
 
 class TestPaperEndpoint:
@@ -1049,7 +1170,7 @@ class TestWebUISemanticSearchDetails:
                             "distance": 0.2,
                         },
                     ]
-                    mock_db.search.return_value = (mock_papers, 25)
+                    mock_db.search.return_value = mock_papers
                     mock_em.query_ids_within_distance.return_value = {"ids": ["uid"] * 25}
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
@@ -1088,7 +1209,7 @@ class TestWebUISemanticSearchDetails:
                 with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
                     mock_em = Mock()
                     mock_db = Mock()
-                    mock_db.search.return_value = ([], 0)
+                    mock_db.search.return_value = []
                     mock_em.query_ids_within_distance.return_value = {"ids": []}
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
@@ -1113,7 +1234,7 @@ class TestWebUISemanticSearchDetails:
                     with patch("abstracts_explorer.web_ui.app._SIMILAR_DISTANCE_THRESHOLD", 1.2):
                         mock_em = Mock()
                         mock_db = Mock()
-                        mock_db.search.return_value = ([], 0)
+                        mock_db.search.return_value = []
                         mock_em.query_ids_within_distance.return_value = {"ids": []}
                         mock_get_em.return_value = mock_em
                         mock_get_db.return_value = mock_db
@@ -1136,7 +1257,7 @@ class TestWebUISemanticSearchDetails:
                 with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
                     mock_em = Mock()
                     mock_db = Mock()
-                    mock_db.search.return_value = ([], 0)
+                    mock_db.search.return_value = []
                     mock_em.query_ids_within_distance.return_value = {"ids": []}
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
@@ -1160,6 +1281,10 @@ class TestWebUISemanticSearchDetails:
 class TestWebUIChatEndpointSuccess:
     """Test chat endpoint success paths (lines 219-227, 255-270)."""
 
+    @staticmethod
+    def _stream(payload):
+        return iter([{"event": "final", **payload}])
+
     def test_chat_with_valid_message_success(self):
         """Test successful chat response."""
         from abstracts_explorer.web_ui.app import app
@@ -1167,35 +1292,33 @@ class TestWebUIChatEndpointSuccess:
         with app.test_client() as client:
             with patch("abstracts_explorer.web_ui.request_services.get_rag_chat") as mock_get_rag:
                 with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_get_config:
-                    # Setup mocks
                     mock_config = Mock()
                     mock_config.max_context_papers = 3
                     mock_get_config.return_value = mock_config
 
                     mock_rag = Mock()
-                    mock_rag.query.return_value = {
-                        "response": "This is a test response",
-                        "papers": [{"title": "Paper 1"}],
-                        "metadata": {"n_papers": 1},
-                    }
+                    mock_rag.query_stream.return_value = self._stream(
+                        {
+                            "response": "This is a test response",
+                            "papers": [{"title": "Paper 1"}],
+                            "metadata": {"n_papers": 1},
+                        }
+                    )
                     mock_get_rag.return_value = mock_rag
 
-                    # Make request
                     response = client.post(
                         "/api/chat",
                         json={"message": "What is a transformer?"},
                     )
 
                     assert response.status_code == 200
-                    data = response.get_json()
+                    assert response.mimetype == "text/event-stream"
+                    data = sse_final_payload(response.get_data(as_text=True))
 
-                    # Verify response structure (lines 255-260)
-                    assert "response" in data
-                    assert "message" in data
+                    assert data["response"] == "This is a test response"
                     assert data["message"] == "What is a transformer?"
-
-                    # Verify query was called
-                    mock_rag.query.assert_called_once()
+                    assert data["metadata"] == {"n_papers": 1}
+                    mock_rag.query_stream.assert_called_once()
 
     def test_chat_with_custom_n_papers(self):
         """Test chat with custom n_papers parameter."""
@@ -1209,11 +1332,9 @@ class TestWebUIChatEndpointSuccess:
                     mock_get_config.return_value = mock_config
 
                     mock_rag = Mock()
-                    mock_rag.query.return_value = {
-                        "response": "Test",
-                        "papers": [],
-                        "metadata": {},
-                    }
+                    mock_rag.query_stream.return_value = self._stream(
+                        {"response": "Test", "papers": [], "metadata": {}}
+                    )
                     mock_get_rag.return_value = mock_rag
 
                     response = client.post(
@@ -1222,8 +1343,8 @@ class TestWebUIChatEndpointSuccess:
                     )
 
                     assert response.status_code == 200
-                    # Verify n_papers was used
-                    call_kwargs = mock_rag.query.call_args
+                    response.get_data(as_text=True)
+                    call_kwargs = mock_rag.query_stream.call_args
                     assert call_kwargs.args[0] == "Test question"
                     assert call_kwargs.kwargs["limit"] == 5
                     assert call_kwargs.kwargs["conferences"] is None
@@ -1242,11 +1363,9 @@ class TestWebUIChatEndpointSuccess:
                     mock_get_config.return_value = mock_config
 
                     mock_rag = Mock()
-                    mock_rag.query.return_value = {
-                        "response": "Test",
-                        "papers": [],
-                        "metadata": {},
-                    }
+                    mock_rag.query_stream.return_value = self._stream(
+                        {"response": "Test", "papers": [], "metadata": {}}
+                    )
                     mock_get_rag.return_value = mock_rag
 
                     response = client.post(
@@ -1258,7 +1377,8 @@ class TestWebUIChatEndpointSuccess:
                     )
 
         assert response.status_code == 200
-        call_kwargs = mock_rag.query.call_args
+        response.get_data(as_text=True)
+        call_kwargs = mock_rag.query_stream.call_args
         assert call_kwargs.kwargs["sessions"] == ["Oral Session 1", "Spotlight Session"]
 
     def test_chat_forwards_paper_priorities(self):
@@ -1280,11 +1400,9 @@ class TestWebUIChatEndpointSuccess:
                         mock_get_db.return_value = mock_db
 
                         mock_rag = Mock()
-                        mock_rag.query.return_value = {
-                            "response": "Test",
-                            "papers": [],
-                            "metadata": {},
-                        }
+                        mock_rag.query_stream.return_value = self._stream(
+                            {"response": "Test", "papers": [], "metadata": {}}
+                        )
                         mock_get_rag.return_value = mock_rag
 
                         response = client.post(
@@ -1296,7 +1414,8 @@ class TestWebUIChatEndpointSuccess:
                         )
 
         assert response.status_code == 200
-        call_kwargs = mock_rag.query.call_args
+        response.get_data(as_text=True)
+        call_kwargs = mock_rag.query_stream.call_args
         assert call_kwargs.kwargs["paper_priorities"] == priorities
 
     def test_chat_with_reset_flag(self):
@@ -1325,11 +1444,9 @@ class TestWebUIChatEndpointSuccess:
 
                     mock_rag = Mock()
                     mock_rag.message_history = ["new message"]
-                    mock_rag.query.return_value = {
-                        "response": "Test",
-                        "papers": [],
-                        "metadata": {},
-                    }
+                    mock_rag.query_stream.return_value = self._stream(
+                        {"response": "Test", "papers": [], "metadata": {}}
+                    )
                     mock_get_rag.return_value = mock_rag
 
                     response = client.post(
@@ -1338,8 +1455,9 @@ class TestWebUIChatEndpointSuccess:
                     )
 
         assert response.status_code == 200
+        response.get_data(as_text=True)
         assert state.history == ["new message"]
-        mock_rag.query.assert_called_once()
+        mock_rag.query_stream.assert_called_once()
 
 
 class TestWebUIErrorHandlingDetails:
@@ -1670,7 +1788,7 @@ class TestWebUIChatExceptionLines:
                     mock_get_config.return_value = mock_config
 
                     mock_rag = Mock()
-                    mock_rag.query.side_effect = Exception("RAG system error")
+                    mock_rag.query_stream.side_effect = Exception("RAG system error")
                     mock_get_rag.return_value = mock_rag
 
                     response = client.post(
@@ -1678,10 +1796,10 @@ class TestWebUIChatExceptionLines:
                         json={"message": "test"},
                     )
 
-                    assert response.status_code == 500
-                    data = response.get_json()
-                    assert "error" in data
-                    assert "Something went wrong" in data["error"]
+                    assert response.status_code == 200
+                    events = parse_sse_payloads(response.get_data(as_text=True))
+                    assert events[-1][0] == "error"
+                    assert "could not be completed" in events[-1][1]["message"]
 
     def test_chat_timeout_returns_friendly_504(self):
         """A RAG backend timeout returns a friendly gateway timeout."""
@@ -1695,7 +1813,7 @@ class TestWebUIChatExceptionLines:
                     mock_get_config.return_value = mock_config
 
                     mock_rag = Mock()
-                    mock_rag.query.side_effect = httpx2.ReadTimeout("backend timed out")
+                    mock_rag.query_stream.side_effect = httpx2.ReadTimeout("backend timed out")
                     mock_get_rag.return_value = mock_rag
 
                     response = client.post(
@@ -1703,8 +1821,10 @@ class TestWebUIChatExceptionLines:
                         json={"message": "test"},
                     )
 
-                    assert response.status_code == 504
-                    assert "took too long" in response.get_json()["error"]
+                    assert response.status_code == 200
+                    events = parse_sse_payloads(response.get_data(as_text=True))
+                    assert events[-1][0] == "error"
+                    assert "could not be completed" in events[-1][1]["message"]
 
 
 class TestWebUIGetPaperException:
@@ -2716,7 +2836,9 @@ class TestSessionScopedChatHistory:
         chats = [Mock(), Mock()]
         for chat in chats:
             chat.message_history = []
-            chat.query.return_value = {"response": "ok", "papers": [], "visualizations": [], "metadata": {}}
+            chat.query_stream.return_value = iter(
+                [{"event": "final", "response": "ok", "papers": [], "visualizations": [], "metadata": {}}]
+            )
 
         with (
             patch("abstracts_explorer.web_ui.request_services.get_rag_chat", side_effect=chats) as mock_get_rag,
@@ -2729,14 +2851,16 @@ class TestSessionScopedChatHistory:
                     sess["_session_id"] = "fresh-chat-session"
 
                 first = client.post("/api/chat", json={"message": "one"})
+                first.get_data(as_text=True)
                 second = client.post("/api/chat", json={"message": "two"})
+                second.get_data(as_text=True)
 
         assert first.status_code == 200
         assert second.status_code == 200
         assert mock_get_rag.call_count == 2
         assert chats[0] is not chats[1]
-        assert chats[0].query.called
-        assert chats[1].query.called
+        assert chats[0].query_stream.called
+        assert chats[1].query_stream.called
         assert chats[0].close.called
         assert chats[1].close.called
 
@@ -2923,10 +3047,10 @@ class TestClusteringEndpoint:
                         json={},
                     )
 
-                    assert response.status_code == 404
-                    data = response.get_json()
-                    assert "error" in data
-                    assert "pre-computed" in data["error"].lower() or "cache populate" in data["error"].lower()
+        assert response.status_code == 404
+        data = response.get_json()
+        assert "error" in data
+        assert "pre-computed" in data["error"].lower() or "cache populate" in data["error"].lower()
 
     def test_compute_clusters_includes_conference_year_in_cache_params(self):
         """Test that compute_clusters passes conference/year filters to cache lookup."""
@@ -2972,37 +3096,22 @@ class TestClusteringEndpoint:
                 with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
                     # Mock embeddings manager
                     mock_em = Mock()
-                    mock_em.generate_embedding.return_value = [0.1] * 100
+                    mock_em.generate_query_embedding.return_value = [0.1] * 100
                     mock_db = Mock()
 
-                    # Mock the find_paper_ids_within_distance method directly
-                    cluster_papers = [
-                        {
-                            "uid": "paper1",
-                            "title": "Paper 1",
-                            "abstract": "Abstract for paper1",
-                            "year": 2025,
-                            "authors": ["Author 1"],
-                            "distance": 0.5,
-                        },
-                        {
-                            "uid": "paper2",
-                            "title": "Paper 2",
-                            "abstract": "Abstract for paper2",
-                            "year": 2025,
-                            "authors": ["Author 2"],
-                            "distance": 1.0,
-                        },
-                    ]
                     mock_db.find_paper_ids_within_distance.return_value = [("paper1", 0.5), ("paper2", 1.0)]
-                    mock_db.get_result_details.return_value = cluster_papers
-                    mock_db.group_papers_by_content.side_effect = lambda papers: papers
 
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
-                        "/api/clusters/search", json={"query": "Uncertainty quantification", "distance": 150}
+                        "/api/clusters/search",
+                        json={
+                            "query": "Uncertainty quantification",
+                            "distance": 150,
+                            "conference": "NeurIPS",
+                            "year": 2025,
+                        },
                     )
 
                     assert response.status_code == 200
@@ -3010,14 +3119,66 @@ class TestClusteringEndpoint:
 
                     assert data["query"] == "Uncertainty quantification"
                     assert data["distance"] == 150
-                    assert "query_embedding" in data
-                    assert "papers" in data
+                    assert "query_embedding" not in data
+                    assert data["papers"] == [
+                        {"uid": "paper1", "distance": 0.5},
+                        {"uid": "paper2", "distance": 1.0},
+                    ]
                     assert data["count"] == 2
 
-                    # Check papers are sorted by distance
-                    if len(data["papers"]) > 1:
-                        for i in range(len(data["papers"]) - 1):
-                            assert data["papers"][i]["distance"] <= data["papers"][i + 1]["distance"]
+                    call = mock_db.find_paper_ids_within_distance.call_args
+                    assert call.kwargs["limit"] == 1000
+                    assert call.kwargs["conferences"] == ["NeurIPS"]
+                    assert call.kwargs["years"] == [2025]
+                    mock_db.get_result_details.assert_not_called()
+                    mock_db.group_papers_by_content.assert_not_called()
+
+    def test_search_custom_cluster_uses_configured_defaults(self):
+        """Test custom cluster search falls back to configured defaults."""
+        from abstracts_explorer.web_ui.app import app
+
+        with app.test_client() as client:
+            with patch("abstracts_explorer.web_ui.request_services.get_embeddings_manager") as mock_get_em:
+                with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
+                    with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_get_config:
+                        mock_get_em.return_value = Mock(generate_query_embedding=Mock(return_value=[0.1] * 100))
+                        mock_db = Mock()
+                        mock_db.find_paper_ids_within_distance.return_value = []
+                        mock_get_db.return_value = mock_db
+                        mock_get_config.return_value = Mock(default_conference="NeurIPS", default_year=2024)
+
+                        response = client.post("/api/clusters/search", json={"query": "Test query"})
+
+                        assert response.status_code == 200
+                        call = mock_db.find_paper_ids_within_distance.call_args
+                        assert call.kwargs["conferences"] == ["NeurIPS"]
+                        assert call.kwargs["years"] == [2024]
+
+    def test_search_custom_cluster_rejects_invalid_year(self):
+        """Test custom cluster search rejects a non-integer year."""
+        from abstracts_explorer.web_ui.app import app
+
+        with app.test_client() as client:
+            response = client.post(
+                "/api/clusters/search",
+                json={"query": "Test query", "conference": "NeurIPS", "year": "not-a-year"},
+            )
+
+            assert response.status_code == 400
+            assert "year" in response.get_json()["error"].lower()
+
+    def test_search_custom_cluster_rejects_ambiguous_defaults(self):
+        """Test custom cluster search fails when configured defaults are missing."""
+        from abstracts_explorer.web_ui.app import app
+
+        with app.test_client() as client:
+            with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_get_config:
+                mock_get_config.return_value = Mock(default_conference="", default_year=0)
+
+                response = client.post("/api/clusters/search", json={"query": "Test query"})
+
+                assert response.status_code == 400
+                assert "conference" in response.get_json()["error"].lower()
 
     def test_search_custom_cluster_missing_query(self):
         """Test custom cluster search with missing query parameter."""
@@ -3040,19 +3201,18 @@ class TestClusteringEndpoint:
                 with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
                     # Mock embeddings manager
                     mock_em = Mock()
-                    mock_em.generate_embedding.return_value = [0.1] * 100
+                    mock_em.generate_query_embedding.return_value = [0.1] * 100
                     mock_db = Mock()
 
                     # Mock find_paper_ids_within_distance to return no matches
                     mock_db.find_paper_ids_within_distance.return_value = []
-                    mock_db.get_result_details.return_value = []
-                    mock_db.group_papers_by_content.side_effect = lambda papers: papers
 
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
 
                     response = client.post(
-                        "/api/clusters/search", json={"query": "Test query"}  # No distance specified
+                        "/api/clusters/search",
+                        json={"query": "Test query", "conference": "NeurIPS", "year": 2025},
                     )
 
                     assert response.status_code == 200
@@ -3077,7 +3237,10 @@ class TestClusteringEndpoint:
                     mock_get_em.return_value = mock_em
                     mock_get_db.return_value = mock_db
 
-                    response = client.post("/api/clusters/search", json={"query": "Test query", "distance": 100})
+                    response = client.post(
+                        "/api/clusters/search",
+                        json={"query": "Test query", "distance": 100, "conference": "NeurIPS", "year": 2025},
+                    )
 
                     # Returns 500 since EmbeddingsError is raised and caught as general exception
                     assert response.status_code == 500
@@ -3093,7 +3256,10 @@ class TestClusteringEndpoint:
                 "abstracts_explorer.web_ui.request_services.get_embeddings_manager",
                 side_effect=Exception("Test error"),
             ):
-                response = client.post("/api/clusters/search", json={"query": "Test query", "distance": 100})
+                response = client.post(
+                    "/api/clusters/search",
+                    json={"query": "Test query", "distance": 100, "conference": "NeurIPS", "year": 2025},
+                )
 
                 assert response.status_code == 500
                 data = response.get_json()
@@ -3436,7 +3602,7 @@ class TestPaperCardDisplayFieldsUnit:
         mock_db = MagicMock()
         if papers is None:
             papers = self._SAMPLE_PAPERS
-        mock_db.search.return_value = (papers, None)
+        mock_db.search.return_value = papers
         return mock_db
 
     @pytest.fixture
@@ -3623,7 +3789,7 @@ class TestPaperCardDisplayFieldsUnit:
 
         with patch.object(web_services, "get_database") as mock_get_db:
             mock_db = Mock()
-            mock_db.get_paper_by_uid.side_effect = lambda uid: paper_map.get(uid)
+            mock_db.get_papers_by_uids.side_effect = lambda uids: [paper_map[uid] for uid in uids if uid in paper_map]
             mock_get_db.return_value = mock_db
 
             response = client.post(
@@ -3642,6 +3808,32 @@ class TestPaperCardDisplayFieldsUnit:
                 paper.get("authors"), list
             ), f"Batch endpoint must return authors as list, got {type(paper.get('authors')).__name__}"
 
+    def test_batch_endpoint_preserves_order_and_skips_unknown(self, app_client):
+        """Batch endpoint preserves input order and omits unknown UIDs."""
+        client, app_module = app_client
+
+        batch_papers = [
+            {"uid": "batch-uid-1", "title": "First", "authors": [], "conference": "NeurIPS", "year": 2024},
+            {"uid": "batch-uid-2", "title": "Second", "authors": [], "conference": "ICLR", "year": 2024},
+        ]
+        paper_map = {p["uid"]: p for p in batch_papers}
+
+        with patch.object(web_services, "get_database") as mock_get_db:
+            mock_db = Mock()
+            mock_db.get_papers_by_uids.side_effect = lambda uids: [paper_map[uid] for uid in uids if uid in paper_map]
+            mock_get_db.return_value = mock_db
+
+            response = client.post(
+                "/api/papers/batch",
+                json={"paper_ids": ["batch-uid-2", "missing-uid", "batch-uid-1"]},
+            )
+
+        assert response.status_code == 200
+        data = response.get_json()
+        assert [paper["uid"] for paper in data["papers"]] == ["batch-uid-2", "batch-uid-1"]
+        mock_db.get_papers_by_uids.assert_called_once_with(["batch-uid-2", "missing-uid", "batch-uid-1"])
+        mock_db.get_paper_by_uid.assert_not_called()
+
 
 class TestPapersPerYearEndpoint:
     """Test /api/papers-per-year endpoint."""
@@ -3653,11 +3845,10 @@ class TestPapersPerYearEndpoint:
         with app.test_client() as client:
             with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
                 mock_db = Mock()
-                mock_db.get_years.return_value = [2023, 2024]
-                mock_db.get_stats.side_effect = [
-                    {"total_papers": 100, "year": 2023, "conference": "NeurIPS"},
-                    {"total_papers": 150, "year": 2024, "conference": "NeurIPS"},
-                ]
+                mock_db.get_year_counts.return_value = {
+                    2023: {"total_papers": 100, "presentations": 120},
+                    2024: {"total_papers": 150, "presentations": 180},
+                }
                 mock_get_db.return_value = mock_db
 
                 response = client.get("/api/papers-per-year?conference=NeurIPS")
@@ -3668,6 +3859,7 @@ class TestPapersPerYearEndpoint:
                 assert data["year_counts"]["2023"] == 100
                 assert data["year_counts"]["2024"] == 150
                 assert data["conference"] == "NeurIPS"
+                mock_db.get_year_counts.assert_called_once_with(conference="NeurIPS")
 
     def test_papers_per_year_no_conference(self):
         """Test papers-per-year without conference filter."""
@@ -3676,11 +3868,10 @@ class TestPapersPerYearEndpoint:
         with app.test_client() as client:
             with patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db:
                 mock_db = Mock()
-                mock_db.get_years.return_value = [2024, 2023]
-                mock_db.get_stats.side_effect = [
-                    {"total_papers": 200, "year": 2023, "conference": None},
-                    {"total_papers": 300, "year": 2024, "conference": None},
-                ]
+                mock_db.get_year_counts.return_value = {
+                    2023: {"total_papers": 200, "presentations": 250},
+                    2024: {"total_papers": 300, "presentations": 350},
+                }
                 mock_get_db.return_value = mock_db
 
                 response = client.get("/api/papers-per-year")
@@ -3689,6 +3880,9 @@ class TestPapersPerYearEndpoint:
                 data = response.get_json()
                 assert "year_counts" in data
                 assert data["conference"] is None
+                assert data["year_counts"]["2023"] == 200
+                assert data["year_counts"]["2024"] == 300
+                mock_db.get_year_counts.assert_called_once_with(conference=None)
 
     def test_papers_per_year_error_handling(self):
         """Test papers-per-year handles errors."""
@@ -3878,18 +4072,19 @@ class TestWebInputHardeningAndRateLimits:
     def test_expensive_endpoint_rate_limit_returns_429(self, client):
         mock_db = MagicMock()
         mock_db.find_paper_ids_within_distance.return_value = []
-        mock_db.get_result_details.return_value = []
-        mock_db.group_papers_by_content.side_effect = lambda papers: papers
         mock_config = Mock(web_rate_limit_per_minute=2)
+        payload = {"query": "test", "conference": "NeurIPS", "year": 2025}
 
         with patch("abstracts_explorer.web_ui.rate_limit.get_config", return_value=mock_config):
             with patch.object(
-                web_services, "get_embeddings_manager", return_value=Mock(generate_embedding=Mock(return_value=[]))
+                web_services,
+                "get_embeddings_manager",
+                return_value=Mock(generate_query_embedding=Mock(return_value=[])),
             ):
                 with patch.object(web_services, "get_database", return_value=mock_db):
-                    first = client.post("/api/clusters/search", json={"query": "test"})
-                    second = client.post("/api/clusters/search", json={"query": "test"})
-                    third = client.post("/api/clusters/search", json={"query": "test"})
+                    first = client.post("/api/clusters/search", json=payload)
+                    second = client.post("/api/clusters/search", json=payload)
+                    third = client.post("/api/clusters/search", json=payload)
 
         assert first.status_code == 200
         assert second.status_code == 200
@@ -3899,16 +4094,17 @@ class TestWebInputHardeningAndRateLimits:
     def test_rate_limit_zero_disables_limiting(self, client):
         mock_db = MagicMock()
         mock_db.find_paper_ids_within_distance.return_value = []
-        mock_db.get_result_details.return_value = []
-        mock_db.group_papers_by_content.side_effect = lambda papers: papers
         mock_config = Mock(web_rate_limit_per_minute=0)
+        payload = {"query": "test", "conference": "NeurIPS", "year": 2025}
 
         with patch("abstracts_explorer.web_ui.rate_limit.get_config", return_value=mock_config):
             with patch.object(
-                web_services, "get_embeddings_manager", return_value=Mock(generate_embedding=Mock(return_value=[]))
+                web_services,
+                "get_embeddings_manager",
+                return_value=Mock(generate_query_embedding=Mock(return_value=[])),
             ):
                 with patch.object(web_services, "get_database", return_value=mock_db):
-                    responses = [client.post("/api/clusters/search", json={"query": "test"}) for _ in range(5)]
+                    responses = [client.post("/api/clusters/search", json=payload) for _ in range(5)]
 
         assert all(response.status_code == 200 for response in responses)
 
@@ -3930,3 +4126,124 @@ class TestWebInputHardeningAndRateLimits:
             response = client.get("/robots.txt")
 
         assert response.status_code == 404
+
+
+class TestHttpCaching:
+    """Phase B transport and HTTP caching behavior."""
+
+    @staticmethod
+    def _cluster_payload(n_points: int = 3000) -> dict:
+        """Build a cache payload that is large enough to trigger gzip."""
+        points = [
+            {"id": f"p{index}", "x": float(index), "y": float(index), "cluster": 0, "location": "Poster"}
+            for index in range(n_points)
+        ]
+        return {
+            "points": points,
+            "statistics": {"n_clusters": 1, "cluster_sizes": {0: n_points}, "total_papers": n_points},
+            "cluster_labels": {"0": "A"},
+            "cluster_descriptions": {"0": "A desc."},
+            "cluster_keywords": {"0": ["a"]},
+            "cluster_centers": {"0": {"x": 0.0, "y": 0.0}},
+            "hierarchy": {
+                "method": "bertopic",
+                "n_topics": 1,
+                "tree": [
+                    {
+                        "id": 10,
+                        "topics": [0],
+                        "label": "Parent",
+                        "description": "Parent desc.",
+                        "distance": 0.1,
+                        "center": {"x": 0.0, "y": 0.0},
+                    }
+                ],
+            },
+        }
+
+    @staticmethod
+    def _mock_compute_db(payload: dict, row_id: int = 42) -> Mock:
+        mock_db = Mock()
+        mock_db.get_clustering_cache.return_value = payload
+        return mock_db
+
+    def _post_compute(self, client, mock_db, payload=None, headers=None):
+        with patch.object(web_services, "get_database", return_value=mock_db):
+            with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config:
+                mock_config.return_value = Mock(embedding_model="test-model")
+                return client.post("/api/clusters/compute", json=payload or {}, headers=headers or {})
+
+    def test_large_json_response_is_gzipped_when_accepted(self, client):
+        payload = self._cluster_payload()
+        response = self._post_compute(client, self._mock_compute_db(payload), headers={"Accept-Encoding": "gzip"})
+
+        assert response.status_code == 200
+        assert response.headers.get("Content-Encoding") == "gzip"
+        assert "Accept-Encoding" in response.headers.get("Vary", "")
+        decoded = json.loads(gzip.decompress(response.data))
+        assert len(decoded["points"]) == len(payload["points"])
+
+    def test_large_json_response_not_gzipped_without_accept_encoding(self, client):
+        payload = self._cluster_payload()
+        response = self._post_compute(client, self._mock_compute_db(payload))
+
+        assert response.status_code == 200
+        assert response.headers.get("Content-Encoding") is None
+        assert len(response.get_json()["points"]) == len(payload["points"])
+
+    def test_small_metadata_response_not_gzipped(self, client):
+        mock_db = Mock()
+        mock_db.get_year_counts.return_value = {2024: {"total_papers": 5}}
+        with patch.object(web_services, "get_database", return_value=mock_db):
+            response = client.get("/api/papers-per-year", headers={"Accept-Encoding": "gzip"})
+
+        assert response.status_code == 200
+        assert response.headers.get("Content-Encoding") is None
+
+    def test_metadata_endpoint_sets_ttl_and_etag(self, client):
+        mock_db = Mock()
+        mock_db.get_year_counts.return_value = {2024: {"total_papers": 5}}
+        with patch.object(web_services, "get_database", return_value=mock_db):
+            response = client.get("/api/papers-per-year")
+
+        assert response.status_code == 200
+        assert "public" in response.headers.get("Cache-Control", "")
+        assert "max-age=60" in response.headers.get("Cache-Control", "")
+        assert response.headers.get("ETag")
+
+    def test_metadata_endpoint_honors_if_none_match(self, client):
+        mock_db = Mock()
+        mock_db.get_year_counts.return_value = {2024: {"total_papers": 5}}
+        with patch.object(web_services, "get_database", return_value=mock_db):
+            first = client.get("/api/papers-per-year")
+            etag = first.headers.get("ETag")
+            second = client.get("/api/papers-per-year", headers={"If-None-Match": etag})
+
+        assert second.status_code == 304
+        assert second.headers.get("ETag") == etag
+        assert second.data == b""
+
+    def test_metadata_cache_endpoint_set_covers_all_targets(self):
+        from abstracts_explorer.web_ui.app import _METADATA_CACHE_ENDPOINTS
+
+        assert set(_METADATA_CACHE_ENDPOINTS) == {
+            "available-filters",
+            "filters",
+            "stats",
+            "papers-per-year",
+            "embedding-model-check",
+        }
+
+    def test_post_search_stays_no_store(self, client):
+        response = client.post("/api/search", json={"query": ""})
+
+        assert response.headers.get("Cache-Control") == "no-store"
+        assert response.headers.get("ETag") is None
+
+    def test_unlisted_get_stays_no_store(self, client):
+        mock_db = Mock()
+        mock_db.get_paper_by_uid.return_value = None
+        with patch.object(web_services, "get_database", return_value=mock_db):
+            response = client.get("/api/paper/unknown")
+
+        assert response.headers.get("Cache-Control") == "no-store"

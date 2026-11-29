@@ -18,11 +18,13 @@ from pathlib import Path
 from playwright.sync_api import Page, TimeoutError, expect
 from abstracts_explorer.database import DatabaseManager
 from abstracts_explorer.mcp import close_mcp_resources
-from abstracts_explorer.orcid import OrcidError, fetch_orcid_record
 from abstracts_explorer.rag import shutdown_tool_executor
 from tests.helpers import (
     raw_query,
+    sse_final_payload,
     find_free_port,
+    patch_orcid_chat_terms,
+    patch_orcid_get_json,
     requires_lm_studio,
     stop_test_server,
 )
@@ -859,8 +861,8 @@ class TestWebUIE2E:
         def fulfill_chat(route):
             route.fulfill(
                 status=200,
-                content_type="application/json",
-                body=json.dumps({"response": "ok", "message": "ok"}),
+                content_type="text/event-stream",
+                body=("event: final\n" 'data: {"response":"ok","papers":[],"visualizations":[],"metadata":{}}\n\n'),
             )
 
         page.route("**/api/chat", fulfill_chat)
@@ -913,7 +915,7 @@ class TestWebUIE2E:
         import abstracts_explorer.mcp.shared_dependencies as mcp_deps
         import abstracts_explorer.rag.agent as agent_module
         from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
-        from pydantic_ai.models.function import FunctionModel
+        from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
         mock_client = test_embeddings[3]
         original_embeddings_cls = mcp_deps.EmbeddingsManager
@@ -924,11 +926,14 @@ class TestWebUIE2E:
                 super().__init__(*args, **kwargs)
                 self._openai_client = mock_client
 
+        def _has_tool_return(messages):
+            return any(
+                getattr(part, "part_kind", None) == "tool-return" for message in messages for part in message.parts
+            )
+
         def _scripted_model(messages, info):
-            for message in messages:
-                for part in message.parts:
-                    if getattr(part, "part_kind", None) == "tool-return":
-                        return ModelResponse(parts=[TextPart("Here are the relevant papers.")])
+            if _has_tool_return(messages):
+                return ModelResponse(parts=[TextPart("Here are the relevant papers.")])
             return ModelResponse(
                 parts=[
                     ToolCallPart(
@@ -938,8 +943,22 @@ class TestWebUIE2E:
                 ]
             )
 
+        async def _scripted_stream(messages, info):
+            if _has_tool_return(messages):
+                yield "Here are the relevant papers."
+                return
+            yield {
+                0: DeltaToolCall(
+                    name="search_papers",
+                    json_args=json.dumps({"topic_keywords": "transformers", "conference": "NeurIPS"}),
+                    tool_call_id="call_search_papers",
+                )
+            }
+
         mcp_deps.EmbeddingsManager = _MockClientEmbeddingsManager
-        agent_module.OpenAIChatModel = lambda *args, **kwargs: FunctionModel(_scripted_model)
+        agent_module.OpenAIChatModel = lambda *args, **kwargs: FunctionModel(
+            _scripted_model, stream_function=_scripted_stream
+        )
         close_mcp_resources(force=True)
         try:
             base_url, _ = web_server
@@ -971,7 +990,7 @@ class TestWebUIE2E:
 
             request_body = json.loads(response.request.post_data or "{}")
             assert request_body.get("sessions") == ["Oral Session 1"]
-            payload = response.json().get("response")
+            payload = sse_final_payload(response.text())
             assert isinstance(payload, dict), "Chat response should contain structured RAG output"
 
             tools_executed = payload.get("metadata", {}).get("tools_executed", [])
@@ -1046,7 +1065,7 @@ class TestWebUIE2E:
 
             request_body = json.loads(response.request.post_data or "{}")
             assert request_body.get("sessions") == ["Oral Session 1"]
-            payload = response.json().get("response")
+            payload = sse_final_payload(response.text())
             assert isinstance(payload, dict), "Chat response should contain structured RAG output"
 
             tools_executed = payload.get("metadata", {}).get("tools_executed", [])
@@ -1112,12 +1131,14 @@ class TestWebUIE2E:
             assert chat_input_after.input_value() == ""
 
     @requires_lm_studio
-    def test_chat_orcid_search_terms(self, web_server, page: Page):
+    def test_chat_orcid_search_terms(self, web_server, page: Page, monkeypatch, orcid_fixture_cache):
         """
-        Test that chat can find interesting papers from a real public ORCID record.
+        Test that chat can find interesting papers from a recorded ORCID record.
 
-        The test uses the live ORCID API and the configured chat model.  It
-        skips when either service is unavailable.
+        The ORCID record and suggested terms come from permanent fixtures, so
+        the test does not contact the live ORCID API or use the chat model for
+        ORCID term generation.  The RAG chat itself still requires the
+        configured chat model.
 
         Parameters
         ----------
@@ -1125,14 +1146,14 @@ class TestWebUIE2E:
             Web server fixture (base_url, port)
         page : playwright.sync_api.Page
             Playwright page
+        monkeypatch : pytest.MonkeyPatch
+            Installs offline ORCID payload and term responses.
+        orcid_fixture_cache : tuple
+            Recorded ORCID record and terms seeded into the process cache.
         """
         base_url, _ = web_server
-
-        try:
-            record = fetch_orcid_record(_ORCID_ID, timeout=30)
-        except OrcidError as exc:
-            pytest.skip(f"ORCID public API unavailable: {exc}")
-        assert record["works"], "Expected public works on the ORCID record"
+        patch_orcid_get_json(monkeypatch)
+        patch_orcid_chat_terms(monkeypatch)
 
         page.goto(base_url)
         page.locator("#tab-chat").click()
@@ -1163,7 +1184,7 @@ class TestWebUIE2E:
                 pytest.skip(f"Chat backend transiently unavailable (HTTP {response.status}): {error_text}")
             pytest.fail(f"Chat request failed (HTTP {response.status}): {error_text}")
 
-        payload = response.json().get("response")
+        payload = sse_final_payload(response.text())
         assert isinstance(payload, dict), "Chat response should contain structured RAG output"
 
         tools_executed = payload.get("metadata", {}).get("tools_executed", [])

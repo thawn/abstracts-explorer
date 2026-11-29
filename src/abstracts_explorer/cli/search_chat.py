@@ -105,7 +105,7 @@ def search_command(args: argparse.Namespace) -> int:
             print(f"\n🔍 Searching for: '{args.query}'...\n")
             database = DatabaseManager()
             try:
-                papers, _ = database.search(
+                papers = database.search(
                     args.query,
                     limit=args.limit,
                     years=[year] if year is not None else None,

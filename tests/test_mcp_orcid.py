@@ -9,7 +9,9 @@ import pytest
 
 from abstracts_explorer.mcp.errors import ToolError
 from abstracts_explorer.mcp_server import suggest_search_terms_from_orcid
+from abstracts_explorer.mcp_tools import execute_mcp_tool
 from abstracts_explorer.orcid import OrcidError
+from tests.helpers import ORCID_FIXTURE_ID
 
 
 class TestSuggestSearchTermsFromOrcidTool:
@@ -60,3 +62,28 @@ class TestSuggestSearchTermsFromOrcidTool:
 
         with pytest.raises(ToolError, match="ORCID search-term suggestion failed"):
             suggest_search_terms_from_orcid("0000-0002-2315-9247")
+
+
+def test_uses_recorded_orcid_fixture(orcid_fixture_cache):
+    """The MCP tool serves recorded terms without live ORCID or LLM calls."""
+    result = json.loads(suggest_search_terms_from_orcid(ORCID_FIXTURE_ID))
+
+    assert result["orcid"] == ORCID_FIXTURE_ID
+    assert result["source"] == "llm"
+    assert result["suggested_terms"]
+    assert all(item["source"] == "llm" for item in result["suggested_terms"])
+
+
+def test_profiler_orcid_case_contract(orcid_fixture_cache):
+    """The profiler's ORCID case arguments work against the recorded fixture."""
+    result = json.loads(
+        execute_mcp_tool(
+            "suggest_search_terms_from_orcid",
+            {"orcid": ORCID_FIXTURE_ID, "max_terms": 15},
+        )
+    )
+
+    assert "error" not in result
+    assert result["orcid"] == ORCID_FIXTURE_ID
+    assert result["suggested_terms"]
+    assert len(result["suggested_terms"]) <= 15

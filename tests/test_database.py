@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy import exc as sqlalchemy_exc
 from unittest.mock import Mock, patch
 
+from abstracts_explorer.constants import MAX_BIND_PARAMETERS
 from abstracts_explorer.database import DatabaseManager, DatabaseError, normalize_model_name
 from abstracts_explorer.embeddings import QueryEmbedding
 from abstracts_explorer.plugin import LightweightPaper
@@ -997,7 +998,7 @@ class TestSearchPapersFieldFilters:
 
     def test_search_papers_keyword_author_syntax(self, db_with_papers):
         """Test search_papers_keyword with authors:"Name" syntax."""
-        results, _ = db_with_papers.search(query='authors:"Vaswani"', limit=10)
+        results = db_with_papers.search(query='authors:"Vaswani"', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "Attention is All You Need"
         # Authors should be parsed into a list
@@ -1005,109 +1006,151 @@ class TestSearchPapersFieldFilters:
 
     def test_search_papers_keyword_author_with_keyword(self, db_with_papers):
         """Test search_papers_keyword with authors and keyword combined."""
-        results, _ = db_with_papers.search(query='authors:"Devlin" BERT', limit=10)
+        results = db_with_papers.search(query='authors:"Devlin" BERT', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "BERT Paper"
 
     def test_search_papers_keyword_author_no_match_keyword(self, db_with_papers):
         """Test authors matches but keyword doesn't."""
-        results, _ = db_with_papers.search(query='authors:"Vaswani" BERT', limit=10)
+        results = db_with_papers.search(query='authors:"Vaswani" BERT', limit=10)
         assert len(results) == 0
 
     def test_search_by_award(self, db_with_papers):
         """Test search_papers_keyword with award field filter."""
-        results, _ = db_with_papers.search(query='award:"Best Paper"', limit=10)
+        results = db_with_papers.search(query='award:"Best Paper"', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "Attention is All You Need"
 
     def test_search_by_conference(self, db_with_papers):
         """Test search_papers_keyword with conference field filter."""
-        results, _ = db_with_papers.search(query='conference:"ICLR"', limit=10)
+        results = db_with_papers.search(query='conference:"ICLR"', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "ResNet Paper"
 
     def test_search_by_multiple_fields(self, db_with_papers):
         """Test search_papers_keyword with multiple field filters."""
-        results, _ = db_with_papers.search(query='authors:"Vaswani" conference:"NeurIPS"', limit=10)
+        results = db_with_papers.search(query='authors:"Vaswani" conference:"NeurIPS"', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "Attention is All You Need"
 
     def test_search_by_keywords_field(self, db_with_papers):
         """Test search_papers_keyword with keywords field filter."""
-        results, _ = db_with_papers.search(query='keywords:"computer vision"', limit=10)
+        results = db_with_papers.search(query='keywords:"computer vision"', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "ResNet Paper"
 
     def test_author_alias_in_keyword_search(self, db_with_papers):
         """Test that 'author' alias works the same as 'authors'."""
-        results, _ = db_with_papers.search(query='author:"Vaswani"', limit=10)
+        results = db_with_papers.search(query='author:"Vaswani"', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "Attention is All You Need"
         assert isinstance(results[0]["authors"], list)
 
-    def test_search_papers_keyword_with_total_semantic(self, db_with_papers):
-        """Semantic search returns top papers and the pre-limit match count."""
+    def test_search_semantic_overfetches_before_limiting(self, db_with_papers):
+        """Semantic search fetches a buffer of matches to backfill the result limit."""
         uid = db_with_papers.get_paper({"title": "Attention is All You Need"})[0]["uid"]
         em = Mock()
         em.query_ids_within_distance.return_value = [(uid, 0.2)]
 
-        papers, total = db_with_papers.search(
+        papers = db_with_papers.search(
             "transformer",
             limit=5,
             use_embeddings=True,
             embeddings_manager=em,
-            include_total=True,
         )
 
-        assert total == 1
         assert [paper["uid"] for paper in papers] == [uid]
         em.query_ids_within_distance.assert_called_once()
+        assert em.query_ids_within_distance.call_args.kwargs["limit"] == 8
+
+    def test_search_semantic_groups_duplicates_and_backfills_limit(self, connected_db):
+        """Duplicate presentations collapse while extra matches fill the limit."""
+        uid_a = connected_db.add_paper(
+            LightweightPaper(
+                title="Shared Abstract",
+                authors=["Author A"],
+                abstract="The same abstract presented twice.",
+                session="Oral",
+                poster_position="O1",
+                year=2025,
+                conference="NeurIPS",
+                original_id="oral",
+            )
+        )
+        uid_b = connected_db.add_paper(
+            LightweightPaper(
+                title="Shared Abstract",
+                authors=["Author A"],
+                abstract="The same abstract presented twice.",
+                session="Poster",
+                poster_position="P1",
+                year=2025,
+                conference="NeurIPS",
+                original_id="poster",
+            )
+        )
+        uid_c = connected_db.add_paper(
+            LightweightPaper(
+                title="Distinct Paper",
+                authors=["Author B"],
+                abstract="A different abstract.",
+                session="Poster",
+                poster_position="P2",
+                year=2025,
+                conference="NeurIPS",
+            )
+        )
+        em = Mock()
+        em.query_ids_within_distance.return_value = [(uid_a, 0.05), (uid_b, 0.06), (uid_c, 0.2)]
+
+        papers = connected_db.search("shared", limit=2, use_embeddings=True, embeddings_manager=em)
+
+        assert [paper["uid"] for paper in papers] == [uid_a, uid_c]
 
     def test_search_papers_keyword_with_total_field_only(self, db_with_papers):
         """Field-filter-only semantic searches skip the embedding query."""
         em = Mock()
 
-        papers, total = db_with_papers.search(
+        papers = db_with_papers.search(
             'authors:"Vaswani"',
             use_embeddings=True,
             embeddings_manager=em,
         )
 
-        assert total is None
         assert [paper["title"] for paper in papers] == ["Attention is All You Need"]
         em.query_ids_within_distance.assert_not_called()
 
-    def test_search_semantic_without_total_uses_top_n_query(self, db_with_papers):
-        """Semantic searches without include_total use the top-N query path."""
+    def test_search_semantic_returns_results_without_total(self, db_with_papers):
+        """Semantic search results are returned as a plain list."""
         uid = db_with_papers.get_paper({"title": "Attention is All You Need"})[0]["uid"]
         em = Mock()
         em.query_ids_within_distance.return_value = [(uid, 0.2)]
 
-        papers, total = db_with_papers.search(
+        papers = db_with_papers.search(
             "transformer",
             limit=5,
             use_embeddings=True,
             embeddings_manager=em,
         )
 
-        assert total is None
+        assert isinstance(papers, list)
         assert [paper["uid"] for paper in papers] == [uid]
         em.query_ids_within_distance.assert_called_once()
 
     def test_case_insensitive_field_name_parsing(self, db_with_papers):
         """Test that field names in field:\"value\" syntax are case-insensitive."""
         # Uppercase
-        results, _ = db_with_papers.search(query='AUTHOR:"Vaswani"', limit=10)
+        results = db_with_papers.search(query='AUTHOR:"Vaswani"', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "Attention is All You Need"
 
         # Title case
-        results, _ = db_with_papers.search(query='Author:"Vaswani"', limit=10)
+        results = db_with_papers.search(query='Author:"Vaswani"', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "Attention is All You Need"
 
         # Mixed case field with keyword
-        results, _ = db_with_papers.search(query='Authors:"Devlin" BERT', limit=10)
+        results = db_with_papers.search(query='Authors:"Devlin" BERT', limit=10)
         assert len(results) == 1
         assert results[0]["title"] == "BERT Paper"
 
@@ -2163,7 +2206,7 @@ class TestGetConferenceYearsFromDb:
 
     def test_uses_single_query(self, connected_db, sample_paper):
         """The conference/year mapping is built with one SQL statement."""
-        from tools.profiling import SqlProfiler
+        from abstracts_explorer.profiling import SqlProfiler
 
         connected_db.add_paper(sample_paper)
 
@@ -2188,7 +2231,7 @@ class TestMetadataCacheIntegration:
 
     def test_postgresql_metadata_cache_hits(self, connected_db, sample_paper, monkeypatch):
         """A cached metadata call executes no SQL after the first call."""
-        from tools.profiling import SqlProfiler
+        from abstracts_explorer.profiling import SqlProfiler
 
         self._enable_cache(monkeypatch)
         connected_db.add_paper(sample_paper)
@@ -2204,21 +2247,22 @@ class TestMetadataCacheIntegration:
         assert stats["second"] == 0
         assert first == second == {"NeurIPS": [2025]}
 
-    def test_sqlite_bypasses_metadata_cache(self, connected_db, sample_paper):
-        """SQLite metadata calls always execute SQL."""
-        from tools.profiling import SqlProfiler
+    def test_sqlite_metadata_cache_hits(self, connected_db, sample_paper):
+        """SQLite metadata calls are cached like PostgreSQL."""
+        from abstracts_explorer.profiling import SqlProfiler
 
         connected_db.add_paper(sample_paper)
 
         with SqlProfiler() as profiler:
             with profiler.case("first"):
-                connected_db.get_conference_years_from_db()
+                first = connected_db.get_conference_years_from_db()
             with profiler.case("second"):
-                connected_db.get_conference_years_from_db()
+                second = connected_db.get_conference_years_from_db()
 
         stats = {case.label: case.statement_count for case in profiler.results()}
         assert stats["first"] == 1
-        assert stats["second"] == 1
+        assert stats["second"] == 0
+        assert first == second == {"NeurIPS": [2025]}
 
     def test_add_paper_invalidates_metadata_cache(
         self, connected_db, sample_paper, sample_paper_minimal, monkeypatch
@@ -2453,6 +2497,7 @@ class TestPaperUidResolution:
             "session",
             "location",
             "content_hash",
+            "generated_keywords",
         }
 
     def test_find_paper_ids_within_distance_returns_matches(self, connected_db, sample_paper):
@@ -2653,3 +2698,223 @@ class TestGetPaperWhereFilters:
 
         assert connected_db.get_paper_count({"year": 2025}) == 1
         assert connected_db.get_paper_count({"conference": {"$in": ["NeurIPS", "ICLR"]}}) == 2
+
+
+class TestInClauseBatching:
+    """IN (...) lists must be chunked by ``MAX_BIND_PARAMETERS``."""
+
+    def test_max_bind_parameters_value(self):
+        assert MAX_BIND_PARAMETERS == 32766
+
+    def test_get_content_hashes_chunks(self, connected_db, sample_paper, monkeypatch):
+        import abstracts_explorer.db.papers as papers_module
+
+        monkeypatch.setattr(papers_module, "MAX_BIND_PARAMETERS", 1)
+        uid = connected_db.add_paper(sample_paper)
+
+        hashes = connected_db.get_content_hashes([uid, "missing"])
+
+        assert uid in hashes
+        assert "missing" not in hashes
+
+    def test_get_paper_summaries_chunks(self, connected_db, sample_paper, sample_paper_minimal, monkeypatch):
+        import abstracts_explorer.db.papers as papers_module
+
+        monkeypatch.setattr(papers_module, "MAX_BIND_PARAMETERS", 1)
+        uid1 = connected_db.add_paper(sample_paper)
+        uid2 = connected_db.add_paper(sample_paper_minimal)
+
+        summaries = connected_db.get_paper_summaries_by_uids([uid1, uid2])
+
+        assert [summary["uid"] for summary in summaries] == [uid1, uid2]
+
+    def test_delete_papers_by_uids_chunks(self, connected_db, sample_paper, sample_paper_minimal, monkeypatch):
+        import abstracts_explorer.db.papers as papers_module
+
+        monkeypatch.setattr(papers_module, "MAX_BIND_PARAMETERS", 1)
+        uid1 = connected_db.add_paper(sample_paper)
+        uid2 = connected_db.add_paper(sample_paper_minimal)
+
+        assert connected_db.delete_papers_by_uids([uid1, uid2]) == 2
+        assert connected_db.get_paper_count() == 0
+
+    def test_delete_chat_donations_chunks(self, connected_db, monkeypatch):
+        import abstracts_explorer.db.donations as donations_module
+
+        monkeypatch.setattr(donations_module, "MAX_BIND_PARAMETERS", 1)
+        id1 = connected_db.donate_chat_transcript("up", [{"role": "user", "text": "hi"}])
+        id2 = connected_db.donate_chat_transcript("down", [{"role": "user", "text": "bye"}])
+
+        assert connected_db.delete_chat_donations(ids=[id1, id2]) == 2
+        assert connected_db.get_chat_donations() == []
+
+    def test_delete_validation_data_chunks(self, connected_db, monkeypatch):
+        import abstracts_explorer.db.donations as donations_module
+
+        monkeypatch.setattr(donations_module, "MAX_BIND_PARAMETERS", 1)
+        connected_db.donate_validation_data({"uid1": {"priority": 5, "searchTerm": None}})
+        connected_db.donate_validation_data({"uid2": {"priority": 3, "searchTerm": None}})
+        ids = [entry["id"] for entry in connected_db.get_validation_data()]
+
+        assert connected_db.delete_validation_data(ids=ids) == 2
+        assert connected_db.get_validation_data() == []
+
+    def test_delete_clustering_cache_ids_chunks(self, connected_db, monkeypatch):
+        import abstracts_explorer.db.clustering_cache as cache_module
+
+        monkeypatch.setattr(cache_module, "MAX_BIND_PARAMETERS", 1)
+        for year in (2023, 2024, 2025):
+            connected_db.save_clustering_cache(
+                embedding_model="model1",
+                reduction_method="umap",
+                n_components=2,
+                clustering_method="agglomerative",
+                results={"points": [], "statistics": {"n_clusters": 1}},
+                n_clusters=1,
+                conference="AAAI",
+                year=year,
+            )
+        entries = connected_db.list_clustering_cache_entries(conference="AAAI")
+        delete_ids = [entry["id"] for entry in entries[:2]]
+
+        assert connected_db.delete_clustering_cache_ids(delete_ids) == 2
+
+
+class TestSQLiteVersionRequirement:
+    """SQLite paper databases must meet the documented minimum version."""
+
+    def test_old_sqlite_is_rejected(self, db_manager, monkeypatch):
+        import abstracts_explorer.db.session as session_module
+
+        monkeypatch.setattr(session_module.sqlite3, "sqlite_version_info", (3, 31, 0))
+        monkeypatch.setattr(session_module.sqlite3, "sqlite_version", "3.31.0")
+
+        with pytest.raises(DatabaseError, match="SQLite >= 3.32"):
+            db_manager.create_tables()
+
+
+class TestSemanticSearchWithoutResultCache:
+    """Semantic search recomputes instead of using a whole-result cache."""
+
+    def test_identical_query_recomputes(self, connected_db, sample_paper):
+        uid = connected_db.add_paper(sample_paper)
+        em = Mock()
+        em.query_ids_within_distance.return_value = [(uid, 0.2)]
+
+        first = connected_db.search("transformer", limit=5, use_embeddings=True, embeddings_manager=em)
+        second = connected_db.search("transformer", limit=5, use_embeddings=True, embeddings_manager=em)
+
+        assert [paper["uid"] for paper in first] == [uid]
+        assert first == second
+        assert em.query_ids_within_distance.call_count == 2
+
+
+class TestGetYearCounts:
+    """Tests for grouped year statistics."""
+
+    def test_counts_match_get_stats(self, connected_db, sample_paper, sample_paper_minimal):
+        """Grouped counts match per-year get_stats values."""
+        connected_db.add_paper(sample_paper)
+        connected_db.add_paper(sample_paper_minimal)
+
+        counts = connected_db.get_year_counts()
+        assert set(counts) == {2024, 2025}
+        for year, values in counts.items():
+            stats = connected_db.get_stats(year=year)
+            assert values["total_papers"] == stats["total_papers"]
+            assert values["presentations"] == stats["presentations"]
+
+    def test_filters_by_conference_and_years(self, connected_db, sample_paper, sample_paper_minimal):
+        connected_db.add_paper(sample_paper)
+        connected_db.add_paper(sample_paper_minimal)
+
+        assert connected_db.get_year_counts(conference="NeurIPS") == {2025: {"total_papers": 1, "presentations": 1}}
+        assert connected_db.get_year_counts(years=[2024]) == {2024: {"total_papers": 1, "presentations": 1}}
+
+    def test_empty_database_returns_empty_mapping(self, connected_db):
+        assert connected_db.get_year_counts() == {}
+
+
+class TestConferenceYearLocationCache:
+    """Tests for conference/year/location metadata caching."""
+
+    def test_repeated_calls_use_cache(self, connected_db, sample_paper):
+        from abstracts_explorer.profiling import SqlProfiler
+
+        connected_db.add_paper(sample_paper)
+
+        with SqlProfiler() as profiler:
+            with profiler.case("first"):
+                first = connected_db.get_conference_year_locations()
+            with profiler.case("second"):
+                second = connected_db.get_conference_year_locations()
+
+        stats = {case.label: case.statement_count for case in profiler.results()}
+        assert stats["first"] == 1
+        assert stats["second"] == 0
+        assert first == second
+
+
+class TestScopeUidCache:
+    """Tests for the process-global scope to UID cache."""
+
+    def test_repeated_resolution_uses_cache(self, connected_db, sample_paper):
+        from abstracts_explorer.profiling import SqlProfiler
+
+        connected_db.add_paper(sample_paper)
+
+        with SqlProfiler() as profiler:
+            with profiler.case("first"):
+                first = connected_db.get_paper_uids({"year": 2025})
+            with profiler.case("second"):
+                second = connected_db.get_paper_uids({"year": 2025})
+
+        stats = {case.label: case.statement_count for case in profiler.results()}
+        assert stats["first"] == 1
+        assert stats["second"] == 0
+        assert first == second
+
+    def test_cached_values_are_copies(self, connected_db, sample_paper):
+        connected_db.add_paper(sample_paper)
+
+        first = connected_db.get_paper_uids({"year": 2025})
+        first.append("mutated")
+
+        second = connected_db.get_paper_uids({"year": 2025})
+        assert len(second) == 1
+        assert "mutated" not in second
+
+    def test_write_invalidates_scope_cache(self, connected_db, sample_paper, sample_paper_minimal):
+        connected_db.add_paper(sample_paper)
+        assert len(connected_db.get_paper_uids()) == 1
+
+        connected_db.add_paper(sample_paper_minimal)
+        assert len(connected_db.get_paper_uids()) == 2
+
+
+class TestPaperLookupHelpers:
+    """Tests for title and lightweight scope lookups."""
+
+    def test_get_paper_by_title_exact_case_insensitive(self, connected_db, sample_paper):
+        connected_db.add_paper(sample_paper)
+
+        paper = connected_db.get_paper_by_title("test paper")
+        assert paper is not None
+        assert paper["title"] == "Test Paper"
+
+    def test_get_paper_by_title_with_conference_and_year(self, connected_db, sample_paper, sample_paper_minimal):
+        connected_db.add_paper(sample_paper)
+        connected_db.add_paper(sample_paper_minimal)
+
+        assert connected_db.get_paper_by_title("Test Paper", conference="ICLR") is None
+        assert connected_db.get_paper_by_title("Test Paper", conference="NeurIPS", year=2025) is not None
+
+    def test_get_paper_by_title_missing(self, connected_db, sample_paper):
+        connected_db.add_paper(sample_paper)
+        assert connected_db.get_paper_by_title("Nonexistent") is None
+
+    def test_get_paper_scopes_by_uids(self, connected_db, sample_paper):
+        uid = connected_db.add_paper(sample_paper)
+
+        scopes = connected_db.get_paper_scopes_by_uids([uid, "missing"])
+        assert scopes == {uid: {"conference": "NeurIPS", "year": 2025}}

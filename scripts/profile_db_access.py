@@ -37,7 +37,7 @@ from abstracts_explorer.database import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 from abstracts_explorer.mcp_tools import execute_mcp_tool
 from abstracts_explorer.plugin import LightweightPaper
-from tools.profiling import (
+from abstracts_explorer.profiling import (
     AggregatedCase,
     SqlProfiler,
     explain_statement,
@@ -51,7 +51,11 @@ except ImportError:  # pragma: no cover - defensive
 
 
 DEFAULT_TOPIC = "transformers"
+DEFAULT_ORCID = "0000-0002-2315-9247"
 CLUSTERING_PARAMS = {"linkage": "ward", "distance_threshold": 150.0}
+
+McpCase = Tuple[str, str, Dict[str, Any], Set[str]]
+_MCP_CASES_MEMO: Optional[Tuple["Scope", List[McpCase]]] = None
 
 
 @dataclass
@@ -244,7 +248,7 @@ def _llm_reachable(em: EmbeddingsManager, timeout: float = 3.0) -> bool:
         return False
     try:
         client = OpenAI(
-            base_url=f"{em.lm_studio_url}/v1",
+            base_url=f"{em.backend_url}/v1",
             api_key=em.llm_backend_auth_token or "lm-studio-local",
             timeout=timeout,
         )
@@ -346,9 +350,8 @@ def instrument_database(profiler: SqlProfiler) -> Callable[[], None]:
         "get_sessions",
         "get_stats",
         "get_years",
-        "search_papers",
-        "search_papers_keyword",
-        "search_papers_semantic",
+        "keyword_search",
+        "search",
     ]
     originals: Dict[str, Callable[..., Any]] = {}
 
@@ -403,25 +406,25 @@ def raw_cases(db: DatabaseManager, scope: Scope, args: argparse.Namespace) -> Li
     def add(label: str, func: Callable[[], Any]) -> None:
         cases.append((label, func))
 
-    add("raw:search.keyword.unfiltered", lambda: db.search_papers(keyword=topic, limit=50))
+    add("raw:search.keyword.unfiltered", lambda: db.keyword_search(keyword=topic, limit=50))
     if conference:
         add(
             "raw:search.keyword.conference",
-            lambda: db.search_papers(keyword=topic, conferences=[conference], limit=50),
+            lambda: db.keyword_search(keyword=topic, conferences=[conference], limit=50),
         )
         add(
             "raw:search.keyword.conference_year",
-            lambda: db.search_papers(
+            lambda: db.keyword_search(
                 keyword=topic, conferences=[conference], years=[year] if year else None, limit=50
             ),
         )
         add(
             "raw:search.field.authors",
-            lambda: db.search_papers(field_filters={"authors": scope.author_token}, limit=50),
+            lambda: db.keyword_search(field_filters={"authors": scope.author_token}, limit=50),
         )
         add(
             "raw:search.field.title",
-            lambda: db.search_papers(field_filters={"title": topic}, limit=50),
+            lambda: db.keyword_search(field_filters={"title": topic}, limit=50),
         )
         add(
             "raw:list.conference_year",
@@ -470,9 +473,12 @@ def raw_cases(db: DatabaseManager, scope: Scope, args: argparse.Namespace) -> Li
     return cases
 
 
-def mcp_cases(scope: Scope) -> List[Tuple[str, str, Dict[str, Any], Set[str]]]:
+def mcp_cases(scope: Scope) -> List[McpCase]:
     """
     Build MCP tool benchmark cases.
+
+    The result is memoized per scope instance so repeated calls (tool
+    selection and execution) build the list only once.
 
     Parameters
     ----------
@@ -484,11 +490,15 @@ def mcp_cases(scope: Scope) -> List[Tuple[str, str, Dict[str, Any], Set[str]]]:
     list of (label, tool_name, arguments, requirements)
         Each requirement is one of ``llm``, ``chroma``, or ``cache``.
     """
+    global _MCP_CASES_MEMO
+    if _MCP_CASES_MEMO is not None and _MCP_CASES_MEMO[0] is scope:
+        return _MCP_CASES_MEMO[1]
+
     conference = scope.conference
     year = scope.year
     uid = scope.paper_uids[0] if scope.paper_uids else ""
     years = [year] if year is not None else None
-    cases: List[Tuple[str, str, Dict[str, Any], Set[str]]] = []
+    cases: List[McpCase] = []
 
     if uid:
         cases.append(("mcp:get_paper_details.uid", "get_paper_details", {"paper_id": uid}, set()))
@@ -547,6 +557,14 @@ def mcp_cases(scope: Scope) -> List[Tuple[str, str, Dict[str, Any], Set[str]]]:
     )
     cases.append(
         (
+            "mcp:suggest_search_terms_from_orcid",
+            "suggest_search_terms_from_orcid",
+            {"orcid": DEFAULT_ORCID, "max_terms": 15},
+            {"llm"},
+        )
+    )
+    cases.append(
+        (
             "mcp:get_topic_evolution",
             "get_topic_evolution",
             {
@@ -586,6 +604,7 @@ def mcp_cases(scope: Scope) -> List[Tuple[str, str, Dict[str, Any], Set[str]]]:
             {"cache"},
         )
     )
+    _MCP_CASES_MEMO = (scope, cases)
     return cases
 
 

@@ -46,6 +46,7 @@ from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError, ex
 from abstracts_explorer.config import get_config
 from abstracts_explorer.orcid import OrcidError, fetch_orcid_record
 from tests.conftest import get_env_test_path
+from tests.helpers import sse_final_payload
 
 # CSS selectors used for chart detection in the chat area
 _CSS_PLOTLY_RENDERED = "#chat-messages .js-plotly-plot"
@@ -1538,7 +1539,9 @@ class TestParallelChatRequests:
                     timeout=120,
                     verify=False,
                 )
-                return resp.status_code, resp.json() if resp.status_code == 200 else None
+                if resp.status_code == 200:
+                    return resp.status_code, sse_final_payload(resp.text)
+                return resp.status_code, None
             except _requests.exceptions.RequestException as e:
                 return -1, str(e)
 

@@ -10,11 +10,12 @@ import secrets
 import signal
 import socket
 import sys
+import gzip
 import logging
 import json
 from pathlib import Path
-from typing import List
-from flask import Flask, Response, render_template, request, jsonify, send_file, abort
+from typing import List, cast
+from flask import Flask, Response, render_template, request, jsonify, send_file, abort, stream_with_context
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from abstracts_explorer.database import normalize_model_name
@@ -31,7 +32,8 @@ from abstracts_explorer.clustering import (
 )
 from abstracts_explorer.embeddings import QueryEmbedding
 from abstracts_explorer.export_utils import export_papers_to_zip
-from abstracts_explorer.paper_utils import extract_top_keywords
+from abstracts_explorer.paper_utils import extract_top_keywords, top_keywords_from_papers
+from abstracts_explorer.profiling import profile_span
 from abstracts_explorer.web_ui import request_services as services
 from abstracts_explorer.web_ui.request_services import (
     _CHAT_SESSION_CACHE_MAX,  # noqa: F401  (re-exported for tests)
@@ -52,6 +54,7 @@ from abstracts_explorer.web_ui.api_utils import (
     get_json_object,
 )
 from abstracts_explorer.web_ui.rate_limit import enforce_client_rate_limit
+from abstracts_explorer.web_ui.profiling import init_profiling
 from abstracts_explorer.web_ui.warmup import warm_up
 
 # Import version
@@ -75,9 +78,22 @@ _MAX_PRIORITY_ENTRIES = 1000
 _MAX_SEARCH_TERM_LENGTH = 500
 _MAX_TRANSCRIPT_MESSAGES = 200
 _MAX_TRANSCRIPT_CHARS = 20000
-_MAX_CLUSTER_RESULTS = 500
+_MAX_CLUSTER_RESULTS = 1000
 _MAX_DISTANCE = 10000.0
 _EXPORT_SORT_ORDERS = {"search-rating-poster", "rating-poster-search", "poster-search-rating"}
+
+_GZIP_MIN_BYTES = 64 * 1024
+_METADATA_CACHE_TTL_SECONDS = 60
+_METADATA_CACHE_ENDPOINTS = frozenset(
+    {
+        "available-filters",
+        "filters",
+        "stats",
+        "papers-per-year",
+        "embedding-model-check",
+    }
+)
+_METADATA_CACHE_PATHS = frozenset(f"/api/{name}" for name in _METADATA_CACHE_ENDPOINTS)
 
 
 def _client_id() -> str:
@@ -148,12 +164,65 @@ def _handle_api_preflight():
     return None
 
 
+def _is_json_response(response: Response) -> bool:
+    """Return whether the response is JSON."""
+    return response.mimetype == "application/json"
+
+
+def _apply_cache_policy(response: Response) -> Response:
+    """Apply per-route ``Cache-Control`` and conditional-request handling."""
+    is_metadata_get = (
+        request.method == "GET"
+        and request.path in _METADATA_CACHE_PATHS
+        and response.status_code == 200
+        and _is_json_response(response)
+    )
+    if not is_metadata_get:
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    response.headers["Cache-Control"] = f"public, max-age={_METADATA_CACHE_TTL_SECONDS}"
+    response.add_etag()
+    return cast(Response, response.make_conditional(request))
+
+
+def _sse_event(event: str, data: dict) -> str:
+    """Format one server-sent event frame."""
+    payload = json.dumps(data, default=str, separators=(",", ":"))
+    return f"event: {event}\ndata: {payload}\n\n"
+
+
+def _maybe_gzip_json(response: Response) -> Response:
+    """Gzip large JSON API responses when the client accepts it."""
+    if response.status_code != 200 or not _is_json_response(response):
+        return response
+    if response.headers.get("Content-Encoding"):
+        return response
+    data = response.get_data()
+    if len(data) < _GZIP_MIN_BYTES:
+        return response
+
+    response.vary.add("Accept-Encoding")
+    if not request.accept_encodings["gzip"]:
+        return response
+
+    compressed = gzip.compress(data, compresslevel=6)
+    response.set_data(compressed)
+    response.headers["Content-Encoding"] = "gzip"
+    response.headers["Content-Length"] = str(len(compressed))
+    return response
+
+
 @app.after_request
 def _apply_api_headers(response):
-    """Apply no-store and opt-in CORS headers to API responses."""
+    """Apply per-route caching, compression, and opt-in CORS headers."""
     if not request.path.startswith("/api/"):
         return response
-    response.headers["Cache-Control"] = "no-store"
+
+    response = _apply_cache_policy(response)
+    if response.status_code != 304:
+        response = _maybe_gzip_json(response)
+
     origins = _allowed_cors_origins()
     if origins:
         origin = request.headers.get("Origin")
@@ -161,7 +230,7 @@ def _apply_api_headers(response):
             response.headers["Access-Control-Allow-Origin"] = "*"
         elif origin and origin in origins:
             response.headers["Access-Control-Allow-Origin"] = origin
-            response.headers["Vary"] = "Origin"
+            response.vary.add("Origin")
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
         response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
     return response
@@ -276,9 +345,9 @@ def health():
         JSON response with status and HTTP status code
     """
     try:
-        # Check if database is accessible
+        # Cheap connectivity check; do not count papers on every probe.
         db = services.get_database()
-        db.get_paper_count()
+        db.ping()
         return jsonify({"status": "healthy", "service": "abstracts-explorer"}), 200
     except Exception as e:
         # Log the actual error for debugging
@@ -523,7 +592,7 @@ def search():
 
     database = services.get_database()
     embeddings_manager = services.get_embeddings_manager() if use_embeddings else None
-    papers, total_similar = database.search(
+    papers = database.search(
         query=query,
         limit=limit,
         sessions=sessions,
@@ -533,10 +602,11 @@ def search():
         use_embeddings=use_embeddings,
         distance_threshold=distance_threshold,
         embeddings_manager=embeddings_manager,
-        include_total=use_embeddings,
     )
 
-    related_topics = extract_top_keywords(papers)
+    related_topics = top_keywords_from_papers(papers)
+    if not related_topics:
+        related_topics = extract_top_keywords(papers)
 
     response_data = {
         "papers": papers,
@@ -545,8 +615,6 @@ def search():
         "use_embeddings": use_embeddings,
         "related_topics": related_topics,
     }
-    if total_similar is not None:
-        response_data["total_similar"] = total_similar
 
     return jsonify(response_data)
 
@@ -599,20 +667,7 @@ def get_papers_batch():
         raise ApiError("Too many paper IDs (maximum 1000)", 400)
 
     database = services.get_database()
-    papers = []
-
-    for paper_uid in paper_ids:
-        try:
-            # Convert to string if needed (JavaScript might send as string or int)
-            paper_uid_str = str(paper_uid)
-            paper = database.get_paper_by_uid(paper_uid_str)
-            if paper is not None:
-                papers.append(paper)
-            else:
-                logger.warning(f"Paper {paper_uid} not found in database")
-        except Exception as e:
-            logger.warning(f"Error fetching paper {paper_uid}: {e}")
-            continue
+    papers = database.get_papers_by_uids([str(paper_uid) for paper_uid in paper_ids])
 
     return jsonify({"papers": papers})
 
@@ -634,8 +689,9 @@ def chat():
 
     Returns
     -------
-    dict
-        Chat response with papers used
+    Response
+        Server-sent event stream. Events are ``start``, ``tool``, ``token``,
+        ``final``, and ``error``.
     """
     config = services.get_config()  # Get config lazily
     data = get_json_object()
@@ -660,25 +716,38 @@ def chat():
 
     enforce_client_rate_limit(_client_id())
 
-    # Get response with filters
-    database = services.get_database()
-    available_conferences = database.get_conferences()
-    with services.chat_session(reset=reset) as rag:
-        response = rag.query(
-            message,
-            limit=n_papers,
-            conferences=conferences if conferences else None,
-            years=years if years else None,
-            sessions=sessions if sessions else None,
-            available_conferences=available_conferences,
-            paper_priorities=paper_priorities,
-        )
+    def generate():
+        try:
+            database = services.get_database()
+            available_conferences = database.get_conferences()
+            with services.chat_session(reset=reset) as rag:
+                yield _sse_event("start", {"message": message})
+                for event in rag.query_stream(
+                    message,
+                    limit=n_papers,
+                    conferences=conferences if conferences else None,
+                    years=years if years else None,
+                    sessions=sessions if sessions else None,
+                    available_conferences=available_conferences,
+                    paper_priorities=paper_priorities,
+                ):
+                    event_name = event.pop("event", "message")
+                    if event_name == "final":
+                        event.setdefault("message", message)
+                    elif event_name == "error":
+                        event["message"] = "The chat request could not be completed. Please try again."
+                    yield _sse_event(event_name, event)
+        except Exception:
+            logger.exception("Streaming chat failed")
+            yield _sse_event("error", {"message": "The chat request could not be completed. Please try again."})
 
-    return jsonify(
-        {
-            "response": response,
-            "message": message,
-        }
+    return Response(
+        stream_with_context(generate()),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 
@@ -824,8 +893,9 @@ def search_custom_cluster():
     {
         "query": str (required) - The search query text
         "distance": float (optional, default: 1.1) - Euclidean distance radius
-        "conferences": list[str] (optional) - Filter by conferences
-        "years": list[int] (optional) - Filter by years
+        "conference": str (optional) - Single conference, defaults to config
+        "year": int (optional) - Single year, defaults to config
+        "locations": list[str] (optional) - Filter by presentation locations
     }
 
     Returns
@@ -833,9 +903,8 @@ def search_custom_cluster():
     dict
         {
             "query": str - The search query
-            "query_embedding": list[float] - The generated embedding for the query
             "distance": float - The distance threshold used
-            "papers": list[dict] - Papers within the distance radius with their distances
+            "papers": list[dict] - Papers within the distance radius as {uid, distance}
             "count": int - Number of papers found
         }
     """
@@ -852,9 +921,23 @@ def search_custom_cluster():
         minimum=0.0,
         maximum=_MAX_DISTANCE,
     )
-    conferences = coerce_str_list(data.get("conferences"), "conferences", max_items=_MAX_FILTER_ITEMS) or None
-    years = coerce_int_list(data.get("years"), "years", max_items=_MAX_FILTER_ITEMS) or None
+    conference_value = coerce_text(data.get("conference"), "conference", max_length=200).strip()
+    year_value = data.get("year")
     locations = coerce_str_list(data.get("locations"), "locations", max_items=_MAX_FILTER_ITEMS) or None
+
+    config = services.get_config()
+    conference = conference_value or (config.default_conference or "").strip() or None
+    if year_value in (None, ""):
+        year = config.default_year or None
+    else:
+        try:
+            year = int(year_value)
+        except (TypeError, ValueError) as exc:
+            raise ApiError("year must be an integer", 400) from exc
+    if not conference:
+        raise ApiError("A single conference is required", 400)
+    if not year:
+        raise ApiError("A single year is required", 400)
 
     # Get embeddings manager and database
     enforce_client_rate_limit(_client_id())
@@ -865,15 +948,15 @@ def search_custom_cluster():
     matches = database.find_paper_ids_within_distance(
         query_embedding,
         distance_threshold,
-        conferences=conferences,
-        years=years,
+        conferences=[conference],
+        years=[year],
         locations=locations,
+        limit=_MAX_CLUSTER_RESULTS,
     )
-    papers = database.group_papers_by_content(database.get_result_details(matches, slice(0, _MAX_CLUSTER_RESULTS)))
+    papers = [{"uid": uid, "distance": distance} for uid, distance in matches]
     return jsonify(
         {
             "query": query,
-            "query_embedding": query_embedding.embedding,
             "distance": distance_threshold,
             "papers": papers,
             "count": len(papers),
@@ -923,11 +1006,12 @@ def topic_evolution():
 
     enforce_client_rate_limit(_client_id())
     try:
-        result_json = mcp_get_topic_evolution(
-            topic_keywords=topic_keywords,
-            conferences=conferences,
-            distance_threshold=distance_threshold,
-        )
+        with profile_span("mcp.get_topic_evolution", "tool", conferences=conferences):
+            result_json = mcp_get_topic_evolution(
+                topic_keywords=topic_keywords,
+                conferences=conferences,
+                distance_threshold=distance_threshold,
+            )
     except ToolError as exc:
         return jsonify({"error": str(exc)})
 
@@ -954,15 +1038,8 @@ def papers_per_year():
     conference = request.args.get("conference")
     database = services.get_database()
 
-    if conference:
-        years = sorted(database.get_years(conference=conference))
-    else:
-        years = sorted(database.get_years())
-
-    year_counts = {}
-    for year in years:
-        stats = database.get_stats(year=year, conference=conference)
-        year_counts[year] = stats["total_papers"]
+    counts = database.get_year_counts(conference=conference)
+    year_counts = {year: values["total_papers"] for year, values in sorted(counts.items())}
 
     return jsonify({"year_counts": year_counts, "conference": conference})
 
@@ -1273,6 +1350,8 @@ def run_server(host="127.0.0.1", port=5001, debug=False, dev=False, threads=None
             print("  abstracts-explorer embeddings create", file=sys.stderr)
             raise FileNotFoundError(f"Database not found: {db_path}")
     # For PostgreSQL, we can't check file existence - connection will be validated at runtime
+
+    init_profiling(app)
 
     # Prime the database connection, schema cache, and metadata queries so the
     # first page load does not pay the cold-start cost.

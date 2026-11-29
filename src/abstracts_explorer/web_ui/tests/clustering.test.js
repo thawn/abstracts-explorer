@@ -452,7 +452,7 @@ describe('Clustering Module', () => {
             await loadHierarchy();
             global.fetch.mockResolvedValueOnce({
                 ok: true,
-                json: async () => ({ query: 'test query', distance: 0.5, papers: [], count: 0, query_embedding: [] })
+                json: async () => ({ query: 'test query', distance: 0.5, papers: [], count: 0 })
             });
 
             await searchCustomCluster();
@@ -654,9 +654,8 @@ describe('Clustering Module', () => {
                 json: async () => ({
                     query: 'test query',
                     distance: 0.5,
-                    papers: [{ uid: '1', title: 'Paper 1' }],
-                    count: 1,
-                    query_embedding: [0.1, 0.2, 0.3]
+                    papers: [{ uid: '1', distance: 0.1 }],
+                    count: 1
                 })
             });
 
@@ -694,8 +693,7 @@ describe('Clustering Module', () => {
                         { uid: '2', title: 'Paper 2', distance: 0.1 },
                         { uid: '3', title: 'Paper 3', distance: 0.1 }
                     ],
-                    count: 3,
-                    query_embedding: [0.1, 0.2]
+                    count: 3
                 })
             });
 
@@ -740,18 +738,17 @@ describe('Clustering Module', () => {
                     query: 'test query',
                     distance: 0.5,
                     papers: [],
-                    count: 0,
-                    query_embedding: []
+                    count: 0
                 })
             });
 
             await searchCustomCluster();
 
             const requestBody = JSON.parse(global.fetch.mock.calls[global.fetch.mock.calls.length - 1][1].body);
-            expect(requestBody.years).toEqual([2025]);
+            expect(requestBody.year).toBe(2025);
             // Conference filter is optional - it's only included if it has a value
-            if (requestBody.conferences) {
-                expect(requestBody.conferences).toEqual(['NeurIPS']);
+            if (requestBody.conference) {
+                expect(requestBody.conference).toBe('NeurIPS');
             }
         });
 
@@ -804,8 +801,7 @@ describe('Clustering Module', () => {
                         query: 'test query',
                         distance: 0.5,
                         papers: [],
-                        count: 0,
-                        query_embedding: []
+                        count: 0
                     })
                 });
             });
@@ -838,8 +834,7 @@ describe('Clustering Module', () => {
                     query: 'test query',
                     distance: 0.5,
                     papers: [{ uid: '1', title: 'Paper 1' }],
-                    count: 1,
-                    query_embedding: [0.1, 0.2, 0.3]
+                    count: 1
                 })
             });
 
@@ -887,8 +882,7 @@ describe('Clustering Module', () => {
                     query: 'test query',
                     distance: 0.5,
                     papers: [{ uid: '1', title: 'Paper 1' }],
-                    count: 1,
-                    query_embedding: [0.1, 0.2, 0.3]
+                    count: 1
                 })
             });
 
@@ -935,8 +929,7 @@ describe('Clustering Module', () => {
                     query: 'test query',
                     distance: 0.5,
                     papers: [{ uid: '1', title: 'Paper 1' }],
-                    count: 1,
-                    query_embedding: [0.1, 0.2, 0.3]
+                    count: 1
                 })
             });
 
@@ -1051,8 +1044,7 @@ describe('Clustering Module', () => {
                         query,
                         distance: 0.5,
                         papers: [{ uid: '1', title: 'Paper 1' }],
-                        count: 1,
-                        query_embedding: [0.1]
+                        count: 1
                     })
                 });
                 await searchCustomCluster();
@@ -1102,8 +1094,7 @@ describe('Clustering Module', () => {
                         query,
                         distance: 0.5,
                         papers: [{ uid: '1', title: 'Paper 1' }],
-                        count: 1,
-                        query_embedding: [0.1]
+                        count: 1
                     })
                 });
                 await searchCustomCluster();
@@ -1191,8 +1182,7 @@ describe('Clustering Module', () => {
                     query: 'query 1',
                     distance: 0.5,
                     papers: [{ uid: '1', title: 'Paper 1' }],
-                    count: 1,
-                    query_embedding: [0.1, 0.2]
+                    count: 1
                 })
             });
 
@@ -1206,8 +1196,7 @@ describe('Clustering Module', () => {
                     query: 'query 2',
                     distance: 0.5,
                     papers: [{ uid: '2', title: 'Paper 2' }],
-                    count: 1,
-                    query_embedding: [0.3, 0.4]
+                    count: 1
                 })
             });
 
@@ -1237,8 +1226,7 @@ describe('Clustering Module', () => {
                     query: 'test query',
                     distance: 0.5,
                     papers: [],
-                    count: 0,
-                    query_embedding: []
+                    count: 0
                 })
             });
 
@@ -1382,8 +1370,7 @@ describe('Clustering Module', () => {
                     query: 'test query',
                     distance: 0.5,
                     papers: [{ uid: '1', title: 'Paper 1' }],
-                    count: 1,
-                    query_embedding: [0.1, 0.2, 0.3]
+                    count: 1
                 })
             });
 
@@ -1445,7 +1432,7 @@ describe('Clustering Module', () => {
             // --- First custom topic search ---
             global.fetch.mockResolvedValueOnce({
                 ok: true,
-                json: async () => ({ query: 'topic A', distance: 0.5, papers: [], count: 0, query_embedding: [] })
+                json: async () => ({ query: 'topic A', distance: 0.5, papers: [], count: 0 })
             });
             global.fetch.mockResolvedValueOnce({
                 ok: true,
@@ -1463,7 +1450,7 @@ describe('Clustering Module', () => {
             // --- Second custom topic search ---
             global.fetch.mockResolvedValueOnce({
                 ok: true,
-                json: async () => ({ query: 'topic B', distance: 0.5, papers: [], count: 0, query_embedding: [] })
+                json: async () => ({ query: 'topic B', distance: 0.5, papers: [], count: 0 })
             });
             global.fetch.mockResolvedValueOnce({
                 ok: true,
@@ -1526,8 +1513,7 @@ describe('Clustering Module', () => {
                     query: 'test query',
                     distance: 0.5,
                     papers: [{ uid: '1', title: 'Paper 1' }],
-                    count: 1,
-                    query_embedding: [0.1, 0.2, 0.3]
+                    count: 1
                 })
             });
 

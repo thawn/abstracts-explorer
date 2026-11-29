@@ -376,6 +376,115 @@ class TestCLI:
         assert rc == 0
         assert completed == []
 
+    def test_download_command_creates_search_indexes(self, tmp_path, mocker):
+        """download_command ensures PostgreSQL search indexes after a successful unit."""
+        output_db = tmp_path / "test.db"
+        set_test_db(output_db)
+
+        mock_plugin = Mock()
+        mock_plugin.plugin_name = "neurips"
+        mock_plugin.plugin_description = "NeurIPS Test Plugin"
+        mock_plugin.supported_years = [2025]
+        mock_plugin.download.return_value = [
+            LightweightPaper(
+                title="Paper 1",
+                abstract="Abstract 1",
+                authors=["Author 1"],
+                session="Session 1",
+                poster_position="P1",
+                year=2025,
+                conference="NeurIPS",
+            )
+        ]
+        ensure = mocker.patch("abstracts_explorer.cli.download.ensure_pg_search_indexes")
+
+        args = argparse.Namespace(
+            conference="neurips",
+            year=2025,
+            output=str(output_db),
+            force=True,
+            list_plugins=False,
+            max_workers=20,
+            input_file=None,
+            verbose=0,
+        )
+
+        with patch("abstracts_explorer.cli.download.get_plugin", return_value=mock_plugin):
+            rc = download_command(args)
+
+        assert rc == 0
+        ensure.assert_called_once()
+
+    def test_download_command_index_failure_is_non_fatal(self, tmp_path, mocker):
+        """A search-index failure does not fail the download command."""
+        output_db = tmp_path / "test.db"
+        set_test_db(output_db)
+
+        mock_plugin = Mock()
+        mock_plugin.plugin_name = "neurips"
+        mock_plugin.plugin_description = "NeurIPS Test Plugin"
+        mock_plugin.supported_years = [2025]
+        mock_plugin.download.return_value = [
+            LightweightPaper(
+                title="Paper 1",
+                abstract="Abstract 1",
+                authors=["Author 1"],
+                session="Session 1",
+                poster_position="P1",
+                year=2025,
+                conference="NeurIPS",
+            )
+        ]
+        mocker.patch(
+            "abstracts_explorer.cli.download.ensure_pg_search_indexes",
+            side_effect=RuntimeError("boom"),
+        )
+
+        args = argparse.Namespace(
+            conference="neurips",
+            year=2025,
+            output=str(output_db),
+            force=True,
+            list_plugins=False,
+            max_workers=20,
+            input_file=None,
+            verbose=0,
+        )
+
+        with patch("abstracts_explorer.cli.download.get_plugin", return_value=mock_plugin):
+            rc = download_command(args)
+
+        assert rc == 0
+
+    def test_download_command_skips_indexes_when_no_papers(self, tmp_path, mocker):
+        """No search-index work is done when nothing was downloaded."""
+        output_db = tmp_path / "test.db"
+        set_test_db(output_db)
+
+        mock_plugin = Mock()
+        mock_plugin.plugin_name = "neurips"
+        mock_plugin.plugin_description = "NeurIPS Test Plugin"
+        mock_plugin.supported_years = [2025]
+        mock_plugin.download.return_value = []
+        ensure = mocker.patch("abstracts_explorer.cli.download.ensure_pg_search_indexes")
+
+        args = argparse.Namespace(
+            conference="neurips",
+            year=2025,
+            output=str(output_db),
+            force=True,
+            list_plugins=False,
+            max_workers=20,
+            input_file=None,
+            verbose=0,
+        )
+
+        with patch("abstracts_explorer.cli.download.get_plugin", return_value=mock_plugin):
+            rc = download_command(args)
+
+        assert rc == 0
+        ensure.assert_not_called()
+
     def test_download_reports_failed_urls_sidecar(self, tmp_path, capsys):
         """A failed-URL sidecar is reported with automatic retry guidance."""
         output_db = tmp_path / "test.db"
@@ -2105,33 +2214,30 @@ class TestCLI:
             mock_em.__exit__ = Mock(return_value=False)
             MockEM.return_value = mock_em
             mock_db = Mock()
-            mock_db.search.return_value = (
-                [
-                    {
-                        "uid": "123",
-                        "title": "Paper 1",
-                        "authors": ["Author 1"],
-                        "abstract": "Abstract 1",
-                        "session": "S",
-                        "year": 2025,
-                        "conference": "NeurIPS",
-                        "distance": 0.1,
-                        "similarity": 0.9,
-                    },
-                    {
-                        "uid": "456",
-                        "title": "Paper 2",
-                        "authors": ["Author 2"],
-                        "abstract": "Abstract 2",
-                        "session": "S",
-                        "year": 2025,
-                        "conference": "NeurIPS",
-                        "distance": 0.2,
-                        "similarity": 0.8,
-                    },
-                ],
-                None,
-            )
+            mock_db.search.return_value = [
+                {
+                    "uid": "123",
+                    "title": "Paper 1",
+                    "authors": ["Author 1"],
+                    "abstract": "Abstract 1",
+                    "session": "S",
+                    "year": 2025,
+                    "conference": "NeurIPS",
+                    "distance": 0.1,
+                    "similarity": 0.9,
+                },
+                {
+                    "uid": "456",
+                    "title": "Paper 2",
+                    "authors": ["Author 2"],
+                    "abstract": "Abstract 2",
+                    "session": "S",
+                    "year": 2025,
+                    "conference": "NeurIPS",
+                    "distance": 0.2,
+                    "similarity": 0.8,
+                },
+            ]
             MockDB.return_value = mock_db
 
             with patch.object(
@@ -2180,22 +2286,19 @@ class TestCLI:
             mock_em.__exit__ = Mock(return_value=False)
             MockEM.return_value = mock_em
             mock_db = Mock()
-            mock_db.search.return_value = (
-                [
-                    {
-                        "uid": "789",
-                        "title": "Test Paper",
-                        "authors": ["Test Author"],
-                        "abstract": "This is a test abstract about machine learning.",
-                        "session": "S",
-                        "year": 2025,
-                        "conference": "NeurIPS",
-                        "distance": 0.15,
-                        "similarity": 0.85,
-                    }
-                ],
-                None,
-            )
+            mock_db.search.return_value = [
+                {
+                    "uid": "789",
+                    "title": "Test Paper",
+                    "authors": ["Test Author"],
+                    "abstract": "This is a test abstract about machine learning.",
+                    "session": "S",
+                    "year": 2025,
+                    "conference": "NeurIPS",
+                    "distance": 0.15,
+                    "similarity": 0.85,
+                }
+            ]
             MockDB.return_value = mock_db
 
             with patch.object(
@@ -2250,22 +2353,19 @@ class TestCLI:
             mock_em.__exit__ = Mock(return_value=False)
             MockEM.return_value = mock_em
             mock_db = Mock()
-            mock_db.search.return_value = (
-                [
-                    {
-                        "uid": "111",
-                        "title": "Filtered Paper",
-                        "authors": ["Author"],
-                        "abstract": "Abstract",
-                        "session": "S",
-                        "year": 2025,
-                        "conference": "NeurIPS",
-                        "distance": 0.05,
-                        "similarity": 0.95,
-                    }
-                ],
-                None,
-            )
+            mock_db.search.return_value = [
+                {
+                    "uid": "111",
+                    "title": "Filtered Paper",
+                    "authors": ["Author"],
+                    "abstract": "Abstract",
+                    "session": "S",
+                    "year": 2025,
+                    "conference": "NeurIPS",
+                    "distance": 0.05,
+                    "similarity": 0.95,
+                }
+            ]
             MockDB.return_value = mock_db
 
             with patch.object(
@@ -2308,7 +2408,7 @@ class TestCLI:
             mock_em.__exit__ = Mock(return_value=False)
             MockEM.return_value = mock_em
             mock_db = Mock()
-            mock_db.search.return_value = ([], None)
+            mock_db.search.return_value = []
             MockDB.return_value = mock_db
 
             with patch.object(
@@ -2386,24 +2486,21 @@ class TestCLI:
             mock_em.__exit__ = Mock(return_value=False)
             MockEM.return_value = mock_em
             mock_db = Mock()
-            mock_db.search.return_value = (
-                [
-                    {
-                        "uid": "1",
-                        "title": "Test Paper",
-                        "authors": ["John Doe", "Jane Smith"],
-                        "abstract": "Test abstract",
-                        "session": "Session 1",
-                        "year": 2025,
-                        "conference": "NeurIPS",
-                        "url": "https://example.com/paper/1",
-                        "poster_position": "A12",
-                        "distance": 0.1,
-                        "similarity": 0.9,
-                    }
-                ],
-                None,
-            )
+            mock_db.search.return_value = [
+                {
+                    "uid": "1",
+                    "title": "Test Paper",
+                    "authors": ["John Doe", "Jane Smith"],
+                    "abstract": "Test abstract",
+                    "session": "Session 1",
+                    "year": 2025,
+                    "conference": "NeurIPS",
+                    "url": "https://example.com/paper/1",
+                    "poster_position": "A12",
+                    "distance": 0.1,
+                    "similarity": 0.9,
+                }
+            ]
             MockDB.return_value = mock_db
 
             with patch.object(
@@ -2452,22 +2549,19 @@ class TestCLI:
             mock_em.__exit__ = Mock(return_value=False)
             MockEM.return_value = mock_em
             mock_db = Mock()
-            mock_db.search.return_value = (
-                [
-                    {
-                        "uid": "1",
-                        "title": "Test",
-                        "authors": ["101", "102"],
-                        "abstract": "Abstract",
-                        "session": "S",
-                        "year": 2025,
-                        "conference": "NeurIPS",
-                        "distance": 0.1,
-                        "similarity": 0.9,
-                    }
-                ],
-                None,
-            )
+            mock_db.search.return_value = [
+                {
+                    "uid": "1",
+                    "title": "Test",
+                    "authors": ["101", "102"],
+                    "abstract": "Abstract",
+                    "session": "S",
+                    "year": 2025,
+                    "conference": "NeurIPS",
+                    "distance": 0.1,
+                    "similarity": 0.9,
+                }
+            ]
             MockDB.return_value = mock_db
 
             with patch.object(
@@ -2516,22 +2610,19 @@ class TestCLI:
             mock_em.__exit__ = Mock(return_value=False)
             MockEM.return_value = mock_em
             mock_db = Mock()
-            mock_db.search.return_value = (
-                [
-                    {
-                        "uid": "1",
-                        "title": "Test",
-                        "authors": ["101"],
-                        "abstract": "Abstract",
-                        "session": "S",
-                        "year": 2025,
-                        "conference": "NeurIPS",
-                        "distance": 0.1,
-                        "similarity": 0.9,
-                    }
-                ],
-                None,
-            )
+            mock_db.search.return_value = [
+                {
+                    "uid": "1",
+                    "title": "Test",
+                    "authors": ["101"],
+                    "abstract": "Abstract",
+                    "session": "S",
+                    "year": 2025,
+                    "conference": "NeurIPS",
+                    "distance": 0.1,
+                    "similarity": 0.9,
+                }
+            ]
             MockDB.return_value = mock_db
 
             with patch.object(
