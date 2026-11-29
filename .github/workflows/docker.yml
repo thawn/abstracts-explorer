@@ -312,10 +312,12 @@ jobs:
         with:
           context: .
           file: ./Dockerfile.profiling
-          platforms: linux/amd64,linux/arm64
+          # Profiling is amd64-only for now. BASE_IMAGE points at the multi-arch
+          # index digest, so buildx resolves the amd64 entry for this platform.
+          platforms: linux/amd64
           push: true
-          # Layer on the exact multi-arch image digest merged in this run, never
-          # a stale published tag such as :latest.
+          # Layer on the exact merged image digest from this run, never a stale
+          # published tag such as :latest.
           build-args: |
             BASE_IMAGE=${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.digest }}
           tags: ${{ steps.meta-profiling.outputs.tags }}

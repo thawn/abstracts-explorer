@@ -49,8 +49,10 @@ pushes a `<tag>-profiling` variant (e.g. `develop-profiling`,
 layer over the image built in the same run, referenced by its manifest digest,
 so it always matches that exact build. `Dockerfile.profiling` only adds
 `py-spy`, `pyinstrument`, and the `scripts/` directory; production images are
-unchanged. Fork pull requests skip the profiling build because their production
-image is not pushed.
+unchanged. The profiling variant is currently built for **linux/amd64 only**,
+so its `<tag>-profiling` images cannot be pulled on Apple Silicon/arm64 hosts.
+Fork pull requests skip the profiling build because their production image is
+not pushed.
 
 ### Tagging Best Practices
 
