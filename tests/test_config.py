@@ -10,72 +10,17 @@ from pathlib import Path
 from abstracts_explorer.config import Config, get_config, load_env_file
 from abstracts_explorer import config as config_module
 
-from tests.conftest import get_base_env_test_path
+from tests.conftest import CONFIG_ENV_KEYS, get_base_env_test_path
 
 
 def clean_config_env_vars():
     """Clean config-related environment variables.
 
-    Uses an explicit list of supported environment variable names. This ensures that
+    Uses the shared :data:`tests.conftest.CONFIG_ENV_KEYS` list so tests and the
+    autouse environment-isolation fixture stay in sync. This ensures that
     environment-only keys such as ``PAPER_DB`` are also removed.
     """
-    env_vars = {
-        "DATA_DIR",
-        "READ_ONLY",
-        "CHAT_MODEL",
-        "CHAT_TEMPERATURE",
-        "CHAT_MAX_TOKENS",
-        "CLUSTER_LABEL_MODEL",
-        "EMBEDDING_MODEL",
-        "EMBEDDING_MAX_INPUT_TOKENS",
-        "LLM_BACKEND_URL",
-        "LLM_BACKEND_AUTH_TOKEN",
-        "PAPER_DB",
-        "POSTGRES_USER",
-        "POSTGRES_HOST",
-        "POSTGRES_PORT",
-        "POSTGRES_DB",
-        "ABSTRACTS_DB_PASSWORD",
-        "EMBEDDING_DB",
-        "MIN_FREE_DISK_MB",
-        "COLLECTION_NAME",
-        "MAX_CONTEXT_PAPERS",
-        "METADATA_CACHE_TTL",
-        "ENABLE_QUERY_REWRITING",
-        "QUERY_SIMILARITY_THRESHOLD",
-        "DEFAULT_CONFERENCE",
-        "DEFAULT_YEAR",
-        "LOG_LEVEL",
-        "PROXY_X_FOR",
-        "PROXY_X_PROTO",
-        "PROXY_X_HOST",
-        "PROXY_X_PREFIX",
-        "IMPRINT_LINK",
-        "REQUESTS_PER_MINUTE",
-        "WEB_RATE_LIMIT_PER_MINUTE",
-        "WEB_UI_THREADS",
-        "RAG_MAX_PARALLEL_TOOLS",
-        "RAG_REQUEST_LIMIT",
-        "RAG_QUERY_TIMEOUT",
-        "CHAT_HISTORY_TTL",
-        "LLM_CONNECT_TIMEOUT",
-        "LLM_REQUEST_TIMEOUT",
-        "GITHUB_TOKEN",
-        "REGISTRY_REPOSITORY",
-        "OPENREVIEW_EMAIL",
-        "OPENREVIEW_PASSWORD",
-        "OPENREVIEW_TOKEN",
-        "GUARD_ENABLED",
-        "GUARD_BACKEND_URL",
-        "GUARD_API_KEY",
-        "GUARD_MODEL",
-        "GUARD_TIMEOUT",
-        "GUARD_TOPIC_THRESHOLD",
-        "GUARD_JAILBREAK_THRESHOLD",
-        "GUARD_MAX_CHARS",
-        "GUARD_REFUSAL_MESSAGE",
-    }
-    for var in env_vars:
+    for var in CONFIG_ENV_KEYS:
         if var in os.environ:
             del os.environ[var]
 

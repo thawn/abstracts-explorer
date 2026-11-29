@@ -5,6 +5,10 @@ This module contains common fixtures used across multiple test files to reduce
 code duplication and ensure consistency in test setup.
 """
 
+import os
+from collections.abc import Generator, Iterator
+from typing import Any, Optional
+
 import pytest
 import requests
 from pathlib import Path
@@ -14,6 +18,166 @@ from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 from abstracts_explorer.plugin import LightweightPaper
 from abstracts_explorer.config import get_config
+
+CONFIG_ENV_KEYS: tuple[str, ...] = (
+    "DATA_DIR",
+    "READ_ONLY",
+    "CHAT_MODEL",
+    "CHAT_TEMPERATURE",
+    "CHAT_MAX_TOKENS",
+    "CLUSTER_LABEL_MODEL",
+    "EMBEDDING_MODEL",
+    "EMBEDDING_MAX_INPUT_TOKENS",
+    "LLM_BACKEND_URL",
+    "LLM_BACKEND_AUTH_TOKEN",
+    "PAPER_DB",
+    "POSTGRES_USER",
+    "POSTGRES_HOST",
+    "POSTGRES_PORT",
+    "POSTGRES_DB",
+    "ABSTRACTS_DB_PASSWORD",
+    "EMBEDDING_DB",
+    "MIN_FREE_DISK_MB",
+    "COLLECTION_NAME",
+    "MAX_CONTEXT_PAPERS",
+    "METADATA_CACHE_TTL",
+    "ENABLE_QUERY_REWRITING",
+    "QUERY_SIMILARITY_THRESHOLD",
+    "DEFAULT_CONFERENCE",
+    "DEFAULT_YEAR",
+    "LOG_LEVEL",
+    "PROXY_X_FOR",
+    "PROXY_X_PROTO",
+    "PROXY_X_HOST",
+    "PROXY_X_PREFIX",
+    "IMPRINT_LINK",
+    "REQUESTS_PER_MINUTE",
+    "WEB_RATE_LIMIT_PER_MINUTE",
+    "WEB_UI_THREADS",
+    "RAG_MAX_PARALLEL_TOOLS",
+    "RAG_REQUEST_LIMIT",
+    "RAG_QUERY_TIMEOUT",
+    "CHAT_HISTORY_TTL",
+    "LLM_CONNECT_TIMEOUT",
+    "LLM_REQUEST_TIMEOUT",
+    "GITHUB_TOKEN",
+    "REGISTRY_REPOSITORY",
+    "OPENREVIEW_EMAIL",
+    "OPENREVIEW_PASSWORD",
+    "OPENREVIEW_TOKEN",
+    "GUARD_ENABLED",
+    "GUARD_BACKEND_URL",
+    "GUARD_API_KEY",
+    "GUARD_MODEL",
+    "GUARD_TIMEOUT",
+    "GUARD_TOPIC_THRESHOLD",
+    "GUARD_JAILBREAK_THRESHOLD",
+    "GUARD_MAX_CHARS",
+    "GUARD_REFUSAL_MESSAGE",
+)
+
+_session_config_env: dict[str, Optional[str]] = {}
+_nonfunction_env_stack: list[tuple[Any, dict[str, Optional[str]]]] = []
+
+
+def _snapshot_config_env() -> dict[str, Optional[str]]:
+    """
+    Capture the current values of all tracked configuration environment variables.
+
+    Returns
+    -------
+    dict
+        Mapping of configuration variable names to their current values.
+    """
+    return {key: os.environ.get(key) for key in CONFIG_ENV_KEYS}
+
+
+def _desired_config_env() -> dict[str, Optional[str]]:
+    """
+    Return the configuration environment that should be active for the current test.
+
+    Non-function fixtures (module, class, session) contribute snapshots to a stack.
+    The most recent entries win because lower-scoped fixtures are set up later.
+
+    Returns
+    -------
+    dict
+        Mapping of configuration variable names to the values that should be active.
+    """
+    if _nonfunction_env_stack:
+        return dict(_nonfunction_env_stack[-1][1])
+    return dict(_session_config_env)
+
+
+def _apply_config_env() -> None:
+    """
+    Restore tracked environment variables and reload the configuration singleton.
+
+    Tracked variables are reset to the desired scope snapshot (see
+    :func:`_desired_config_env`). The config is reloaded so later consumers such as
+    ``DatabaseManager`` do not keep using a database leaked by a previous test.
+    """
+    desired = _desired_config_env()
+    for key, value in desired.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+    env_path = get_env_test_path()
+    get_config(reload=True, env_path=env_path if env_path.exists() else None)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _config_env_baseline() -> Iterator[None]:
+    """Capture the baseline configuration environment before any test mutates it."""
+    _session_config_env.clear()
+    _session_config_env.update(_snapshot_config_env())
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _restore_config_env() -> Iterator[None]:
+    """Revert function-level configuration environment mutations after each test."""
+    yield
+    _apply_config_env()
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_fixture_setup(fixturedef: Any, request: Any) -> Generator[None, Any, Any]:
+    """
+    Record configuration environment state after non-function fixtures are set up.
+
+    Function-scoped fixtures and test bodies are reverted by
+    ``_restore_config_env``; higher-scoped fixtures are preserved until they are
+    finalized so module-level database and web-server fixtures keep working.
+
+    Parameters
+    ----------
+    fixturedef : Any
+        Fixture definition being set up.
+    request : Any
+        Pytest fixture request.
+    """
+    outcome = yield
+    if outcome.excinfo is None and fixturedef.scope != "function":
+        _nonfunction_env_stack.append((fixturedef, _snapshot_config_env()))
+
+
+def pytest_fixture_post_finalizer(fixturedef: Any, request: Any) -> None:
+    """
+    Drop a finalized non-function fixture's environment snapshot and reset the scope.
+
+    Parameters
+    ----------
+    fixturedef : Any
+        Fixture definition that was finalized.
+    request : Any
+        Pytest fixture request.
+    """
+    before = len(_nonfunction_env_stack)
+    _nonfunction_env_stack[:] = [entry for entry in _nonfunction_env_stack if entry[0] is not fixturedef]
+    if len(_nonfunction_env_stack) != before:
+        _apply_config_env()
 
 
 @pytest.fixture(autouse=True)
