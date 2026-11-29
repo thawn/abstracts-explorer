@@ -52,6 +52,12 @@ if TYPE_CHECKING:
         feedback_stats_command,
     )
     from abstracts_explorer.cli.main import __version__, main
+    from abstracts_explorer.cli.migrations import (
+        db_downgrade_command,
+        db_migrate_command,
+        db_stamp_command,
+        db_status_command,
+    )
     from abstracts_explorer.cli.pipeline import (
         _build_pre_process_clustering_args,
         _build_pre_process_embeddings_args,
@@ -62,7 +68,7 @@ if TYPE_CHECKING:
         _pre_process_parallel,
         pre_process_command,
     )
-    from abstracts_explorer.cli.registry import (
+    from abstracts_explorer.cli.registry_commands import (
         _registry_download_has_existing_data,
         registry_delete_command,
         registry_download_command,
@@ -87,6 +93,10 @@ _LAZY_IMPORTS = {
     "cluster_embeddings_command": "abstracts_explorer.cli.clustering",
     "pre_generate_clustering_command": "abstracts_explorer.cli.clustering",
     "delete_data_command": "abstracts_explorer.cli.data_mgmt",
+    "db_downgrade_command": "abstracts_explorer.cli.migrations",
+    "db_migrate_command": "abstracts_explorer.cli.migrations",
+    "db_stamp_command": "abstracts_explorer.cli.migrations",
+    "db_status_command": "abstracts_explorer.cli.migrations",
     "consistency_check_command": "abstracts_explorer.cli.consistency",
     "_download_single": "abstracts_explorer.cli.download",
     "_report_failed_downloads": "abstracts_explorer.cli.download",
@@ -112,12 +122,12 @@ _LAZY_IMPORTS = {
     "_post_process_worker": "abstracts_explorer.cli.pipeline",
     "_pre_process_parallel": "abstracts_explorer.cli.pipeline",
     "pre_process_command": "abstracts_explorer.cli.pipeline",
-    "_registry_download_has_existing_data": "abstracts_explorer.cli.registry",
-    "registry_delete_command": "abstracts_explorer.cli.registry",
-    "registry_download_command": "abstracts_explorer.cli.registry",
-    "registry_list_command": "abstracts_explorer.cli.registry",
-    "registry_update_conference_image_command": "abstracts_explorer.cli.registry",
-    "registry_upload_command": "abstracts_explorer.cli.registry",
+    "_registry_download_has_existing_data": "abstracts_explorer.cli.registry_commands",
+    "registry_delete_command": "abstracts_explorer.cli.registry_commands",
+    "registry_download_command": "abstracts_explorer.cli.registry_commands",
+    "registry_list_command": "abstracts_explorer.cli.registry_commands",
+    "registry_update_conference_image_command": "abstracts_explorer.cli.registry_commands",
+    "registry_upload_command": "abstracts_explorer.cli.registry_commands",
     "chat_command": "abstracts_explorer.cli.search_chat",
     "search_command": "abstracts_explorer.cli.search_chat",
     "mcp_server_command": "abstracts_explorer.cli.servers",
@@ -167,6 +177,10 @@ __all__ = [
     "cluster_embeddings_command",
     "consistency_check_command",
     "create_embeddings_command",
+    "db_downgrade_command",
+    "db_migrate_command",
+    "db_stamp_command",
+    "db_status_command",
     "delete_data_command",
     "download_command",
     "eval_clear_command",

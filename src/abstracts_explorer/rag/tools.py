@@ -20,18 +20,18 @@ from abstracts_explorer.mcp import (
     suggest_search_terms_from_orcid as mcp_suggest_search_terms_from_orcid,
     summarize_interesting_papers as mcp_summarize_interesting_papers,
 )
-from abstracts_explorer.mcp.errors import ToolError
+from abstracts_explorer.mcp.errors import ToolError, tool_error_json
 from abstracts_explorer.mcp_tools import abbreviate_result, format_tool_result_for_llm
 from abstracts_explorer.profiling import profile_span
 from abstracts_explorer.rag.tool_context import RAGToolContext
-from abstracts_explorer.utils.conference_utils import parse_conference_year
+from abstracts_explorer.utils.conference_utils import resolve_conference_years
 
 logger = logging.getLogger(__name__)
 
 
 def _normalize_conference(name: str) -> str:
     """Return a conference name without a trailing year, case-folded."""
-    return parse_conference_year(name)[0].casefold()
+    return resolve_conference_years(name, None)[0].casefold()
 
 
 def _matches_default_scope(
@@ -151,7 +151,7 @@ def _run_rag_tool(
         with profile_span(f"tool.{tool_name}", "tool", cached=False):
             raw = mcp_func(**kwargs)
     except ToolError as exc:
-        raw = json.dumps({"error": str(exc)})
+        raw = tool_error_json(str(exc))
     logger.info("Tool result: %s → %s", tool_name, abbreviate_result(raw))
     with ctx.deps.tool_cache_lock:
         ctx.deps.tool_cache[cache_key] = raw

@@ -44,7 +44,7 @@ class AISTATSDownloaderPlugin(JSONConferenceDownloaderPlugin):
 
 
 # Auto-register the plugin when imported
-def _register():
+def _register() -> None:
     """Auto-register the AISTATS plugin."""
     from abstracts_explorer.plugins import register_plugin
 

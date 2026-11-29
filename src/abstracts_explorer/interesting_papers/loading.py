@@ -7,8 +7,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from abstracts_explorer.database import DatabaseManager
-from abstracts_explorer.utils.conference_utils import parse_conference_year
+from abstracts_explorer.db import DatabaseManager
+from abstracts_explorer.utils.conference_utils import resolve_conference_years
 
 logger = logging.getLogger(__name__)
 
@@ -129,14 +129,7 @@ def _resolve_scope(
     if not conference:
         return None, list(years) if years else None
 
-    parsed_conference, extracted_year = parse_conference_year(conference)
-    resolved_years = list(years) if years else None
-    if extracted_year is not None:
-        if resolved_years is None:
-            resolved_years = [extracted_year]
-        elif extracted_year not in resolved_years:
-            resolved_years = sorted(resolved_years + [extracted_year])
-
+    parsed_conference, resolved_years = resolve_conference_years(conference, list(years) if years else None)
     return [parsed_conference], resolved_years
 
 
@@ -151,11 +144,11 @@ def _resolve_conferences_scope(
     resolved_conferences: List[str] = []
     resolved_years = {int(year) for year in years} if years else set()
     for conference in conferences:
-        parsed_conference, extracted_year = parse_conference_year(str(conference))
+        parsed_conference, conference_years = resolve_conference_years(str(conference), None)
         if parsed_conference:
             resolved_conferences.append(parsed_conference)
-        if extracted_year is not None:
-            resolved_years.add(extracted_year)
+        if conference_years:
+            resolved_years.update(conference_years)
 
     return resolved_conferences or None, sorted(resolved_years) or None
 

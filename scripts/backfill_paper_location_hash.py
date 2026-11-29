@@ -25,7 +25,7 @@ import requests
 from sqlalchemy import inspect, text
 from tqdm import tqdm
 
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.utils.hashing import paper_content_hash
 from abstracts_explorer.plugin.locations import LocationMap
 from abstracts_explorer.plugins.neurips_downloader import build_neurips_location_map

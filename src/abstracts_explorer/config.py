@@ -89,6 +89,10 @@ class Config:
         the embedding store are opened without writing, schema creation is
         skipped, and every write operation raises ``ReadOnlyError``.  Multiple
         read-only instances may run concurrently against the same data.
+    auto_migrate : bool
+        Whether to apply pending schema migrations at startup (default:
+        ``True``).  When ``False``, the database must already be at the head
+        revision or the application refuses to start.
     chat_model : str
         Name of the language model for chat/RAG.
     embedding_model : str
@@ -247,7 +251,7 @@ class Config:
     'postgresql://user:password@localhost/abstracts'
     """
 
-    def __init__(self, env_path: Optional[Path] = None):
+    def __init__(self, env_path: Optional[Path] = None) -> None:
         """
         Initialize configuration.
 
@@ -273,6 +277,11 @@ class Config:
         # Read-only mode: refuse database/embedding writes and allow multiple
         # concurrent readers.
         self.read_only = self._get_env_bool("READ_ONLY", default=False)
+
+        # Apply pending schema migrations at startup. When disabled, the
+        # application verifies the schema version and refuses to start if the
+        # database is behind the packaged migrations.
+        self.auto_migrate = self._get_env_bool("AUTO_MIGRATE", default=True)
 
         # Chat/Language Model Settings
         self.chat_model = self._get_env("CHAT_MODEL", default="diffbot-small-xl-2508")
@@ -572,6 +581,7 @@ class Config:
         return {
             "data_dir": self.data_dir,
             "read_only": self.read_only,
+            "auto_migrate": self.auto_migrate,
             "chat_model": self.chat_model,
             "chat_temperature": self.chat_temperature,
             "chat_max_tokens": self.chat_max_tokens,
@@ -689,3 +699,10 @@ def get_config(reload: bool = False, env_path: Optional[Path] = None) -> Config:
     if _config is None or reload:
         _config = Config(env_path=env_path)
     return _config
+
+
+__all__ = [
+    "Config",
+    "get_config",
+    "load_env_file",
+]

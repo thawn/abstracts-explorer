@@ -14,7 +14,7 @@ authors = [
 ]
 keywords = ["abstracts", "database", "sqlite", "conference"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: Apache Software License",
@@ -42,6 +42,7 @@ dependencies = [
     "bertopic[umap] @ git+https://github.com/thawn/BERTopic.git@94af51559bd816bd04ea5f27d58d598d295b5238",
     "pyyaml>=6.0",
     "filelock>=4.2.9",
+    "alembic>=1.13",
 ]
 
 [project.optional-dependencies]
@@ -49,6 +50,7 @@ dev = [
     "pytest>=7.4.0",
     "pytest-cov>=4.1.0",
     "pytest-mock>=3.11.0",
+    "pytest-xdist>=3.8.0",
     "black>=26.3.1",
     "ruff>=0.15.16",
     "mypy>=1.10.0",
@@ -112,7 +114,11 @@ markers = [
 ]
 addopts = [
     "--verbose",
-    "-m not slow and not stress",
+    "-n",
+    "auto",
+    "--dist",
+    "loadgroup",
+    "-m not slow and not e2e and not stress",
 ]
 
 [tool.coverage.run]

@@ -26,7 +26,8 @@ from abstracts_explorer.cli import (
     create_embeddings_command,
     _download_single,
 )
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.cli.parsers import build_parser
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.plugin import LightweightPaper, get_failed_downloads_path
 from tests.conftest import set_test_db
 from abstracts_explorer.config import Config, get_config
@@ -65,7 +66,7 @@ def patch_get_config_for_test(monkeypatch, embeddings_path):
         "feedback",
         "main",
         "pipeline",
-        "registry",
+        "registry_commands",
         "search_chat",
         "servers",
     ]:
@@ -2683,7 +2684,7 @@ class TestCLI:
         set_test_db(output_db)
 
         # Create database and add some cache entries
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
             db.create_tables()
@@ -2742,7 +2743,7 @@ class TestCLI:
         set_test_db(output_db)
 
         # Create database and add cache entries for different models
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
             db.create_tables()
@@ -2812,7 +2813,7 @@ class TestCLI:
         set_test_db(output_db)
 
         # Create empty database
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
             db.create_tables()
@@ -2916,7 +2917,7 @@ class TestCLI:
             patch("abstracts_explorer.cli.clustering.EmbeddingsManager") as mock_em_class,
             patch("abstracts_explorer.cli.clustering.compute_clusters_with_cache") as mock_compute,
             patch("abstracts_explorer.cli.clustering.DatabaseManager") as mock_db_class,
-            patch("abstracts_explorer.database.DatabaseManager", mock_db_class),
+            patch("abstracts_explorer.db.DatabaseManager", mock_db_class),
         ):
             mock_em_class.return_value = Mock()
             mock_compute.return_value = {
@@ -2956,7 +2957,7 @@ class TestCLI:
             patch("abstracts_explorer.cli.clustering.EmbeddingsManager") as mock_em_class,
             patch("abstracts_explorer.cli.clustering.compute_clusters_with_cache") as mock_compute,
             patch("abstracts_explorer.cli.clustering.DatabaseManager") as mock_db_class,
-            patch("abstracts_explorer.database.DatabaseManager", mock_db_class),
+            patch("abstracts_explorer.db.DatabaseManager", mock_db_class),
         ):
             mock_em = Mock()
             mock_em_class.return_value = mock_em
@@ -3000,7 +3001,7 @@ class TestCLI:
         with (
             patch("abstracts_explorer.cli.clustering.EmbeddingsManager") as mock_em_class,
             patch("abstracts_explorer.cli.clustering.DatabaseManager") as mock_db_class,
-            patch("abstracts_explorer.database.DatabaseManager", mock_db_class),
+            patch("abstracts_explorer.db.DatabaseManager", mock_db_class),
         ):
             mock_em_class.return_value = Mock()
 
@@ -3039,7 +3040,7 @@ class TestCLI:
             patch("abstracts_explorer.cli.clustering.EmbeddingsManager") as mock_em_class,
             patch("abstracts_explorer.cli.clustering.compute_clusters_with_cache") as mock_compute,
             patch("abstracts_explorer.cli.clustering.DatabaseManager") as mock_db_class,
-            patch("abstracts_explorer.database.DatabaseManager", mock_db_class),
+            patch("abstracts_explorer.db.DatabaseManager", mock_db_class),
         ):
             mock_em = Mock()
             mock_em_class.return_value = mock_em
@@ -3085,7 +3086,7 @@ class TestCLI:
             patch("abstracts_explorer.cli.clustering.EmbeddingsManager") as mock_em_class,
             patch("abstracts_explorer.cli.clustering.compute_clusters_with_cache") as mock_compute,
             patch("abstracts_explorer.cli.clustering.DatabaseManager") as mock_db_class,
-            patch("abstracts_explorer.database.DatabaseManager", mock_db_class),
+            patch("abstracts_explorer.db.DatabaseManager", mock_db_class),
         ):
             mock_em_class.return_value = Mock()
             mock_compute.return_value = mock_results
@@ -3125,7 +3126,7 @@ class TestCLI:
             patch("abstracts_explorer.cli.clustering.EmbeddingsManager") as mock_em_class,
             patch("abstracts_explorer.cli.clustering.compute_clusters_with_cache") as mock_compute,
             patch("abstracts_explorer.cli.clustering.DatabaseManager") as mock_db_class,
-            patch("abstracts_explorer.database.DatabaseManager", mock_db_class),
+            patch("abstracts_explorer.db.DatabaseManager", mock_db_class),
         ):
             mock_em = Mock()
             mock_em_class.return_value = mock_em
@@ -3178,7 +3179,7 @@ class TestCLI:
             patch("abstracts_explorer.cli.clustering.EmbeddingsManager") as mock_em_class,
             patch("abstracts_explorer.cli.clustering.compute_clusters_with_cache") as mock_compute,
             patch("abstracts_explorer.cli.clustering.DatabaseManager") as mock_db_class,
-            patch("abstracts_explorer.database.DatabaseManager", mock_db_class),
+            patch("abstracts_explorer.db.DatabaseManager", mock_db_class),
         ):
             mock_em = Mock()
             mock_em_class.return_value = mock_em
@@ -3225,7 +3226,7 @@ class TestCLI:
             patch("abstracts_explorer.cli.clustering.EmbeddingsManager") as mock_em_class,
             patch("abstracts_explorer.cli.clustering.compute_clusters_with_cache") as mock_compute,
             patch("abstracts_explorer.cli.clustering.DatabaseManager") as mock_db_class,
-            patch("abstracts_explorer.database.DatabaseManager", mock_db_class),
+            patch("abstracts_explorer.db.DatabaseManager", mock_db_class),
         ):
             mock_em_class.return_value = Mock()
             mock_compute.side_effect = Exception("Clustering failed")
@@ -3264,7 +3265,7 @@ class TestCLI:
             patch("abstracts_explorer.cli.clustering.EmbeddingsManager") as mock_em_class,
             patch("abstracts_explorer.cli.clustering.compute_clusters_with_cache") as mock_compute,
             patch("abstracts_explorer.cli.clustering.DatabaseManager") as mock_db_class,
-            patch("abstracts_explorer.database.DatabaseManager", mock_db_class),
+            patch("abstracts_explorer.db.DatabaseManager", mock_db_class),
         ):
             mock_em = Mock()
             mock_em_class.return_value = mock_em
@@ -3310,7 +3311,7 @@ class TestCLI:
             patch("abstracts_explorer.cli.clustering.EmbeddingsManager") as mock_em_class,
             patch("abstracts_explorer.cli.clustering.compute_clusters_with_cache") as mock_compute,
             patch("abstracts_explorer.cli.clustering.DatabaseManager") as mock_db_class,
-            patch("abstracts_explorer.database.DatabaseManager", mock_db_class),
+            patch("abstracts_explorer.db.DatabaseManager", mock_db_class),
         ):
             mock_em = Mock()
             mock_em_class.return_value = mock_em
@@ -3401,7 +3402,7 @@ class TestCLI:
             patch("abstracts_explorer.cli.clustering.EmbeddingsManager") as mock_em_class,
             patch("abstracts_explorer.cli.clustering.compute_clusters_with_cache") as mock_compute,
             patch("abstracts_explorer.cli.clustering.DatabaseManager") as mock_db_class,
-            patch("abstracts_explorer.database.DatabaseManager", mock_db_class),
+            patch("abstracts_explorer.db.DatabaseManager", mock_db_class),
         ):
             mock_em = Mock()
             mock_em_class.return_value = mock_em
@@ -3538,7 +3539,7 @@ class TestCLI:
             mock_em.get_collection_stats.return_value = {"name": "test", "count": 100}
             MockEM.return_value = mock_em
 
-            with patch("abstracts_explorer.cli.search_chat.RAGChat") as MockRAG:
+            with patch("abstracts_explorer.cli.search_chat.RAGManager") as MockRAG:
                 MockRAG.side_effect = RAGError("Test RAG error")
 
                 exit_code = chat_command(args)
@@ -3685,6 +3686,47 @@ class TestWebUICommand:
         assert "Invalid configuration" in captured.err
 
 
+class TestMCPCommand:
+    """Test cases for the serve mcp command."""
+
+    def test_mcp_forwards_options_to_run_server(self, capsys):
+        """serve mcp forwards host, port, and transport to run_mcp_server."""
+        from abstracts_explorer.cli import mcp_server_command
+
+        args = argparse.Namespace(host="0.0.0.0", port=8080, transport="stdio")
+
+        with patch("abstracts_explorer.cli.servers.run_mcp_server") as mock_run:
+            exit_code = mcp_server_command(args)
+
+        assert exit_code == 0
+        mock_run.assert_called_once_with(host="0.0.0.0", port=8080, transport="stdio")
+        assert "MCP Server" in capsys.readouterr().out
+
+    def test_mcp_keyboard_interrupt(self, capsys):
+        """serve mcp handles Ctrl+C gracefully."""
+        from abstracts_explorer.cli import mcp_server_command
+
+        args = argparse.Namespace(host="127.0.0.1", port=8000, transport="streamable-http")
+
+        with patch("abstracts_explorer.cli.servers.run_mcp_server", side_effect=KeyboardInterrupt()):
+            exit_code = mcp_server_command(args)
+
+        assert exit_code == 0
+        assert "Server stopped" in capsys.readouterr().out
+
+    def test_mcp_unexpected_error(self, capsys):
+        """serve mcp reports unexpected errors with a non-zero exit code."""
+        from abstracts_explorer.cli import mcp_server_command
+
+        args = argparse.Namespace(host="127.0.0.1", port=8000, transport="streamable-http")
+
+        with patch("abstracts_explorer.cli.servers.run_mcp_server", side_effect=RuntimeError("boom")):
+            exit_code = mcp_server_command(args)
+
+        assert exit_code == 1
+        assert "Error starting MCP server" in capsys.readouterr().err
+
+
 class TestMainDispatch:
     """Test main() command dispatch."""
 
@@ -3713,6 +3755,16 @@ class TestMainDispatch:
 
         assert exit_code == 0
         mock_web.assert_called_once()
+
+    def test_main_mcp_command(self):
+        """Test main() dispatches the serve mcp command."""
+        with patch.object(sys, "argv", ["abstracts-explorer", "serve", "mcp"]):
+            with patch("abstracts_explorer.cli.main.mcp_server_command") as mock_mcp:
+                mock_mcp.return_value = 0
+                exit_code = main()
+
+        assert exit_code == 0
+        mock_mcp.assert_called_once()
 
     def test_main_version_flag(self, capsys):
         """Test --version flag prints version and exits with code 0."""
@@ -3814,7 +3866,7 @@ class TestCLIEmbeddingsProgressAndStats:
         db_path = tmp_path / "test.db"
 
         # Create test database
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
         from abstracts_explorer.plugin import LightweightPaper
 
         set_test_db(db_path)
@@ -3909,7 +3961,7 @@ class TestCLIChatInteractiveLoop:
             mock_em.create_collection.return_value = None
             mock_em.get_collection_stats.return_value = {"name": "test_collection", "count": 100}
 
-            with patch("abstracts_explorer.cli.search_chat.RAGChat"):
+            with patch("abstracts_explorer.cli.search_chat.RAGManager"):
 
                 # Simulate: empty input, then exit
                 with patch("builtins.input", side_effect=["", "   ", "exit"]):
@@ -3947,7 +3999,7 @@ class TestCLIChatInteractiveLoop:
             mock_em.create_collection.return_value = None
             mock_em.get_collection_stats.return_value = {"name": "test_collection", "count": 100}
 
-            with patch("abstracts_explorer.cli.search_chat.RAGChat"):
+            with patch("abstracts_explorer.cli.search_chat.RAGManager"):
                 # Test 'quit' command
                 with patch("builtins.input", side_effect=["quit"]):
                     exit_code = chat_command(args)
@@ -3985,7 +4037,7 @@ class TestCLIChatInteractiveLoop:
             mock_em.create_collection.return_value = None
             mock_em.get_collection_stats.return_value = {"name": "test_collection", "count": 100}
 
-            with patch("abstracts_explorer.cli.search_chat.RAGChat"):
+            with patch("abstracts_explorer.cli.search_chat.RAGManager"):
                 # Test 'q' command
                 with patch("builtins.input", side_effect=["q"]):
                     exit_code = chat_command(args)
@@ -4023,7 +4075,7 @@ class TestCLIChatInteractiveLoop:
             mock_em.create_collection.return_value = None
             mock_em.get_collection_stats.return_value = {"name": "test_collection", "count": 100}
 
-            with patch("abstracts_explorer.cli.search_chat.RAGChat") as MockRAG:
+            with patch("abstracts_explorer.cli.search_chat.RAGManager") as MockRAG:
                 mock_rag = MockRAG.return_value
 
                 # Test reset then exit
@@ -4064,7 +4116,7 @@ class TestCLIChatInteractiveLoop:
             mock_em.create_collection.return_value = None
             mock_em.get_collection_stats.return_value = {"name": "test_collection", "count": 100}
 
-            with patch("abstracts_explorer.cli.search_chat.RAGChat"):
+            with patch("abstracts_explorer.cli.search_chat.RAGManager"):
                 # Test help then exit
                 with patch("builtins.input", side_effect=["help", "exit"]):
                     exit_code = chat_command(args)
@@ -4104,7 +4156,7 @@ class TestCLIChatInteractiveLoop:
             mock_em.create_collection.return_value = None
             mock_em.get_collection_stats.return_value = {"name": "test_collection", "count": 100}
 
-            with patch("abstracts_explorer.cli.search_chat.RAGChat") as MockRAG:
+            with patch("abstracts_explorer.cli.search_chat.RAGManager") as MockRAG:
                 mock_rag = MockRAG.return_value
                 mock_rag.query.return_value = {
                     "response": "Test response about transformers",
@@ -4154,7 +4206,7 @@ class TestCLIChatInteractiveLoop:
             mock_em.create_collection.return_value = None
             mock_em.get_collection_stats.return_value = {"name": "test_collection", "count": 100}
 
-            with patch("abstracts_explorer.cli.search_chat.RAGChat") as MockRAG:
+            with patch("abstracts_explorer.cli.search_chat.RAGManager") as MockRAG:
                 mock_rag = MockRAG.return_value
                 mock_rag.query.return_value = {
                     "response": "I can only help with conference abstracts.",
@@ -4203,7 +4255,7 @@ class TestCLIChatInteractiveLoop:
             mock_em.create_collection.return_value = None
             mock_em.get_collection_stats.return_value = {"name": "test_collection", "count": 100}
 
-            with patch("abstracts_explorer.cli.search_chat.RAGChat") as MockRAG:
+            with patch("abstracts_explorer.cli.search_chat.RAGManager") as MockRAG:
                 mock_rag = MockRAG.return_value
 
                 # Exit immediately
@@ -4244,7 +4296,7 @@ class TestCLIChatInteractiveLoop:
             mock_em.create_collection.return_value = None
             mock_em.get_collection_stats.return_value = {"name": "test_collection", "count": 100}
 
-            with patch("abstracts_explorer.cli.search_chat.RAGChat"):
+            with patch("abstracts_explorer.cli.search_chat.RAGManager"):
                 # Simulate Ctrl+C
                 with patch("builtins.input", side_effect=KeyboardInterrupt()):
                     exit_code = chat_command(args)
@@ -4282,7 +4334,7 @@ class TestCLIChatInteractiveLoop:
             mock_em.create_collection.return_value = None
             mock_em.get_collection_stats.return_value = {"name": "test_collection", "count": 100}
 
-            with patch("abstracts_explorer.cli.search_chat.RAGChat"):
+            with patch("abstracts_explorer.cli.search_chat.RAGManager"):
                 # Simulate EOF
                 with patch("builtins.input", side_effect=EOFError()):
                     exit_code = chat_command(args)
@@ -4328,7 +4380,7 @@ class TestDeleteDataCommand:
         output_db = tmp_path / "test.db"
         set_test_db(output_db)
 
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
             db.create_tables()
@@ -4358,7 +4410,7 @@ class TestDeleteDataCommand:
         output_db = tmp_path / "test.db"
         set_test_db(output_db)
 
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
             db.create_tables()
@@ -4423,7 +4475,7 @@ class TestDeleteDataCommand:
         output_db = tmp_path / "test.db"
         set_test_db(output_db)
 
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
             db.create_tables()
@@ -4460,7 +4512,7 @@ class TestDeleteDataCommand:
         output_db = tmp_path / "test.db"
         set_test_db(output_db)
 
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
             db.create_tables()
@@ -4491,7 +4543,7 @@ class TestDeleteDataCommand:
         output_db = tmp_path / "test.db"
         set_test_db(output_db)
 
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
             db.create_tables()
@@ -4533,7 +4585,7 @@ class TestDeleteDataCommand:
         output_db = tmp_path / "test.db"
         set_test_db(output_db)
 
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
             db.create_tables()
@@ -4879,7 +4931,7 @@ class TestFeedbackCommand:
 
     def _seed_data(self, db_path):
         """Seed the test database with chat donations and validation data."""
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
             db.create_tables()
@@ -4895,7 +4947,7 @@ class TestFeedbackCommand:
         set_test_db(tmp_path / "test.db")
 
         with patch.object(sys, "argv", ["abstracts-explorer", "feedback", "stats"]):
-            from abstracts_explorer.database import DatabaseManager
+            from abstracts_explorer.db import DatabaseManager
 
             with DatabaseManager() as db:
                 db.create_tables()
@@ -5230,3 +5282,49 @@ class TestRestructuredCommandTree:
         args = self._parse(["clustering", "run", "-c", "NeurIPS", "--year", "2024"])
         assert args.conference == "NeurIPS"
         assert args.year == 2024
+
+
+def _iter_leaf_commands(parser: argparse.ArgumentParser):
+    """Yield ``(command_path, handler_name)`` for every leaf command parser."""
+    handler = parser._defaults.get("_handler")
+    if handler is not None:
+        path = tuple(parser._defaults.get("_command_path") or ())
+        yield path, handler
+        return
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for choice in action.choices.values():
+                yield from _iter_leaf_commands(choice)
+
+
+_LEAF_COMMANDS = list(_iter_leaf_commands(build_parser(Config())[0]))
+_LEAF_COMMAND_IDS = [" ".join(path) for path, _ in _LEAF_COMMANDS]
+
+_REQUIRED_COMMAND_ARGS = {
+    ("data", "delete"): ["-c", "NeurIPS", "--year", "2025"],
+    ("db", "stamp"): ["head"],
+    ("db", "downgrade"): ["base"],
+    ("papers", "search"): ["test query"],
+    ("registry", "update-conference-image"): ["-c", "neurips"],
+}
+
+
+class TestAllCommandDispatch:
+    """Ensure every leaf command is wired through ``main()``."""
+
+    @pytest.mark.parametrize(("path", "handler"), _LEAF_COMMANDS, ids=_LEAF_COMMAND_IDS)
+    def test_leaf_command_dispatches(self, path, handler):
+        """Every leaf command parses and dispatches to its handler."""
+        argv = ["abstracts-explorer", *path, *_REQUIRED_COMMAND_ARGS.get(path, [])]
+
+        with patch.object(sys, "argv", argv):
+            with patch(f"abstracts_explorer.cli.main.{handler}", return_value=7) as mock_handler:
+                exit_code = main()
+
+        assert exit_code == 7
+        mock_handler.assert_called_once()
+
+    def test_every_leaf_command_has_unique_handler(self):
+        """The command tree should not bind two paths to the same handler."""
+        handlers = [handler for _, handler in _LEAF_COMMANDS]
+        assert len(handlers) == len(set(handlers))

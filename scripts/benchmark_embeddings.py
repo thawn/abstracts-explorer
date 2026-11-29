@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 from abstracts_explorer.embeddings.tokens import count_tokens
 
@@ -185,7 +185,7 @@ def _load_texts(
         where_filters["year"] = year
 
     with DatabaseManager() as db:
-        rows = db.get_paper(where_filters or None, limit=limit)
+        rows = db.find_papers(where_filters or None, limit=limit)
 
     texts: List[str] = []
     for paper in rows:

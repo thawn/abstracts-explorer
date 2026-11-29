@@ -9,99 +9,13 @@ import pytest
 from unittest.mock import Mock, patch
 import numpy as np
 
-from abstracts_explorer.mcp_server import (
-    load_clustering_data,
+from abstracts_explorer.mcp import (
     analyze_cluster_topics,
     ClusterAnalysisError,
 )
 from abstracts_explorer.mcp.errors import ToolError
-from abstracts_explorer.utils.conference_utils import parse_conference_year
+from abstracts_explorer.utils.conference_utils import resolve_conference_years
 from abstracts_explorer.clustering import ClusteringManager
-from abstracts_explorer.database import DatabaseManager
-
-
-class TestLoadClusteringData:
-    """Tests for load_clustering_data function."""
-
-    @patch("abstracts_explorer.mcp.shared_dependencies.EmbeddingsManager")
-    @patch("abstracts_explorer.mcp.shared_dependencies.DatabaseManager")
-    @patch("abstracts_explorer.mcp.shared_dependencies.ClusteringManager")
-    @patch("abstracts_explorer.mcp.shared_dependencies.get_config")
-    def test_load_with_defaults(self, mock_config, mock_cm_class, mock_db_class, mock_em_class):
-        """Test loading clustering data with default config values."""
-        # Setup mocks
-        mock_config_obj = Mock()
-        mock_config_obj.embedding_db = "chroma_db"
-        mock_config_obj.collection_name = "papers"
-        mock_config_obj.database_url = "sqlite:///abstracts.db"
-        mock_config.return_value = mock_config_obj
-
-        mock_em = Mock()
-        mock_em_class.return_value = mock_em
-        mock_db = Mock()
-        mock_db_class.return_value = mock_db
-        mock_cm = Mock()
-        mock_cm_class.return_value = mock_cm
-
-        # Call function
-        cm, db = load_clustering_data()
-
-        # Verify calls - EmbeddingsManager now only takes collection_name
-        mock_em_class.assert_called_once_with(
-            collection_name="papers",
-        )
-
-        mock_db_class.assert_called_once_with()
-
-        mock_cm_class.assert_called_once_with(mock_em, mock_db)
-
-        assert cm == mock_cm
-        assert db == mock_db
-
-    @patch("abstracts_explorer.mcp.shared_dependencies.EmbeddingsManager")
-    @patch("abstracts_explorer.mcp.shared_dependencies.get_config")
-    def test_load_with_custom_collection(self, mock_config, mock_em_class):
-        """Test loading with custom collection name."""
-        mock_config_obj = Mock()
-        mock_config_obj.collection_name = "papers"
-        mock_config.return_value = mock_config_obj
-
-        mock_em = Mock()
-        mock_em_class.return_value = mock_em
-
-        with (
-            patch("abstracts_explorer.mcp.shared_dependencies.DatabaseManager") as mock_db_class,
-            patch("abstracts_explorer.mcp.shared_dependencies.ClusteringManager") as mock_cm_class,
-        ):
-            mock_db = Mock()
-            mock_db_class.return_value = mock_db
-            mock_cm = Mock()
-            mock_cm_class.return_value = mock_cm
-
-            # Call with custom collection name
-            cm, db = load_clustering_data(
-                collection_name="custom_papers",
-            )
-
-            # Verify custom collection name was used
-            mock_em_class.assert_called_once_with(
-                collection_name="custom_papers",
-            )
-            mock_db_class.assert_called_once_with()
-
-    @patch("abstracts_explorer.mcp.shared_dependencies.EmbeddingsManager")
-    @patch("abstracts_explorer.mcp.shared_dependencies.get_config")
-    def test_load_failure(self, mock_config, mock_em_class):
-        """Test error handling when loading fails."""
-        mock_config_obj = Mock()
-        mock_config.return_value = mock_config_obj
-
-        mock_em_class.side_effect = Exception("Connection failed")
-
-        with pytest.raises(ClusterAnalysisError) as exc_info:
-            load_clustering_data()
-
-        assert "Failed to load clustering data" in str(exc_info.value)
 
 
 class TestMCPResources:
@@ -120,7 +34,7 @@ class TestMCPResources:
         mock_em_class.return_value = mock_em
         mock_db_class.return_value = mock_db
 
-        from abstracts_explorer.mcp_server import _get_mcp_resources, close_mcp_resources
+        from abstracts_explorer.mcp import _get_mcp_resources, close_mcp_resources
 
         with _get_mcp_resources() as (em, db):
             assert em is mock_em
@@ -145,7 +59,7 @@ class TestMCPResources:
         mock_db = Mock()
         mock_db_class.return_value = mock_db
 
-        from abstracts_explorer.mcp_server import _get_mcp_resources, close_mcp_resources
+        from abstracts_explorer.mcp import _get_mcp_resources, close_mcp_resources
 
         with _get_mcp_resources(with_embeddings=False) as (em, db):
             assert em is None
@@ -159,7 +73,7 @@ class TestMCPResources:
     @patch("abstracts_explorer.mcp.shared_dependencies.DatabaseManager")
     def test_close_defers_resources_owned_by_live_thread(self, mock_db_class):
         """Default cleanup must not close resources used by another live thread."""
-        from abstracts_explorer.mcp_server import _get_mcp_resources, close_mcp_resources
+        from abstracts_explorer.mcp import _get_mcp_resources, close_mcp_resources
 
         first_db = Mock()
         second_db = Mock()
@@ -195,7 +109,7 @@ class TestMCPResources:
     @patch("abstracts_explorer.mcp.shared_dependencies.DatabaseManager")
     def test_force_close_closes_other_thread_resources(self, mock_db_class):
         """Forced cleanup closes resources even when the owner thread is alive."""
-        from abstracts_explorer.mcp_server import _get_mcp_resources, close_mcp_resources
+        from abstracts_explorer.mcp import _get_mcp_resources, close_mcp_resources
 
         db = Mock()
         mock_db_class.return_value = db
@@ -231,7 +145,7 @@ class TestMCPResources:
         second_em = Mock()
         mock_em_class.side_effect = [first_em, second_em]
 
-        from abstracts_explorer.mcp_server import _get_mcp_resources
+        from abstracts_explorer.mcp import _get_mcp_resources
 
         with _get_mcp_resources("first") as (em, _):
             assert em is first_em
@@ -247,7 +161,7 @@ class TestMCPResources:
         databases = []
         mock_db_class.side_effect = lambda: databases.append(Mock()) or databases[-1]
 
-        from abstracts_explorer.mcp_server import _get_mcp_resources
+        from abstracts_explorer.mcp import _get_mcp_resources
 
         results = []
 
@@ -264,23 +178,6 @@ class TestMCPResources:
         assert len(results) == 2
         assert results[0] is not results[1]
         assert mock_db_class.call_count == 2
-
-    @patch("abstracts_explorer.mcp.resources.load_clustering_data")
-    def test_clustering_resources_does_not_close_cached_resources(self, mock_load):
-        """Clustering resources leave the cached managers open."""
-        mock_cm = Mock()
-        mock_cm.embeddings_manager = Mock()
-        mock_db = Mock()
-        mock_load.return_value = (mock_cm, mock_db)
-
-        from abstracts_explorer.mcp_server import _get_clustering_resources
-
-        with _get_clustering_resources() as (cm, db):
-            assert cm is mock_cm
-            assert db is mock_db
-
-        mock_cm.embeddings_manager.close.assert_not_called()
-        mock_db.close.assert_not_called()
 
 
 class TestAnalyzeClusterTopics:
@@ -303,10 +200,8 @@ class TestAnalyzeClusterTopics:
         cm.cluster_label_names = None
         cm.cluster_keywords = None
 
-        db = Mock(spec=DatabaseManager)
-
         # Analyze cluster 0 (papers 0, 1, 3)
-        result = analyze_cluster_topics(cm, db, cluster_id=0)
+        result = analyze_cluster_topics(cm, cluster_id=0)
 
         assert result["paper_count"] == 3
         assert len(result["sample_titles"]) == 3
@@ -333,14 +228,12 @@ class TestAnalyzeClusterTopics:
         }
         cm.cluster_keywords = {0: ["neural", "deep", "learning"], 1: ["nlp", "bert", "gpt"]}
 
-        db = Mock(spec=DatabaseManager)
-
-        result_0 = analyze_cluster_topics(cm, db, cluster_id=0)
+        result_0 = analyze_cluster_topics(cm, cluster_id=0)
         assert result_0["topic"] == "Papers apply neural networks to learning problems."
         assert result_0["label"] == "Machine Learning"
         assert result_0["keywords"] == ["neural", "deep", "learning"]
 
-        result_1 = analyze_cluster_topics(cm, db, cluster_id=1)
+        result_1 = analyze_cluster_topics(cm, cluster_id=1)
         assert result_1["topic"] == "Papers process language with transformer models."
         assert result_1["label"] == "Natural Language Processing"
         assert result_1["keywords"] == ["nlp", "bert", "gpt"]
@@ -359,10 +252,8 @@ class TestAnalyzeClusterTopics:
         cm.cluster_label_names = None
         cm.cluster_keywords = None
 
-        db = Mock(spec=DatabaseManager)
-
         # Analyze cluster 5 (doesn't exist)
-        result = analyze_cluster_topics(cm, db, cluster_id=5)
+        result = analyze_cluster_topics(cm, cluster_id=5)
 
         assert result["paper_count"] == 0
         assert result["topic"] is None
@@ -376,10 +267,8 @@ class TestAnalyzeClusterTopics:
         cm.paper_ids = None
         cm.metadatas = None
 
-        db = Mock(spec=DatabaseManager)
-
         with pytest.raises(ClusterAnalysisError) as exc_info:
-            analyze_cluster_topics(cm, db, cluster_id=0)
+            analyze_cluster_topics(cm, cluster_id=0)
 
         assert "Clustering data not loaded" in str(exc_info.value)
 
@@ -395,9 +284,7 @@ class TestAnalyzeClusterTopics:
         cm.cluster_label_names = None
         cm.cluster_keywords = None
 
-        db = Mock(spec=DatabaseManager)
-
-        result = analyze_cluster_topics(cm, db, cluster_id=0)
+        result = analyze_cluster_topics(cm, cluster_id=0)
 
         assert result["paper_count"] == 2
         assert len(result["sample_titles"]) == 2
@@ -458,10 +345,10 @@ class TestMCPTools:
             },
         }
 
-        from abstracts_explorer.mcp_server import get_conference_topics
+        from abstracts_explorer.mcp import get_conference_topics
 
         result_str = get_conference_topics(conferences=["NeurIPS"])
-        result = json.loads(result_str)
+        result = json.loads(result_str)["conference_results"][0]
 
         assert result["n_topics"] == 1
         assert result["total_papers"] == 4
@@ -475,11 +362,10 @@ class TestMCPTools:
         assert result["conference"] == "NeurIPS"
         mock_db.get_clustering_cache.assert_called_once()
 
-    @patch("abstracts_explorer.mcp.resources.load_clustering_data")
     @patch("abstracts_explorer.mcp.shared_dependencies.get_config")
-    def test_get_conference_topics_no_conference(self, mock_config, mock_load):
+    def test_get_conference_topics_no_conference(self, mock_config):
         """Test get_conference_topics raises when no conference is specified."""
-        from abstracts_explorer.mcp_server import get_conference_topics
+        from abstracts_explorer.mcp import get_conference_topics
 
         with pytest.raises(ToolError, match="conference must be specified"):
             get_conference_topics()
@@ -497,7 +383,7 @@ class TestMCPTools:
         mock_get_db.return_value = mock_db
         mock_db.get_clustering_cache.return_value = None
 
-        from abstracts_explorer.mcp_server import get_conference_topics
+        from abstracts_explorer.mcp import get_conference_topics
 
         with pytest.raises(ToolError, match="No pre-computed clustering data"):
             get_conference_topics(conferences=["NeurIPS"])
@@ -524,14 +410,15 @@ class TestMCPTools:
             "hierarchy": {"method": "bertopic", "n_topics": 1, "tree": []},
         }
 
-        from abstracts_explorer.mcp_server import get_conference_topics
+        from abstracts_explorer.mcp import get_conference_topics
 
         result_str = get_conference_topics(conferences=["NeurIPS 2025"])
         result = json.loads(result_str)
 
         assert "error" not in result
-        assert result["conference"] == "NeurIPS"
-        assert "topics" in result
+        single = result["conference_results"][0]
+        assert single["conference"] == "NeurIPS"
+        assert "topics" in single
         call_args = mock_db.get_clustering_cache.call_args_list[0]
         assert call_args[1]["conference"] == "NeurIPS"
         assert call_args[1]["year"] == 2025
@@ -554,7 +441,7 @@ class TestToolResourceReuse:
         mock_db_class.return_value = mock_db
         mock_db.search.side_effect = RuntimeError("boom")
 
-        from abstracts_explorer.mcp_server import search_papers
+        from abstracts_explorer.mcp import search_papers
 
         with pytest.raises(ToolError, match="Paper search failed"):
             search_papers(topic_keywords="transformers", conference="NeurIPS")
@@ -576,7 +463,7 @@ class TestToolResourceReuse:
         mock_db_class.return_value = mock_db
         mock_db.get_years.side_effect = RuntimeError("boom")
 
-        from abstracts_explorer.mcp_server import get_topic_evolution
+        from abstracts_explorer.mcp import get_topic_evolution
 
         with pytest.raises(ToolError, match="Topic evolution analysis failed"):
             get_topic_evolution(topic_keywords="transformers", conferences=["NeurIPS"])
@@ -596,9 +483,9 @@ class TestToolResourceReuse:
         mock_db = Mock()
         mock_em_class.return_value = mock_em
         mock_db_class.return_value = mock_db
-        mock_em.query_ids_within_distance.side_effect = RuntimeError("boom")
+        mock_em.find_ids_within_distance.side_effect = RuntimeError("boom")
 
-        from abstracts_explorer.mcp_server import analyze_topic_relevance
+        from abstracts_explorer.mcp import analyze_topic_relevance
 
         with pytest.raises(ToolError, match="Topic relevance analysis failed"):
             analyze_topic_relevance(topic="transformers", conferences=["NeurIPS"])
@@ -607,24 +494,24 @@ class TestToolResourceReuse:
         mock_db.close.assert_not_called()
 
 
-class TestParseConferenceYear:
-    """Tests for parse_conference_year helper."""
+class TestResolveConferenceYears:
+    """Tests for the conference year resolver used by the cache lookup."""
 
     def test_conference_with_year(self):
-        assert parse_conference_year("NeurIPS 2025") == ("NeurIPS", 2025)
+        assert resolve_conference_years("NeurIPS 2025") == ("NeurIPS", [2025])
 
     def test_conference_without_year(self):
-        assert parse_conference_year("ICLR") == ("ICLR", None)
+        assert resolve_conference_years("ICLR") == ("ICLR", None)
 
     def test_conference_with_extra_spaces(self):
-        assert parse_conference_year("  NeurIPS 2025  ") == ("NeurIPS", 2025)
+        assert resolve_conference_years("  NeurIPS 2025  ") == ("NeurIPS", [2025])
 
     def test_conference_name_with_spaces_and_year(self):
-        assert parse_conference_year("IEEE VIS 2024") == ("IEEE VIS", 2024)
+        assert resolve_conference_years("IEEE VIS 2024") == ("IEEE VIS", [2024])
 
     def test_conference_with_non_year_number(self):
         # 3-digit numbers shouldn't be parsed as years
-        assert parse_conference_year("NeurIPS 123") == ("NeurIPS 123", None)
+        assert resolve_conference_years("NeurIPS 123") == ("NeurIPS 123", None)
 
     @patch("abstracts_explorer.mcp.resources._get_shared_database")
     @patch("abstracts_explorer.mcp.shared_dependencies.get_config")
@@ -639,7 +526,7 @@ class TestParseConferenceYear:
         mock_get_db.return_value = mock_db
         mock_db.get_clustering_cache.return_value = None
 
-        from abstracts_explorer.mcp_server import _get_conference_topics_for_single_conference
+        from abstracts_explorer.mcp.tools.topics import _get_conference_topics_for_single_conference
 
         with pytest.raises(ToolError, match="No pre-computed clustering data"):
             _get_conference_topics_for_single_conference("NeurIPS", years=[2025])
@@ -666,12 +553,12 @@ class TestTopicEvolutionAndRelevance:
             {"uid": "a2", "title": "Paper 2", "session": "DL", "year": 2023, "conference": "NeurIPS", "abstract": ""},
             {"uid": "a3", "title": "Paper 3", "session": "ML", "year": 2024, "conference": "NeurIPS", "abstract": ""},
         ]
-        mock_em.query_ids_within_distance.return_value = [("a1", 0.1), ("a2", 0.2), ("a3", 0.3)]
+        mock_em.find_ids_within_distance.return_value = [("a1", 0.1), ("a2", 0.2), ("a3", 0.3)]
         mock_db.get_year_counts.return_value = {
             year: {"total_papers": 100, "presentations": 100} for year in (2023, 2024)
         }
 
-        from abstracts_explorer.mcp_server import get_topic_evolution
+        from abstracts_explorer.mcp import get_topic_evolution
 
         result = json.loads(get_topic_evolution(topic_keywords="transformers", conferences=["NeurIPS"]))
 
@@ -679,10 +566,10 @@ class TestTopicEvolutionAndRelevance:
         cdata = result["conference_data"]["NeurIPS"]
         assert cdata["year_counts"]["2023"] == 2
         assert cdata["year_counts"]["2024"] == 1
-        query_arg = mock_em.query_ids_within_distance.call_args.kwargs["query"]
+        query_arg = mock_em.find_ids_within_distance.call_args.kwargs["query"]
         assert query_arg.text == "transformers"
-        assert mock_em.query_ids_within_distance.call_args.kwargs["distance_threshold"] == 1.1
-        assert mock_em.query_ids_within_distance.call_args.kwargs["ids"] == ["a1", "a2", "a3"]
+        assert mock_em.find_ids_within_distance.call_args.kwargs["distance_threshold"] == 1.1
+        assert mock_em.find_ids_within_distance.call_args.kwargs["ids"] == ["a1", "a2", "a3"]
 
     @patch("abstracts_explorer.mcp.shared_dependencies.EmbeddingsManager")
     @patch("abstracts_explorer.mcp.shared_dependencies.DatabaseManager")
@@ -713,12 +600,12 @@ class TestTopicEvolutionAndRelevance:
                 "abstract": "",
             },
         ]
-        mock_em.query_ids_within_distance.return_value = [("a1", 0.1), ("a2", 0.2)]
+        mock_em.find_ids_within_distance.return_value = [("a1", 0.1), ("a2", 0.2)]
         mock_db.get_year_counts.return_value = {
             year: {"total_papers": 50, "presentations": 50} for year in (2022, 2023, 2024, 2025)
         }
 
-        from abstracts_explorer.mcp_server import get_topic_evolution
+        from abstracts_explorer.mcp import get_topic_evolution
 
         result = json.loads(
             get_topic_evolution(
@@ -750,18 +637,18 @@ class TestTopicEvolutionAndRelevance:
         mock_db.get_paper_summaries_by_uids.return_value = [
             {"uid": "a1", "title": "Paper 1", "session": "ML", "year": 2024, "conference": "NeurIPS", "abstract": ""}
         ]
-        mock_em.query_ids_within_distance.return_value = [("a1", 0.3)]
+        mock_em.find_ids_within_distance.return_value = [("a1", 0.3)]
         mock_db.get_year_counts.return_value = {2024: {"total_papers": 200, "presentations": 200}}
 
-        from abstracts_explorer.mcp_server import get_topic_evolution
+        from abstracts_explorer.mcp import get_topic_evolution
 
         result = json.loads(
             get_topic_evolution(topic_keywords="transformers", conferences=["NeurIPS"], distance_threshold=0.8)
         )
 
         assert result["distance_threshold"] == 0.8
-        mock_em.query_ids_within_distance.assert_called_once()
-        assert mock_em.query_ids_within_distance.call_args.kwargs["distance_threshold"] == 0.8
+        mock_em.find_ids_within_distance.assert_called_once()
+        assert mock_em.find_ids_within_distance.call_args.kwargs["distance_threshold"] == 0.8
 
     @patch("abstracts_explorer.mcp.shared_dependencies.EmbeddingsManager")
     @patch("abstracts_explorer.mcp.shared_dependencies.DatabaseManager")
@@ -811,12 +698,12 @@ class TestTopicEvolutionAndRelevance:
             },
         }
         mock_db.get_paper_summaries_by_uids.side_effect = lambda uids: [summaries[uid] for uid in uids]
-        mock_em.query_ids_within_distance.side_effect = lambda ids=None, **kwargs: [(uid, 0.1) for uid in (ids or [])]
+        mock_em.find_ids_within_distance.side_effect = lambda ids=None, **kwargs: [(uid, 0.1) for uid in (ids or [])]
         mock_db.get_year_counts.return_value = {
             year: {"total_papers": 100, "presentations": 100} for year in (2023, 2024)
         }
 
-        from abstracts_explorer.mcp_server import get_topic_evolution
+        from abstracts_explorer.mcp import get_topic_evolution
 
         result = json.loads(get_topic_evolution(topic_keywords="transformers", conferences=["NeurIPS", "ICLR"]))
 
@@ -841,7 +728,7 @@ class TestTopicEvolutionAndRelevance:
             2024: {"total_papers": 20, "presentations": 25},
         }
 
-        from abstracts_explorer.mcp_server import get_topic_evolution
+        from abstracts_explorer.mcp import get_topic_evolution
 
         result = json.loads(get_topic_evolution(topic_keywords="transformers", conferences=["NeurIPS"]))
 
@@ -864,7 +751,7 @@ class TestTopicEvolutionAndRelevance:
         candidate_ids = [f"p{i}" for i in range(6)]
         matches = [(f"p{i}", 0.1 * i) for i in range(6)]
         mock_db.resolve_paper_uids.return_value = candidate_ids
-        mock_em.query_ids_within_distance.return_value = matches
+        mock_em.find_ids_within_distance.return_value = matches
         mock_db.get_paper_scopes_by_uids.return_value = {
             f"p{i}": {"conference": "NeurIPS" if i < 4 else "ICLR", "year": 2024 if i < 3 else 2025} for i in range(6)
         }
@@ -873,7 +760,7 @@ class TestTopicEvolutionAndRelevance:
             for i in range(5)
         ]
 
-        from abstracts_explorer.mcp_server import analyze_topic_relevance
+        from abstracts_explorer.mcp import analyze_topic_relevance
 
         result = json.loads(analyze_topic_relevance(topic="transformers", conferences=["NeurIPS"]))
 
@@ -895,7 +782,7 @@ class TestTopicEvolutionAndRelevance:
         mock_db_class.return_value = mock_db
         mock_db.search.return_value = [{"uid": "p1", "title": "Paper 1"}]
 
-        from abstracts_explorer.mcp_server import search_papers
+        from abstracts_explorer.mcp import search_papers
 
         filters = {"session": "Oral"}
         result = json.loads(
@@ -923,7 +810,7 @@ class TestTopicEvolutionAndRelevance:
         mock_db_class.return_value = mock_db
         mock_db.search.return_value = [{"uid": "p1", "title": "Paper 1"}]
 
-        from abstracts_explorer.mcp_server import search_papers
+        from abstracts_explorer.mcp import search_papers
 
         filters = {"$and": [{"year": {"$gte": 2024}}, {"session": {"$in": ["Oral Session 1", "Spotlight Session"]}}]}
         result = json.loads(
@@ -943,7 +830,7 @@ class TestTopicEvolutionAndRelevance:
         mock_db_class.return_value = mock_db
         mock_db.search.return_value = [{"uid": "p1", "title": "Paper 1"}]
 
-        from abstracts_explorer.mcp_server import search_papers
+        from abstracts_explorer.mcp import search_papers
 
         sessions = ["Oral Session 1", "Spotlight Session"]
         result = json.loads(
@@ -1007,18 +894,57 @@ class TestTopicEvolutionAndRelevance:
             )
         mock_derive.return_value = {"levels": levels}
 
-        from abstracts_explorer.mcp_server import get_cluster_visualization
+        from abstracts_explorer.mcp import get_cluster_visualization
 
         result = json.loads(get_cluster_visualization(conferences=["NeurIPS"]))
 
         assert result["n_dimensions"] == 2
         assert result["n_points"] == 2
+        assert result["total_points"] == 2
+        assert result["truncated"] is False
         assert [point["cluster"] for point in result["points"]] == [90, 91]
         assert result["cluster_centers"]["90"] == {"x": 9.0, "y": 9.0}
         assert result["cluster_labels"] == {"90": "Level 9 A", "91": "Level 9 B"}
         assert result["cluster_descriptions"] == {"90": "Level 9 first", "91": "Level 9 second"}
         assert result["statistics"]["n_clusters"] == 2
         mock_db.get_clustering_cache.assert_called_once()
+
+    @patch("abstracts_explorer.mcp.tools.visualization._select_visualization_level")
+    @patch("abstracts_explorer.mcp.resources._get_shared_database")
+    @patch("abstracts_explorer.mcp.shared_dependencies.get_config")
+    def test_get_cluster_visualization_reports_truncation(self, mock_config, mock_get_db, mock_select):
+        mock_config.return_value = Mock(collection_name="papers", embedding_model="test-model")
+        mock_db = Mock()
+        mock_get_db.return_value = mock_db
+        points = [{"id": f"p{index}", "x": float(index), "y": 0.0, "cluster": 0} for index in range(1001)]
+        mock_db.get_clustering_cache.return_value = {
+            "points": points,
+            "statistics": {"n_clusters": 1, "n_noise": 0, "cluster_sizes": {0: 1001}, "total_papers": 1001},
+            "cluster_centers": {"0": {"x": 500.0, "y": 0.0}},
+            "cluster_labels": {"0": "Cluster A"},
+            "cluster_descriptions": {"0": "First cluster"},
+        }
+        mock_select.return_value = {
+            "mapping": {"0": 0},
+            "clusters": [
+                {
+                    "id": 0,
+                    "label": "Cluster A",
+                    "description": "First cluster",
+                    "size": 1001,
+                    "center": {"x": 500.0, "y": 0.0},
+                }
+            ],
+        }
+
+        from abstracts_explorer.mcp import get_cluster_visualization
+
+        result = json.loads(get_cluster_visualization(conferences=["NeurIPS"]))
+
+        assert result["total_points"] == 1001
+        assert result["n_points"] == 1001
+        assert len(result["points"]) == 1000
+        assert result["truncated"] is True
 
     @patch("abstracts_explorer.mcp.resources._get_shared_database")
     @patch("abstracts_explorer.mcp.shared_dependencies.get_config")
@@ -1032,7 +958,7 @@ class TestTopicEvolutionAndRelevance:
             "hierarchy": {"method": "bertopic"},
         }
 
-        from abstracts_explorer.mcp_server import get_cluster_visualization
+        from abstracts_explorer.mcp import get_cluster_visualization
 
         with pytest.raises(ToolError, match="missing their hierarchy tree"):
             get_cluster_visualization(conferences=["NeurIPS"])
@@ -1087,7 +1013,7 @@ class TestTopicEvolutionAndRelevance:
             },
         ]
 
-        from abstracts_explorer.mcp_server import get_cluster_visualization
+        from abstracts_explorer.mcp import get_cluster_visualization
 
         result = json.loads(get_cluster_visualization(conferences=["NeurIPS", "ICLR"]))
 
@@ -1101,7 +1027,7 @@ class TestTopicEvolutionAndRelevance:
 
     @patch("abstracts_explorer.mcp.shared_dependencies.get_config")
     def test_get_cluster_visualization_no_conference(self, mock_config):
-        from abstracts_explorer.mcp_server import get_cluster_visualization
+        from abstracts_explorer.mcp import get_cluster_visualization
 
         with pytest.raises(ToolError, match="conference must be specified"):
             get_cluster_visualization()
@@ -1114,7 +1040,7 @@ class TestTopicEvolutionAndRelevance:
         mock_get_db.return_value = mock_db
         mock_db.get_clustering_cache.return_value = None
 
-        from abstracts_explorer.mcp_server import get_cluster_visualization
+        from abstracts_explorer.mcp import get_cluster_visualization
 
         with pytest.raises(ToolError, match="No pre-computed clustering data"):
             get_cluster_visualization(conferences=["NeurIPS"])
@@ -1127,7 +1053,7 @@ class TestMCPServerIntegration:
         """Test that MCP server initializes correctly."""
         from mcp.server.mcpserver import MCPServer
 
-        from abstracts_explorer.mcp_server import mcp
+        from abstracts_explorer.mcp import mcp
 
         assert mcp is not None
         assert isinstance(mcp, MCPServer)
@@ -1193,7 +1119,7 @@ class TestSearchPapersPaperCardFields:
         ]
         mock_db_class.return_value = mock_db
 
-        from abstracts_explorer.mcp_server import search_papers
+        from abstracts_explorer.mcp import search_papers
 
         result_str = search_papers(topic_keywords="test", conference="NeurIPS")
         result = json.loads(result_str)
@@ -1251,7 +1177,7 @@ class TestSearchPapersPaperCardFields:
         ]
         mock_db_class.return_value = mock_db
 
-        from abstracts_explorer.mcp_server import search_papers
+        from abstracts_explorer.mcp import search_papers
 
         result_str = search_papers(topic_keywords="test", conference="NeurIPS")
         result = json.loads(result_str)
@@ -1294,7 +1220,7 @@ class TestSearchPapersPaperCardFields:
         ]
         mock_db_class.return_value = mock_db
 
-        from abstracts_explorer.mcp_server import search_papers
+        from abstracts_explorer.mcp import search_papers
 
         result_str = search_papers(topic_keywords="test", conference="ICLR")
         result = json.loads(result_str)
@@ -1348,7 +1274,7 @@ class TestSearchPapersPaperCardFields:
         ]
         mock_db_class.return_value = mock_db
 
-        from abstracts_explorer.mcp_server import search_papers
+        from abstracts_explorer.mcp import search_papers
 
         result_str = search_papers(topic_keywords="machine learning", conference="NeurIPS")
         result = json.loads(result_str)
@@ -1404,7 +1330,7 @@ class TestSearchPapersPaperCardFields:
         ]
         mock_db_class.return_value = mock_db
 
-        from abstracts_explorer.mcp_server import search_papers
+        from abstracts_explorer.mcp import search_papers
 
         result_str = search_papers(topic_keywords="learning", conference="ICML")
         result = json.loads(result_str)
@@ -1454,7 +1380,7 @@ class TestGetPaperDetails:
 
     def test_no_arguments_returns_error(self):
         """get_paper_details raises when no title or paper_id is given."""
-        from abstracts_explorer.mcp_server import get_paper_details
+        from abstracts_explorer.mcp import get_paper_details
 
         with pytest.raises(ToolError, match="Provide at least one"):
             get_paper_details()
@@ -1462,12 +1388,12 @@ class TestGetPaperDetails:
     def _mock_title_lookup(self, mock_db, row=None):
         """Configure a mock DB for the title lookup fallback chain."""
         mock_db.get_paper_by_title.return_value = None
-        mock_db.get_paper.return_value = [row] if row is not None else []
+        mock_db.find_papers.return_value = [row] if row is not None else []
         mock_db.keyword_search.return_value = []
 
     def test_lookup_by_exact_title(self):
         """An exact title match is used without a partial or keyword search."""
-        from abstracts_explorer.mcp_server import get_paper_details
+        from abstracts_explorer.mcp import get_paper_details
 
         mock_db = Mock()
         mock_db.get_paper_by_title.return_value = self._make_paper_row()
@@ -1479,12 +1405,12 @@ class TestGetPaperDetails:
 
         assert result["papers_found"] == 1
         mock_db.get_paper_by_title.assert_called_once_with("A Test Paper", conference=None, year=None)
-        mock_db.get_paper.assert_not_called()
+        mock_db.find_papers.assert_not_called()
         mock_db.keyword_search.assert_not_called()
 
     def test_lookup_by_partial_title(self):
         """A partial title match uses a title-only contains query."""
-        from abstracts_explorer.mcp_server import get_paper_details
+        from abstracts_explorer.mcp import get_paper_details
 
         mock_db = Mock()
         self._mock_title_lookup(mock_db, self._make_paper_row())
@@ -1499,12 +1425,12 @@ class TestGetPaperDetails:
         assert paper["authors"] == ["Smith, John", "Doe, Jane"]
         assert paper["paper_pdf_url"] == "https://example.com/paper.pdf"
         assert paper["keywords"] == "deep learning, transformers"
-        mock_db.get_paper.assert_called_once_with({"title": {"$contains": "Test Paper"}}, limit=5)
+        mock_db.find_papers.assert_called_once_with({"title": {"$contains": "Test Paper"}}, limit=5)
         mock_db.keyword_search.assert_not_called()
 
     def test_lookup_by_paper_id(self):
         """get_paper_details performs exact UID/original_id lookup when paper_id is provided."""
-        from abstracts_explorer.mcp_server import get_paper_details
+        from abstracts_explorer.mcp import get_paper_details
 
         mock_db = Mock()
         mock_db.get_paper_by_original_id_or_uid.return_value = self._make_paper_row(award="Best Paper")
@@ -1522,7 +1448,7 @@ class TestGetPaperDetails:
 
     def test_lookup_by_id_falls_back_to_title(self):
         """When paper_id lookup finds nothing, falls back to title search."""
-        from abstracts_explorer.mcp_server import get_paper_details
+        from abstracts_explorer.mcp import get_paper_details
 
         mock_db = Mock()
         mock_db.get_paper_by_original_id_or_uid.return_value = None  # ID not found
@@ -1534,11 +1460,11 @@ class TestGetPaperDetails:
         assert "error" not in result
         assert result["papers_found"] == 1
         mock_db.get_paper_by_original_id_or_uid.assert_called_once()
-        mock_db.get_paper.assert_called_once()
+        mock_db.find_papers.assert_called_once()
 
     def test_title_only_no_match_falls_back_to_keyword(self):
         """A broad keyword search is only used when the title-only search is empty."""
-        from abstracts_explorer.mcp_server import get_paper_details
+        from abstracts_explorer.mcp import get_paper_details
 
         mock_db = Mock()
         self._mock_title_lookup(mock_db)
@@ -1548,12 +1474,12 @@ class TestGetPaperDetails:
             result = json.loads(get_paper_details(title="Paper"))
 
         assert result["papers_found"] == 1
-        mock_db.get_paper.assert_called_once_with({"title": {"$contains": "Paper"}}, limit=5)
+        mock_db.find_papers.assert_called_once_with({"title": {"$contains": "Paper"}}, limit=5)
         mock_db.keyword_search.assert_called_once_with(keyword="Paper", conferences=None, years=None, limit=5)
 
     def test_authors_with_no_semicolon(self):
         """Single author is returned as one-element list (DatabaseManager already returns list)."""
-        from abstracts_explorer.mcp_server import get_paper_details
+        from abstracts_explorer.mcp import get_paper_details
 
         mock_db = Mock()
         self._mock_title_lookup(mock_db, self._make_paper_row(authors=["Solo Author"]))
@@ -1565,7 +1491,7 @@ class TestGetPaperDetails:
 
     def test_empty_authors_returns_empty_list(self):
         """None or empty authors field is returned as empty list."""
-        from abstracts_explorer.mcp_server import get_paper_details
+        from abstracts_explorer.mcp import get_paper_details
 
         mock_db = Mock()
         self._mock_title_lookup(mock_db, self._make_paper_row(authors=[]))
@@ -1577,7 +1503,7 @@ class TestGetPaperDetails:
 
     def test_conference_and_year_filters_passed_to_search(self):
         """conference and year parameters are forwarded to title and keyword lookups."""
-        from abstracts_explorer.mcp_server import get_paper_details
+        from abstracts_explorer.mcp import get_paper_details
 
         mock_db = Mock()
         self._mock_title_lookup(mock_db)
@@ -1586,7 +1512,7 @@ class TestGetPaperDetails:
             get_paper_details(title="Paper", conference="ICLR", year=2024, limit=3)
 
         mock_db.get_paper_by_title.assert_called_once_with("Paper", conference="ICLR", year=2024)
-        mock_db.get_paper.assert_called_once_with(
+        mock_db.find_papers.assert_called_once_with(
             {"$and": [{"title": {"$contains": "Paper"}}, {"conference": "ICLR"}, {"year": 2024}]},
             limit=3,
         )
@@ -1594,7 +1520,7 @@ class TestGetPaperDetails:
 
     def test_limit_parameter(self):
         """limit parameter controls how many results are requested from DB."""
-        from abstracts_explorer.mcp_server import get_paper_details
+        from abstracts_explorer.mcp import get_paper_details
 
         mock_db = Mock()
         self._mock_title_lookup(mock_db)
@@ -1602,11 +1528,11 @@ class TestGetPaperDetails:
         with patch("abstracts_explorer.mcp.shared_dependencies.DatabaseManager", return_value=mock_db):
             get_paper_details(title="Paper", limit=10)
 
-        mock_db.get_paper.assert_called_once_with({"title": {"$contains": "Paper"}}, limit=10)
+        mock_db.find_papers.assert_called_once_with({"title": {"$contains": "Paper"}}, limit=10)
 
     def test_no_papers_found(self):
         """No matching papers returns papers_found=0 and empty list."""
-        from abstracts_explorer.mcp_server import get_paper_details
+        from abstracts_explorer.mcp import get_paper_details
 
         mock_db = Mock()
         self._mock_title_lookup(mock_db)
@@ -1620,7 +1546,7 @@ class TestGetPaperDetails:
 
     def test_exception_returns_error_json(self):
         """Database exception raises ToolError without leaking details."""
-        from abstracts_explorer.mcp_server import get_paper_details
+        from abstracts_explorer.mcp import get_paper_details
 
         mock_db = Mock()
         self._mock_title_lookup(mock_db)
@@ -1641,7 +1567,7 @@ class TestInterestingPaperMCPTools:
     """Tests for the interesting-paper MCP tools."""
 
     def test_summarize_without_ratings_returns_error(self):
-        from abstracts_explorer.mcp_server import summarize_interesting_papers
+        from abstracts_explorer.mcp import summarize_interesting_papers
 
         with pytest.raises(ToolError, match="No interesting papers"):
             summarize_interesting_papers()
@@ -1649,7 +1575,7 @@ class TestInterestingPaperMCPTools:
     @patch("abstracts_explorer.mcp.shared_dependencies._summarize_interesting_papers")
     @patch("abstracts_explorer.mcp.shared_dependencies.DatabaseManager")
     def test_summarize_delegates_to_core(self, mock_db_class, mock_summarize):
-        from abstracts_explorer.mcp_server import summarize_interesting_papers
+        from abstracts_explorer.mcp import summarize_interesting_papers
 
         mock_db = Mock()
         mock_db_class.return_value = mock_db
@@ -1674,7 +1600,7 @@ class TestInterestingPaperMCPTools:
         mock_db.close.assert_not_called()
 
     def test_recommend_without_ratings_returns_error(self):
-        from abstracts_explorer.mcp_server import recommend_related_papers
+        from abstracts_explorer.mcp import recommend_related_papers
 
         with pytest.raises(ToolError, match="No interesting papers"):
             recommend_related_papers()
@@ -1690,7 +1616,7 @@ class TestInterestingPaperMCPTools:
         mock_config,
         mock_recommend,
     ):
-        from abstracts_explorer.mcp_server import recommend_related_papers
+        from abstracts_explorer.mcp import recommend_related_papers
 
         mock_config_obj = Mock()
         mock_config_obj.collection_name = "papers"
@@ -1729,7 +1655,7 @@ class TestSuggestAuthorsMCPTool:
     """Tests for the suggest-authors-to-meet MCP tool."""
 
     def test_suggest_authors_without_ratings_returns_error(self):
-        from abstracts_explorer.mcp_server import suggest_authors_to_meet
+        from abstracts_explorer.mcp import suggest_authors_to_meet
 
         with pytest.raises(ToolError, match="No interesting papers"):
             suggest_authors_to_meet()
@@ -1745,7 +1671,7 @@ class TestSuggestAuthorsMCPTool:
         mock_config,
         mock_suggest,
     ):
-        from abstracts_explorer.mcp_server import suggest_authors_to_meet
+        from abstracts_explorer.mcp import suggest_authors_to_meet
 
         mock_config_obj = Mock()
         mock_config_obj.collection_name = "papers"
@@ -1787,7 +1713,7 @@ class TestInterestingPaperLegacyFormatRejection:
 
     @patch("abstracts_explorer.mcp.shared_dependencies.DatabaseManager")
     def test_summarize_rejects_scalar_priorities(self, mock_db_class):
-        from abstracts_explorer.mcp_server import summarize_interesting_papers
+        from abstracts_explorer.mcp import summarize_interesting_papers
 
         mock_db = Mock()
         mock_db_class.return_value = mock_db
@@ -1800,7 +1726,7 @@ class TestInterestingPaperLegacyFormatRejection:
     @patch("abstracts_explorer.mcp.shared_dependencies.EmbeddingsManager")
     @patch("abstracts_explorer.mcp.shared_dependencies.DatabaseManager")
     def test_recommend_rejects_scalar_priorities(self, mock_db_class, mock_em_class, mock_config):
-        from abstracts_explorer.mcp_server import recommend_related_papers
+        from abstracts_explorer.mcp import recommend_related_papers
 
         mock_config_obj = Mock()
         mock_config_obj.collection_name = "papers"
@@ -1819,7 +1745,7 @@ class TestInterestingPaperLegacyFormatRejection:
     @patch("abstracts_explorer.mcp.shared_dependencies.EmbeddingsManager")
     @patch("abstracts_explorer.mcp.shared_dependencies.DatabaseManager")
     def test_suggest_authors_rejects_scalar_priorities(self, mock_db_class, mock_em_class, mock_config):
-        from abstracts_explorer.mcp_server import suggest_authors_to_meet
+        from abstracts_explorer.mcp import suggest_authors_to_meet
 
         mock_config_obj = Mock()
         mock_config_obj.collection_name = "papers"

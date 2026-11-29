@@ -8,7 +8,7 @@ import logging
 import sys
 
 
-from abstracts_explorer.mcp_server import run_mcp_server
+from abstracts_explorer.mcp import run_mcp_server
 
 
 from abstracts_explorer.cli._common import (
@@ -106,6 +106,12 @@ def mcp_server_command(args: argparse.Namespace) -> int:
         print("  - get_topic_evolution: Analyze how topics evolved over years")
         print("  - search_papers: Find abstracts about topics")
         print("  - get_cluster_visualization: Generate cluster visualization data")
+        print("  - get_paper_details: Get detailed metadata for one or more papers")
+        print("  - analyze_topic_relevance: Count papers within a topic's embedding distance")
+        print("  - summarize_interesting_papers: Summarize the user's interesting papers")
+        print("  - recommend_related_papers: Recommend papers based on interesting papers")
+        print("  - suggest_authors_to_meet: Suggest authors based on interesting papers")
+        print("  - suggest_search_terms_from_orcid: Suggest search terms from an ORCID record")
         print("\nPress Ctrl+C to stop the server\n")
 
         # Start the MCP server

@@ -14,9 +14,9 @@ import pytest
 
 from abstracts_explorer._version import __version__
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseError, DatabaseManager
+from abstracts_explorer.db import DatabaseError, DatabaseManager
 from abstracts_explorer.plugin import LightweightPaper
-from abstracts_explorer.registry import (
+from abstracts_explorer.oci_registry import (
     EmbeddingModelMismatchError,
     RegistryClient,
     RegistryError,
@@ -441,7 +441,7 @@ class TestDatabaseExportImport:
             assert db.resolve_conference_name("ML4PS") == "ML4PS"
             assert db.resolve_conference_name("ML4PS") == "ML4PS"
             # Unknown conference raises DatabaseError
-            from abstracts_explorer.database import DatabaseError
+            from abstracts_explorer.db import DatabaseError
 
             with pytest.raises(DatabaseError, match="Failed to resolve conference name"):
                 db.resolve_conference_name("unknown")
@@ -623,7 +623,7 @@ class TestDatabaseExportImport:
 
     def test_import_embedding_model_mismatch(self, tmp_path):
         """Import raises EmbeddingModelConflictError when embedding models don't match."""
-        from abstracts_explorer.database import EmbeddingModelConflictError
+        from abstracts_explorer.db import EmbeddingModelConflictError
         from abstracts_explorer.db_models import EmbeddingsMetadata
 
         # Create source database with one embedding model
@@ -2125,7 +2125,7 @@ class TestUploadDownload:
             tag=None,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.upload_all.return_value = [
                 {"conference": "neurips", "tag": "neurips", "paper_count": 3, "embedding_count": 3, "years": [2024]},
@@ -2151,7 +2151,7 @@ class TestUploadDownload:
             yes=True,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.download_all.return_value = [
                 {"conference": "neurips", "paper_count": 3, "embedding_count": 3},
@@ -2180,7 +2180,7 @@ class TestUploadDownload:
         )
 
         mismatch = EmbeddingModelMismatchError("local-model", "remote-model")
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.download_all.side_effect = mismatch
 
@@ -2282,7 +2282,7 @@ class TestCLICommands:
             ignore_embedding_model_mismatch=False,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.download.return_value = {
                 "tag": "neurips-2024",
@@ -2320,7 +2320,7 @@ class TestCLICommands:
             ignore_embedding_model_mismatch=False,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.download.return_value = {
                 "tag": "neurips-2024",
@@ -2357,7 +2357,7 @@ class TestCLICommands:
             ignore_embedding_model_mismatch=False,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             with patch("builtins.input", return_value="n") as mock_input:
                 result = registry_download_command(args)
@@ -2386,7 +2386,7 @@ class TestCLICommands:
             ignore_embedding_model_mismatch=False,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.download.return_value = {
                 "tag": "neurips-2023",
@@ -2423,7 +2423,7 @@ class TestCLICommands:
             ignore_embedding_model_mismatch=False,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             with patch("builtins.input", return_value="n") as mock_input:
                 result = registry_download_command(args)
@@ -2451,7 +2451,7 @@ class TestCLICommands:
             ignore_embedding_model_mismatch=False,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.download_all.return_value = []
             with patch("builtins.input") as mock_input:
@@ -2467,7 +2467,7 @@ class TestCLICommands:
         """A failed local data check returns True so the caller still confirms."""
         from abstracts_explorer.cli import _registry_download_has_existing_data
 
-        with patch("abstracts_explorer.cli.registry.DatabaseManager") as MockDatabase:
+        with patch("abstracts_explorer.cli.registry_commands.DatabaseManager") as MockDatabase:
             MockDatabase.return_value.__enter__.return_value.create_tables.side_effect = DatabaseError("boom")
 
             assert _registry_download_has_existing_data("neurips", 2024) is True
@@ -2503,7 +2503,7 @@ class TestCLICommands:
             tag=None,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.upload.return_value = {
                 "tag": "neurips-2024",
@@ -2528,7 +2528,7 @@ class TestCLICommands:
             tag=None,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.list_tags.return_value = ["neurips-2024", "iclr-2025"]
 
@@ -2549,7 +2549,7 @@ class TestCLICommands:
             tag="neurips-2024",
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.get_artifact_info.return_value = {
                 "tag": "neurips-2024",
@@ -2580,7 +2580,7 @@ class TestCLICommands:
             tag=None,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.list_tags.side_effect = RegistryError("Connection failed")
 
@@ -2674,7 +2674,7 @@ class TestCLICommands:
             tag=None,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.upload_all.return_value = []
 
@@ -2697,7 +2697,7 @@ class TestCLICommands:
             embedding_model=None,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.download_all.return_value = []
 
@@ -2721,7 +2721,7 @@ class TestCLICommands:
             ignore_embedding_model_mismatch=True,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.download_all.return_value = []
 
@@ -2743,7 +2743,7 @@ class TestCLICommands:
 
     def test_import_year_raises_mismatch_error(self, tmp_path):
         """_import_year raises EmbeddingModelMismatchError when embedding models differ."""
-        from abstracts_explorer.database import EmbeddingModelConflictError
+        from abstracts_explorer.db import EmbeddingModelConflictError
 
         set_test_db(tmp_path / "target.db")
 
@@ -2757,7 +2757,7 @@ class TestCLICommands:
             client = RegistryClient("ghcr.io/thawn/abstracts-data", token="token")
 
         with patch(
-            "abstracts_explorer.database.DatabaseManager.import_papers_from_sqlite",
+            "abstracts_explorer.db.DatabaseManager.import_papers_from_sqlite",
             side_effect=EmbeddingModelConflictError("model-a", "model-b"),
         ):
             with pytest.raises(EmbeddingModelMismatchError) as exc_info:
@@ -2822,11 +2822,9 @@ class TestCLICommands:
         with patch("oras.client.OrasClient"):
             client = RegistryClient("ghcr.io/thawn/abstracts-data", token="token")
 
-        with patch("abstracts_explorer.database.DatabaseManager.import_papers_from_sqlite", return_value=0):
+        with patch("abstracts_explorer.db.DatabaseManager.import_papers_from_sqlite", return_value=0):
             with patch("abstracts_explorer.embeddings.EmbeddingsManager.import_embeddings", return_value=0):
-                with patch(
-                    "abstracts_explorer.database.DatabaseManager.import_clustering_cache_from_json", return_value=0
-                ):
+                with patch("abstracts_explorer.db.DatabaseManager.import_clustering_cache_from_json", return_value=0):
                     result = client._import_year(
                         "neurips",
                         2024,
@@ -2854,11 +2852,9 @@ class TestCLICommands:
         with patch("oras.client.OrasClient"):
             client = RegistryClient("ghcr.io/thawn/abstracts-data", token="token")
 
-        with patch("abstracts_explorer.database.DatabaseManager.import_papers_from_sqlite", return_value=0):
+        with patch("abstracts_explorer.db.DatabaseManager.import_papers_from_sqlite", return_value=0):
             with patch("abstracts_explorer.embeddings.EmbeddingsManager.import_embeddings", return_value=0):
-                with patch(
-                    "abstracts_explorer.database.DatabaseManager.import_clustering_cache_from_json", return_value=0
-                ):
+                with patch("abstracts_explorer.db.DatabaseManager.import_clustering_cache_from_json", return_value=0):
                     client._import_year(
                         "neurips",
                         2024,
@@ -2898,11 +2894,9 @@ class TestCLICommands:
         with patch("oras.client.OrasClient"):
             client = RegistryClient("ghcr.io/thawn/abstracts-data", token="token")
 
-        with patch("abstracts_explorer.database.DatabaseManager.import_papers_from_sqlite", return_value=0):
+        with patch("abstracts_explorer.db.DatabaseManager.import_papers_from_sqlite", return_value=0):
             with patch("abstracts_explorer.embeddings.EmbeddingsManager", return_value=real_em):
-                with patch(
-                    "abstracts_explorer.database.DatabaseManager.import_clustering_cache_from_json", return_value=0
-                ):
+                with patch("abstracts_explorer.db.DatabaseManager.import_clustering_cache_from_json", return_value=0):
                     result = client._import_year(
                         "neurips",
                         2024,
@@ -2957,11 +2951,9 @@ class TestCLICommands:
         with patch("oras.client.OrasClient"):
             client = RegistryClient("ghcr.io/thawn/abstracts-data", token="token")
 
-        with patch("abstracts_explorer.database.DatabaseManager.import_papers_from_sqlite", return_value=0):
+        with patch("abstracts_explorer.db.DatabaseManager.import_papers_from_sqlite", return_value=0):
             with patch("abstracts_explorer.embeddings.EmbeddingsManager.import_embeddings", return_value=0):
-                with patch(
-                    "abstracts_explorer.database.DatabaseManager.import_clustering_cache_from_json", return_value=0
-                ):
+                with patch("abstracts_explorer.db.DatabaseManager.import_clustering_cache_from_json", return_value=0):
                     result = client._import_year(
                         "neurips",
                         2024,
@@ -3143,6 +3135,8 @@ class TestCLICommands:
         """Download shows error and suggests --ignore-embedding-model-mismatch for single conference mismatch."""
         from abstracts_explorer.cli import registry_download_command
 
+        set_test_db(tmp_path / "empty.db")
+
         args = argparse.Namespace(
             repository="ghcr.io/thawn/abstracts-data",
             token="test-token",
@@ -3155,7 +3149,7 @@ class TestCLICommands:
 
         mismatch = EmbeddingModelMismatchError("model-c", "model-b")
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.download.side_effect = mismatch
 
@@ -3169,6 +3163,8 @@ class TestCLICommands:
     def test_download_ignore_embedding_model_mismatch_proceeds(self, tmp_path, capsys):
         """Download proceeds when --ignore-embedding-model-mismatch is set and models differ."""
         from abstracts_explorer.cli import registry_download_command
+
+        set_test_db(tmp_path / "empty.db")
 
         args = argparse.Namespace(
             repository="ghcr.io/thawn/abstracts-data",
@@ -3190,7 +3186,7 @@ class TestCLICommands:
             "metadata": {},
         }
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.download.return_value = success_summary
 
@@ -3209,6 +3205,8 @@ class TestCLICommands:
         """When --ignore-embedding-model-mismatch is set, the flag is passed to client.download()."""
         from abstracts_explorer.cli import registry_download_command
 
+        set_test_db(tmp_path / "empty.db")
+
         args = argparse.Namespace(
             repository="ghcr.io/thawn/abstracts-data",
             token="test-token",
@@ -3220,7 +3218,7 @@ class TestCLICommands:
             ignore_embedding_model_mismatch=True,
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.download.return_value = {
                 "tag": "neurips-2024_model-a",
@@ -3240,6 +3238,8 @@ class TestCLICommands:
         """When --ignore-embedding-model-mismatch is not set, false is passed to client.download()."""
         from abstracts_explorer.cli import registry_download_command
 
+        set_test_db(tmp_path / "empty.db")
+
         args = argparse.Namespace(
             repository="ghcr.io/thawn/abstracts-data",
             token="test-token",
@@ -3251,7 +3251,7 @@ class TestCLICommands:
             # no ignore_embedding_model_mismatch attribute — should default to False
         )
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.download.return_value = {
                 "tag": "neurips-2024_model-a",
@@ -3484,29 +3484,29 @@ class TestParseVersionFromTag:
     """Tests for the _parse_version_from_tag helper."""
 
     def test_simple_semver(self):
-        from abstracts_explorer.registry import _parse_version_from_tag
+        from abstracts_explorer.oci_registry import _parse_version_from_tag
         from packaging.version import Version
 
         assert _parse_version_from_tag("neurips-2024_model_0.4.1") == Version("0.4.1")
 
     def test_conference_only_tag(self):
-        from abstracts_explorer.registry import _parse_version_from_tag
+        from abstracts_explorer.oci_registry import _parse_version_from_tag
         from packaging.version import Version
 
         assert _parse_version_from_tag("neurips_text-embedding-ada-002_1.0.0") == Version("1.0.0")
 
     def test_no_underscore_returns_none(self):
-        from abstracts_explorer.registry import _parse_version_from_tag
+        from abstracts_explorer.oci_registry import _parse_version_from_tag
 
         assert _parse_version_from_tag("neurips-2024") is None
 
     def test_invalid_version_returns_none(self):
-        from abstracts_explorer.registry import _parse_version_from_tag
+        from abstracts_explorer.oci_registry import _parse_version_from_tag
 
         assert _parse_version_from_tag("neurips-2024_model_not-a-version") is None
 
     def test_dev_version(self):
-        from abstracts_explorer.registry import _parse_version_from_tag
+        from abstracts_explorer.oci_registry import _parse_version_from_tag
         from packaging.version import Version
 
         result = _parse_version_from_tag("neurips_model_0.4.1.dev2")
@@ -3514,7 +3514,7 @@ class TestParseVersionFromTag:
 
     def test_dev_version_with_local_segment_sanitized(self):
         """OCI-sanitized dev+local versions ('+' replaced with '-') must round-trip correctly."""
-        from abstracts_explorer.registry import _parse_version_from_tag
+        from abstracts_explorer.oci_registry import _parse_version_from_tag
         from packaging.version import Version
 
         # "0.4.6.dev16+g7005b7837" is sanitized to "0.4.6.dev16-g7005b7837" in OCI tags.
@@ -3523,7 +3523,7 @@ class TestParseVersionFromTag:
 
     def test_dev_version_local_segment_compares_below_release(self):
         """Sanitized dev+local versions must compare as < the corresponding release."""
-        from abstracts_explorer.registry import _parse_version_from_tag
+        from abstracts_explorer.oci_registry import _parse_version_from_tag
         from packaging.version import Version
 
         v = _parse_version_from_tag("ml4ps-neurips-2022_model_0.4.6.dev16-g7005b7837")
@@ -3531,7 +3531,7 @@ class TestParseVersionFromTag:
         assert v < Version("0.5.0")  # must be picked up by --below-version 0.5.0
 
     def test_model_with_underscores(self):
-        from abstracts_explorer.registry import _parse_version_from_tag
+        from abstracts_explorer.oci_registry import _parse_version_from_tag
         from packaging.version import Version
 
         # Version is always the *last* _-separated component
@@ -3841,7 +3841,7 @@ class TestRegistryDeleteCommand:
         deleted_entries = [
             {"version_id": 1, "tags": ["neurips-2024_model_0.3.0"], "version": "0.3.0"},
         ]
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.delete_old_versions.return_value = deleted_entries
 
@@ -3863,7 +3863,7 @@ class TestRegistryDeleteCommand:
             dry_run=True,
             yes=True,
         )
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.delete_old_versions.return_value = []
 
@@ -3932,7 +3932,7 @@ class TestRegistryDeleteCommand:
             yes=True,
         )
         deleted_entries = [{"version_id": 1, "tags": [], "version": None, "digest": "sha256:abc"}]
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.delete_old_versions.return_value = deleted_entries
 
@@ -3989,7 +3989,7 @@ class TestRegistryDeleteCommand:
             dry_run=False,
             yes=True,
         )
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.delete_old_versions.side_effect = ValueError("Invalid version")
 
@@ -4009,7 +4009,7 @@ class TestRegistryDeleteCommand:
             dry_run=False,
             yes=True,
         )
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             mock_instance = MockClient.return_value
             mock_instance.delete_old_versions.side_effect = RegistryError("API failure")
 
@@ -4400,7 +4400,7 @@ class TestRegistryOnlyTagsCommand(_SummaryClientMixin):
     def test_only_tags_calls_retag_latest_for_all_conferences(self, capsys):
         from abstracts_explorer.cli import registry_upload_command
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             MockClient.return_value.retag_latest.return_value = self._summary()
             result = registry_upload_command(self._args())
 
@@ -4414,7 +4414,7 @@ class TestRegistryOnlyTagsCommand(_SummaryClientMixin):
     def test_only_tags_passes_filters_and_flags(self, capsys):
         from abstracts_explorer.cli import registry_upload_command
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             MockClient.return_value.retag_latest.return_value = self._summary()
             result = registry_upload_command(self._args(conference="neurips", year=2024, dry_run=True, force=True))
 
@@ -4443,9 +4443,9 @@ class TestRegistryOnlyTagsCommand(_SummaryClientMixin):
 
     def test_only_tags_registry_error_returns_one(self, capsys):
         from abstracts_explorer.cli import registry_upload_command
-        from abstracts_explorer.registry import RegistryError
+        from abstracts_explorer.oci_registry import RegistryError
 
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             MockClient.return_value.retag_latest.side_effect = RegistryError("boom")
             result = registry_upload_command(self._args())
 
@@ -4461,7 +4461,7 @@ class TestRegistryOnlyTagsCommand(_SummaryClientMixin):
             conference="neurips",
             embedding_model=None,
         )
-        with patch("abstracts_explorer.registry.RegistryClient") as MockClient:
+        with patch("abstracts_explorer.oci_registry.RegistryClient") as MockClient:
             MockClient.return_value.update_conference_image.return_value = {
                 "tag": "t",
                 "years": [2024],
@@ -4486,3 +4486,33 @@ class TestRegistryOnlyTagsCommand(_SummaryClientMixin):
 
         assert result == 1
         assert "conference is required" in capsys.readouterr().err
+
+
+def test_main_dispatch_registry_update_conference_image():
+    """Main dispatches to registry update-conference-image."""
+
+    from abstracts_explorer.cli import main
+
+    with patch(
+        "sys.argv",
+        [
+            "abstracts-explorer",
+            "registry",
+            "update-conference-image",
+            "-c",
+            "neurips",
+            "-r",
+            "ghcr.io/o/r",
+            "--token",
+            "tok",
+        ],
+    ):
+        with patch(
+            "abstracts_explorer.cli.main.registry_update_conference_image_command",
+            return_value=0,
+        ) as mock_cmd:
+            result = main()
+
+    assert result == 0
+    mock_cmd.assert_called_once()
+    assert mock_cmd.call_args.args[0].conference == "neurips"

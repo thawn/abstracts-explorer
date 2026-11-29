@@ -19,10 +19,15 @@ from typing import Any, Dict, Iterator, List, Optional
 from flask import g, session
 
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
-from abstracts_explorer.rag import RAGChat
+from abstracts_explorer.rag import RAGManager
 from abstracts_explorer.rag.citations import PaperCitationRegistry
+from abstracts_explorer.web_ui.constants import (
+    CHAT_HISTORY_SWEEP_INTERVAL_SECONDS,
+    CHAT_SESSION_CACHE_MAX,
+    DEFAULT_CHAT_HISTORY_TTL_SECONDS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,10 +46,7 @@ class _ChatSessionState:
 
 
 _chat_sessions: "OrderedDict[str, _ChatSessionState]" = OrderedDict()
-_CHAT_SESSION_CACHE_MAX = 1024
 _CHAT_SESSION_CACHE_LOCK = threading.Lock()
-_CHAT_HISTORY_SWEEP_INTERVAL_SECONDS = 3600
-_DEFAULT_CHAT_HISTORY_TTL_SECONDS = 86400
 _chat_history_cleanup_lock = threading.Lock()
 _chat_history_cleanup_thread: Optional[threading.Thread] = None
 _chat_history_cleanup_stop: Optional[threading.Event] = None
@@ -108,9 +110,9 @@ def _get_session_id() -> str:
 
 def _chat_history_ttl() -> int:
     """Return the configured chat-history idle TTL in seconds."""
-    ttl = getattr(get_config(), "chat_history_ttl", _DEFAULT_CHAT_HISTORY_TTL_SECONDS)
+    ttl = getattr(get_config(), "chat_history_ttl", DEFAULT_CHAT_HISTORY_TTL_SECONDS)
     if isinstance(ttl, bool) or not isinstance(ttl, int):
-        return _DEFAULT_CHAT_HISTORY_TTL_SECONDS
+        return DEFAULT_CHAT_HISTORY_TTL_SECONDS
     return max(0, ttl)
 
 
@@ -131,7 +133,7 @@ def _get_chat_session_state(session_id: str) -> _ChatSessionState:
                 _chat_sessions.move_to_end(session_id)
             return state
 
-        while len(_chat_sessions) >= _CHAT_SESSION_CACHE_MAX:
+        while len(_chat_sessions) >= CHAT_SESSION_CACHE_MAX:
             _chat_sessions.popitem(last=False)
 
         state = _ChatSessionState(last_used=now)
@@ -180,7 +182,7 @@ def _purge_expired_chat_sessions(
 
 def _chat_history_cleanup_loop(stop_event: threading.Event) -> None:
     """Periodically purge stale chat sessions until *stop_event* is set."""
-    while not stop_event.wait(_CHAT_HISTORY_SWEEP_INTERVAL_SECONDS):
+    while not stop_event.wait(CHAT_HISTORY_SWEEP_INTERVAL_SECONDS):
         try:
             _purge_expired_chat_sessions()
         except Exception:
@@ -221,22 +223,22 @@ def stop_chat_history_cleanup() -> None:
         thread.join(timeout=5)
 
 
-def get_rag_chat() -> RAGChat:
+def get_rag_chat() -> RAGManager:
     """
     Create a RAG chat instance for the current browser session.
 
-    A fresh ``RAGChat`` is created for every request so its async HTTP client
+    A fresh ``RAGManager`` is created for every request so its async HTTP client
     is only used on the current worker thread's event loop.  The session's
     message history is restored so multi-turn conversations keep working.
 
     Returns
     -------
-    RAGChat
+    RAGManager
         RAG chat instance seeded with the current session's history.
     """
     state = _get_chat_session_state(_get_session_id())
     config = get_config()
-    return RAGChat(
+    return RAGManager(
         embeddings_manager=get_embeddings_manager(),
         database=get_database(),
         backend_url=config.llm_backend_url,
@@ -247,7 +249,7 @@ def get_rag_chat() -> RAGChat:
 
 
 @contextmanager
-def chat_session(reset: bool = False) -> Iterator[RAGChat]:
+def chat_session(reset: bool = False) -> Iterator[RAGManager]:
     """
     Yield a per-request RAG chat and persist its conversation history.
 
@@ -258,7 +260,7 @@ def chat_session(reset: bool = False) -> Iterator[RAGChat]:
 
     Yields
     ------
-    RAGChat
+    RAGManager
         Chat instance scoped to the current request.
     """
     state = _get_chat_session_state(_get_session_id())

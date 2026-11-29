@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.db_models import ClusteringCache, Paper, ValidationData
 from abstracts_explorer.plugin import LightweightPaper
 from tests.conftest import set_test_db

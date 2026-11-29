@@ -1,7 +1,7 @@
 """
 Tests for the RAG (Retrieval Augmented Generation) module.
 
-This module tests the RAGChat functionality using Pydantic AI's TestModel and
+This module tests the RAGManager functionality using Pydantic AI's TestModel and
 FunctionModel for deterministic unit testing.
 Tests that require a running LM Studio instance are skipped if it's not available.
 """
@@ -27,7 +27,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.run import AgentRunResultEvent
 
-from abstracts_explorer.rag import RAGChat, RAGError
+from abstracts_explorer.rag import RAGManager, RAGError
 from abstracts_explorer.rag.guard import GuardDecision, InputGuard
 from abstracts_explorer.embeddings import EmbeddingsManager
 from abstracts_explorer.config import get_config
@@ -63,7 +63,7 @@ def mock_embeddings_manager_empty():
 
 @pytest.fixture
 def mock_search_papers():
-    """Mock mcp_server.search_papers to return test papers."""
+    """Mock mcp.search_papers to return test papers."""
     with patch("abstracts_explorer.rag.tools.mcp_search_papers") as mock_sp:
         mock_sp.return_value = json.dumps(
             {
@@ -106,7 +106,7 @@ def mock_search_papers():
 
 @pytest.fixture
 def mock_cluster_topics():
-    """Mock mcp_server.get_conference_topics to return test data."""
+    """Mock mcp.get_conference_topics to return test data."""
     with patch("abstracts_explorer.rag.tools.mcp_get_conference_topics") as mock_ct:
         mock_ct.return_value = json.dumps(
             {
@@ -126,7 +126,7 @@ def mock_cluster_topics():
 
 @pytest.fixture
 def mock_topic_evolution():
-    """Mock mcp_server.get_topic_evolution to return test data."""
+    """Mock mcp.get_topic_evolution to return test data."""
     with patch("abstracts_explorer.rag.tools.mcp_get_topic_evolution") as mock_te:
         mock_te.return_value = json.dumps(
             {
@@ -147,7 +147,7 @@ def mock_topic_evolution():
 
 @pytest.fixture
 def mock_analyze_topic():
-    """Mock mcp_server.analyze_topic_relevance to return test data."""
+    """Mock mcp.analyze_topic_relevance to return test data."""
     with patch("abstracts_explorer.rag.tools.mcp_analyze_topic_relevance") as mock_at:
         mock_at.return_value = json.dumps(
             {
@@ -194,12 +194,12 @@ def mock_all_tools(mock_search_papers, mock_cluster_topics, mock_topic_evolution
         }
 
 
-class TestRAGChatInit:
-    """Test RAGChat initialization."""
+class TestRAGManagerInit:
+    """Test RAGManager initialization."""
 
     def test_init_with_defaults(self, mock_embeddings_manager, mock_database):
         """Test initialization with default parameters."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
 
         assert chat.embeddings_manager == mock_embeddings_manager
         assert chat.database == mock_database
@@ -213,7 +213,7 @@ class TestRAGChatInit:
 
     def test_init_with_custom_params(self, mock_embeddings_manager, mock_database):
         """Test initialization with custom parameters."""
-        chat = RAGChat(
+        chat = RAGManager(
             mock_embeddings_manager,
             mock_database,
             backend_url="http://custom:8080",
@@ -229,7 +229,7 @@ class TestRAGChatInit:
 
     def test_init_url_trailing_slash(self, mock_embeddings_manager, mock_database):
         """Test that trailing slash is removed from URL."""
-        chat = RAGChat(
+        chat = RAGManager(
             mock_embeddings_manager,
             mock_database,
             backend_url="http://localhost:1234/",
@@ -240,30 +240,30 @@ class TestRAGChatInit:
     def test_init_without_embeddings_manager(self, mock_database):
         """Test that missing embeddings manager raises error."""
         with pytest.raises(RAGError, match="embeddings_manager is required"):
-            RAGChat(None, mock_database)
+            RAGManager(None, mock_database)
 
     def test_init_without_database(self, mock_embeddings_manager):
         """Test that missing database raises error."""
         with pytest.raises(RAGError, match="database is required"):
-            RAGChat(mock_embeddings_manager, None)
+            RAGManager(mock_embeddings_manager, None)
 
     def test_init_with_mcp_tools_enabled(self, mock_embeddings_manager, mock_database):
         """Test that MCP tools can be enabled during initialization."""
-        chat = RAGChat(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
+        chat = RAGManager(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
         assert chat.enable_mcp_tools is True
 
     def test_init_with_mcp_tools_disabled(self, mock_embeddings_manager, mock_database):
         """Test that MCP tools can be disabled during initialization."""
-        chat = RAGChat(mock_embeddings_manager, mock_database, enable_mcp_tools=False)
+        chat = RAGManager(mock_embeddings_manager, mock_database, enable_mcp_tools=False)
         assert chat.enable_mcp_tools is False
 
 
-class TestRAGChatInstructions:
-    """Test RAGChat instruction building with conference context."""
+class TestRAGManagerInstructions:
+    """Test RAGManager instruction building with conference context."""
 
     def test_build_base_instructions_contains_defaults(self, mock_embeddings_manager, mock_database):
         """Test that base instructions contain the standard content."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         instructions = chat._build_base_instructions()
 
         assert "AI assistant" in instructions
@@ -272,7 +272,7 @@ class TestRAGChatInstructions:
 
     def test_build_base_instructions_uses_markdown_citation_links(self, mock_embeddings_manager, mock_database):
         """Citations must use markdown links, not raw HTML anchors (XSS hardening)."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         instructions = chat._build_base_instructions()
         assert "[Paper-1](#paper-1)" in instructions
         assert "exact Paper-N labels" in instructions
@@ -281,14 +281,14 @@ class TestRAGChatInstructions:
 
     def test_build_base_instructions_mentions_orcid_tool(self, mock_embeddings_manager, mock_database):
         """The assistant should know when to use the ORCID search-term tool."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         instructions = chat._build_base_instructions()
         assert "suggest_search_terms_from_orcid" in instructions
         assert "do not guess an ORCID iD" in instructions
 
     def test_build_instructions_with_conference_and_year(self, mock_embeddings_manager, mock_database):
         """Test instructions include selected conference and year."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         instructions = chat._build_instructions(
             conferences=["NeurIPS"],
             years=[2025],
@@ -301,7 +301,7 @@ class TestRAGChatInstructions:
 
     def test_build_instructions_with_conference_only(self, mock_embeddings_manager, mock_database):
         """Test instructions include conference when no year selected."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         instructions = chat._build_instructions(conferences=["ICLR"])
 
         assert "ICLR" in instructions
@@ -310,7 +310,7 @@ class TestRAGChatInstructions:
 
     def test_build_instructions_with_year_only(self, mock_embeddings_manager, mock_database):
         """Test instructions include year when no conference selected."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         instructions = chat._build_instructions(years=[2024])
 
         assert "2024" in instructions
@@ -319,7 +319,7 @@ class TestRAGChatInstructions:
 
     def test_build_instructions_with_available_conferences(self, mock_embeddings_manager, mock_database):
         """Test instructions include available conferences list."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         instructions = chat._build_instructions(
             available_conferences=["NeurIPS", "ICLR", "ICML"],
         )
@@ -331,7 +331,7 @@ class TestRAGChatInstructions:
 
     def test_build_instructions_no_context(self, mock_embeddings_manager, mock_database):
         """Test instructions without any context match base instructions."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         base = chat._build_base_instructions()
         full = chat._build_instructions()
 
@@ -339,7 +339,7 @@ class TestRAGChatInstructions:
 
     def test_build_instructions_multiple_conferences(self, mock_embeddings_manager, mock_database):
         """Test instructions with multiple selected conferences."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         instructions = chat._build_instructions(
             conferences=["NeurIPS", "ICLR"],
             years=[2024, 2025],
@@ -350,9 +350,9 @@ class TestRAGChatInstructions:
         assert "2024" in instructions
         assert "2025" in instructions
 
-    def test_query_with_conference_context(self, mock_embeddings_manager, mock_database, mock_search_papers):
+    def test_query_with_conference_context(self, mock_embeddings_manager, mock_database, mock_all_tools):
         """Test that query passes conference context to instructions."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
 
         with chat.agent.override(model=TestModel()):
             result = chat.query(
@@ -366,7 +366,7 @@ class TestRAGChatInstructions:
 
     def test_query_passes_sessions_to_tool_context(self, mock_embeddings_manager, mock_database):
         """Sessions from the chat request are stored on the tool context."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         result = Mock(output="ok")
         result.all_messages.return_value = []
         try:
@@ -379,10 +379,10 @@ class TestRAGChatInstructions:
         assert deps.sessions == ["Oral Session 1"]
 
     def test_query_system_prompt_overrides_conference_context(
-        self, mock_embeddings_manager, mock_database, mock_search_papers
+        self, mock_embeddings_manager, mock_database, mock_all_tools
     ):
         """Test that explicit system_prompt overrides conference context instructions."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
 
         custom_prompt = "Custom system prompt."
         with chat.agent.override(model=TestModel()):
@@ -401,7 +401,7 @@ class TestRAGToolQueue:
 
     def test_agent_uses_bounded_thread_executor(self, mock_embeddings_manager, mock_database):
         """The agent receives a thread-pool executor with the configured worker count."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         try:
             assert chat.max_parallel_tools == 8
             assert chat._tool_executor._max_workers == 8
@@ -412,7 +412,7 @@ class TestRAGToolQueue:
 
     def test_query_has_no_tool_call_limit_and_uses_budget(self, mock_embeddings_manager, mock_database):
         """Tool calls are not capped; request limit and timeout are applied."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         result = Mock(output="ok")
         result.all_messages.return_value = []
         try:
@@ -529,7 +529,7 @@ class TestCitationRegistry:
 
     def test_query_returns_cumulative_papers(self, mock_embeddings_manager, mock_database, mock_search_papers):
         """Papers from earlier turns remain available with stable numbers."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         chat._citations.register("search_papers", {"papers": [{"uid": "prior", "title": "Prior Paper"}]})
 
         with chat.agent.override(model=TestModel()):
@@ -542,7 +542,7 @@ class TestCitationRegistry:
 
     def test_reset_conversation_clears_citations(self, mock_embeddings_manager, mock_database):
         """Resetting the conversation clears the citation registry."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         chat._citations.register("search_papers", {"papers": [{"uid": "a", "title": "Paper A"}]})
 
         chat.reset_conversation()
@@ -550,12 +550,12 @@ class TestCitationRegistry:
         assert chat._citations.papers == []
 
 
-class TestRAGChatQuery:
-    """Test RAGChat query method."""
+class TestRAGManagerQuery:
+    """Test RAGManager query method."""
 
     def test_query_success(self, mock_embeddings_manager, mock_database, mock_search_papers):
         """Test successful query with papers."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
 
         with chat.agent.override(model=TestModel()):
             result = chat.query("What is attention mechanism?")
@@ -574,7 +574,7 @@ class TestRAGChatQuery:
 
     def test_query_returns_papers_from_search(self, mock_embeddings_manager, mock_database, mock_search_papers):
         """Test that query returns papers extracted from search_papers tool."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
 
         with chat.agent.override(model=TestModel()):
             result = chat.query("What is attention mechanism?")
@@ -584,7 +584,7 @@ class TestRAGChatQuery:
 
     def test_query_with_system_prompt(self, mock_embeddings_manager, mock_database, mock_search_papers):
         """Test query with custom system prompt."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
 
         custom_prompt = "You are a helpful assistant specializing in machine learning."
         with chat.agent.override(model=TestModel()):
@@ -601,7 +601,7 @@ class TestRAGChatQuery:
                 indent=2,
             )
 
-            chat = RAGChat(mock_embeddings_manager_empty, mock_database)
+            chat = RAGManager(mock_embeddings_manager_empty, mock_database)
 
             with chat.agent.override(model=TestModel()):
                 result = chat.query("Unknown topic")
@@ -612,7 +612,7 @@ class TestRAGChatQuery:
 
     def test_query_api_error_raises_rag_error(self, mock_embeddings_manager, mock_database):
         """Test query with API error raises RAGError."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
 
         # FunctionModel that raises an exception
         def failing_model(messages, info):
@@ -628,14 +628,14 @@ class TestRAGChatQuery:
         with patch("abstracts_explorer.rag.tools.mcp_search_papers") as mock_sp:
             mock_sp.side_effect = Exception("Unexpected error")
 
-            chat = RAGChat(mock_embeddings_manager, mock_database)
+            chat = RAGManager(mock_embeddings_manager, mock_database)
 
             with chat.agent.override(model=TestModel()):
                 with pytest.raises(RAGError, match="Query failed"):
                     chat.query("What is NLP?")
 
 
-class TestRAGChatInputGuard:
+class TestRAGManagerInputGuard:
     """Verify the optional input guard runs before the RAG agent."""
 
     def test_blocked_query_returns_refusal_without_running_agent(
@@ -651,7 +651,7 @@ class TestRAGChatInputGuard:
         )
         mocker.patch.object(InputGuard, "check", return_value=decision)
 
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         run_mock = mocker.patch.object(chat.agent, "run_sync")
 
         with caplog.at_level("INFO", logger="abstracts_explorer.rag.agent"):
@@ -686,7 +686,7 @@ class TestRAGChatInputGuard:
         )
         mocker.patch.object(InputGuard, "check", return_value=decision)
 
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
 
         with chat.agent.override(model=TestModel()):
             result = chat.query("Which papers discuss attention?")
@@ -697,7 +697,7 @@ class TestRAGChatInputGuard:
     def test_guard_error_fails_open(self, mock_embeddings_manager, mock_database, mock_search_papers, mocker, caplog):
         mocker.patch.object(InputGuard, "check", side_effect=RuntimeError("guard crashed"))
 
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
 
         with caplog.at_level("WARNING", logger="abstracts_explorer.rag.agent"):
             with chat.agent.override(model=TestModel()):
@@ -711,7 +711,7 @@ class TestRAGChatInputGuard:
         assert any(record.levelname == "WARNING" and "fail-open" in record.getMessage() for record in caplog.records)
 
 
-class TestRAGChatSingleSystemMessage:
+class TestRAGManagerSingleSystemMessage:
     """Ensure instructions are sent as a single leading system message."""
 
     def _make_mock_model(self, payloads):
@@ -757,7 +757,7 @@ class TestRAGChatSingleSystemMessage:
         """Repeated queries must not send more than one system message."""
         payloads = []
         model, close_client = self._make_mock_model(payloads)
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
 
         try:
             with chat.agent.override(model=model):
@@ -777,7 +777,7 @@ class TestRAGChatSingleSystemMessage:
         assert "NeurIPS" not in payloads[1]["messages"][0]["content"]
 
 
-class TestRAGChatHTTPClient:
+class TestRAGManagerHTTPClient:
     """Verify the rate-limited provider uses httpx2 without legacy warnings."""
 
     def test_rate_limited_agent_uses_httpx2(self, mock_embeddings_manager, mock_database, monkeypatch):
@@ -793,7 +793,7 @@ class TestRAGChatHTTPClient:
 
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            chat = RAGChat(mock_embeddings_manager, mock_database)
+            chat = RAGManager(mock_embeddings_manager, mock_database)
 
         assert not any("legacy `httpx.AsyncClient`" in str(warning.message) for warning in caught)
 
@@ -819,7 +819,7 @@ class TestRAGChatHTTPClient:
         config = get_config()
         monkeypatch.setattr(config, "requests_per_minute", 0)
 
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         provider = getattr(chat.agent.model, "provider")
         async_client = provider._client._client
         assert isinstance(async_client, httpx2.AsyncClient)
@@ -870,7 +870,7 @@ class TestRAGChatHTTPClient:
 
         def run_query(question):
             barrier.wait(timeout=5)
-            chat = RAGChat(
+            chat = RAGManager(
                 mock_embeddings_manager,
                 mock_database,
                 backend_url="http://test",
@@ -888,12 +888,12 @@ class TestRAGChatHTTPClient:
         assert [result["response"] for result in results] == ["ok", "ok"]
 
 
-class TestRAGChatConversation:
+class TestRAGManagerConversation:
     """Test conversation history management."""
 
     def test_reset_conversation(self, mock_embeddings_manager, mock_database, mock_search_papers):
         """Test resetting conversation history."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
 
         with chat.agent.override(model=TestModel()):
             chat.query("First question")
@@ -908,11 +908,11 @@ class TestRAGChatConversation:
 
     def test_message_history_can_be_restored(self, mock_embeddings_manager, mock_database):
         """A new chat can continue from a previously retained message history."""
-        first = RAGChat(mock_embeddings_manager, mock_database, message_history=["first"])
+        first = RAGManager(mock_embeddings_manager, mock_database, message_history=["first"])
         assert first.message_history == ["first"]
 
         first.message_history = ["first", "second"]
-        restored = RAGChat(mock_embeddings_manager, mock_database, message_history=first.message_history)
+        restored = RAGManager(mock_embeddings_manager, mock_database, message_history=first.message_history)
         assert restored.message_history == ["first", "second"]
 
         first.close()
@@ -920,7 +920,7 @@ class TestRAGChatConversation:
 
     def test_conversation_history_accumulates(self, mock_embeddings_manager, mock_database, mock_search_papers):
         """Test that conversation history accumulates across queries."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
 
         with chat.agent.override(model=TestModel()):
             chat.query("First question")
@@ -933,7 +933,7 @@ class TestRAGChatConversation:
 
     def test_conversation_history_format(self, mock_embeddings_manager, mock_database, mock_search_papers):
         """Test that conversation_history returns proper role/content dicts."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
 
         with chat.agent.override(model=TestModel()):
             chat.query("What is attention?")
@@ -951,12 +951,12 @@ class TestRAGChatConversation:
         assert "content" in assistant_msgs[0]
 
 
-class TestRAGChatExport:
+class TestRAGManagerExport:
     """Test conversation export functionality."""
 
     def test_export_conversation(self, mock_embeddings_manager, mock_database, mock_search_papers, tmp_path):
         """Test exporting conversation to JSON."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
 
         with chat.agent.override(model=TestModel()):
             chat.query("First question")
@@ -978,7 +978,7 @@ class TestRAGChatExport:
 
     def test_export_empty_conversation(self, mock_embeddings_manager, mock_database, tmp_path):
         """Test exporting empty conversation."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
 
         output_path = tmp_path / "empty_conversation.json"
         chat.export_conversation(output_path)
@@ -991,12 +991,12 @@ class TestRAGChatExport:
         assert data == []
 
 
-class TestRAGChatMCPTools:
-    """Test RAGChat integration with MCP clustering tools."""
+class TestRAGManagerMCPTools:
+    """Test RAGManager integration with MCP clustering tools."""
 
     def test_query_calls_search_papers(self, mock_embeddings_manager, mock_database, mock_search_papers):
         """Test that search_papers tool is called during query."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
 
         with chat.agent.override(model=TestModel()):
             result = chat.query("Explain attention mechanism")
@@ -1024,7 +1024,7 @@ class TestRAGChatMCPTools:
             # First call: request the tool
             return ModelResponse(parts=[ToolCallPart(tool_name="get_conference_topics", args={})])
 
-        chat = RAGChat(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
+        chat = RAGManager(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
 
         with chat.agent.override(model=FunctionModel(model_fn)):
             result = chat.query("What are the main research topics?")
@@ -1052,7 +1052,7 @@ class TestRAGChatMCPTools:
                 ]
             )
 
-        chat = RAGChat(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
+        chat = RAGManager(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
 
         with chat.agent.override(model=FunctionModel(model_fn)):
             result = chat.query("How have transformers evolved at NeurIPS?")
@@ -1079,7 +1079,7 @@ class TestRAGChatMCPTools:
                 ]
             )
 
-        chat = RAGChat(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
+        chat = RAGManager(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
 
         with chat.agent.override(model=FunctionModel(model_fn)):
             result = chat.query("How many papers about uncertainty quantification?")
@@ -1089,7 +1089,7 @@ class TestRAGChatMCPTools:
 
     def test_mcp_tools_disabled_only_has_search(self, mock_embeddings_manager, mock_database, mock_search_papers):
         """Test that only search_papers is available when MCP tools disabled."""
-        chat = RAGChat(mock_embeddings_manager, mock_database, enable_mcp_tools=False)
+        chat = RAGManager(mock_embeddings_manager, mock_database, enable_mcp_tools=False)
 
         with chat.agent.override(model=TestModel()):
             result = chat.query("Test query")
@@ -1121,7 +1121,7 @@ class TestRAGChatMCPTools:
                 ]
             )
 
-        chat = RAGChat(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
+        chat = RAGManager(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
 
         with chat.agent.override(model=FunctionModel(model_fn)):
             result = chat.query("What are the main topics and show me papers about transformers?")
@@ -1132,7 +1132,7 @@ class TestRAGChatMCPTools:
         assert len(result["metadata"]["tools_executed"]) == 2
 
 
-class TestRAGChatPaperExtraction:
+class TestRAGManagerPaperExtraction:
     """Test paper extraction from tool results."""
 
     def test_extract_papers_from_search(self):
@@ -1153,7 +1153,7 @@ class TestRAGChatPaperExtraction:
             }
         ]
 
-        papers = RAGChat._extract_papers(tool_results)
+        papers = RAGManager._extract_papers(tool_results)
         assert len(papers) == 2
         assert papers[0]["title"] == "Paper 1"
 
@@ -1173,7 +1173,7 @@ class TestRAGChatPaperExtraction:
             }
         ]
 
-        papers = RAGChat._extract_papers(tool_results)
+        papers = RAGManager._extract_papers(tool_results)
         assert len(papers) == 1
 
     def test_extract_papers_from_non_paper_tools(self):
@@ -1185,7 +1185,7 @@ class TestRAGChatPaperExtraction:
             }
         ]
 
-        papers = RAGChat._extract_papers(tool_results)
+        papers = RAGManager._extract_papers(tool_results)
         assert len(papers) == 0
 
     def test_extract_papers_handles_invalid_json(self):
@@ -1197,11 +1197,11 @@ class TestRAGChatPaperExtraction:
             }
         ]
 
-        papers = RAGChat._extract_papers(tool_results)
+        papers = RAGManager._extract_papers(tool_results)
         assert len(papers) == 0
 
 
-class TestRAGChatVisualizationExtraction:
+class TestRAGManagerVisualizationExtraction:
     """Test visualization extraction from tool results."""
 
     def test_extract_topic_evolution_visualization(self):
@@ -1226,7 +1226,7 @@ class TestRAGChatVisualizationExtraction:
             }
         ]
 
-        visualizations = RAGChat._extract_visualizations(tool_results)
+        visualizations = RAGManager._extract_visualizations(tool_results)
         assert len(visualizations) == 1
         viz = visualizations[0]
         assert viz["type"] == "topic_evolution"
@@ -1260,7 +1260,7 @@ class TestRAGChatVisualizationExtraction:
             }
         ]
 
-        visualizations = RAGChat._extract_visualizations(tool_results)
+        visualizations = RAGManager._extract_visualizations(tool_results)
         assert len(visualizations) == 1
         viz = visualizations[0]
         assert viz["type"] == "cluster_visualization"
@@ -1279,7 +1279,7 @@ class TestRAGChatVisualizationExtraction:
             }
         ]
 
-        visualizations = RAGChat._extract_visualizations(tool_results)
+        visualizations = RAGManager._extract_visualizations(tool_results)
         assert len(visualizations) == 0
 
     def test_extract_visualizations_skips_invalid_json(self):
@@ -1291,7 +1291,7 @@ class TestRAGChatVisualizationExtraction:
             }
         ]
 
-        visualizations = RAGChat._extract_visualizations(tool_results)
+        visualizations = RAGManager._extract_visualizations(tool_results)
         assert len(visualizations) == 0
 
     def test_extract_visualizations_skips_non_dict_json(self):
@@ -1311,7 +1311,7 @@ class TestRAGChatVisualizationExtraction:
             },
         ]
 
-        visualizations = RAGChat._extract_visualizations(tool_results)
+        visualizations = RAGManager._extract_visualizations(tool_results)
         assert len(visualizations) == 0
 
     def test_extract_visualizations_skips_empty_data(self):
@@ -1339,7 +1339,7 @@ class TestRAGChatVisualizationExtraction:
             },
         ]
 
-        visualizations = RAGChat._extract_visualizations(tool_results)
+        visualizations = RAGManager._extract_visualizations(tool_results)
         assert len(visualizations) == 0
 
     def test_extract_visualizations_ignores_non_viz_tools(self):
@@ -1355,7 +1355,7 @@ class TestRAGChatVisualizationExtraction:
             },
         ]
 
-        visualizations = RAGChat._extract_visualizations(tool_results)
+        visualizations = RAGManager._extract_visualizations(tool_results)
         assert len(visualizations) == 0
 
     def test_extract_multiple_visualizations(self):
@@ -1388,7 +1388,7 @@ class TestRAGChatVisualizationExtraction:
             },
         ]
 
-        visualizations = RAGChat._extract_visualizations(tool_results)
+        visualizations = RAGManager._extract_visualizations(tool_results)
         assert len(visualizations) == 2
         assert visualizations[0]["type"] == "topic_evolution"
         assert visualizations[1]["type"] == "cluster_visualization"
@@ -1428,7 +1428,7 @@ class TestRAGChatVisualizationExtraction:
             },
         ]
 
-        visualizations = RAGChat._extract_visualizations(tool_results)
+        visualizations = RAGManager._extract_visualizations(tool_results)
         assert len(visualizations) == 1
         viz = visualizations[0]
         assert viz["type"] == "topic_evolution"
@@ -1481,7 +1481,7 @@ class TestRAGChatVisualizationExtraction:
             },
         ]
 
-        visualizations = RAGChat._extract_visualizations(tool_results)
+        visualizations = RAGManager._extract_visualizations(tool_results)
         assert len(visualizations) == 1
         viz = visualizations[0]
         assert viz["type"] == "topic_evolution"
@@ -1492,7 +1492,7 @@ class TestRAGChatVisualizationExtraction:
         assert "ICLR" in viz["conference_data"]["reinforcement learning"]
 
 
-class TestRAGChatIntegration:
+class TestRAGManagerIntegration:
     """
     Integration tests requiring a running LM Studio instance.
 
@@ -1549,7 +1549,7 @@ class TestRAGChatIntegration:
         )
 
         # Create RAG chat with configured settings
-        chat = RAGChat(
+        chat = RAGManager(
             em,
             db,
             backend_url=config.llm_backend_url,
@@ -1612,7 +1612,7 @@ class TestRAGChatIntegration:
             }
         )
 
-        chat = RAGChat(
+        chat = RAGManager(
             em,
             db,
             backend_url=config.llm_backend_url,
@@ -1677,7 +1677,7 @@ class TestRAGChatIntegration:
             }
         )
 
-        chat = RAGChat(
+        chat = RAGManager(
             em,
             db,
             backend_url=config.llm_backend_url,
@@ -2171,7 +2171,7 @@ class TestRAGToolGetPaperDetails:
 
     @pytest.fixture
     def mock_paper_details(self):
-        """Mock mcp_server.get_paper_details to return test data."""
+        """Mock mcp.get_paper_details to return test data."""
         with patch("abstracts_explorer.rag.tools.mcp_get_paper_details") as mock_gpd:
             mock_gpd.return_value = json.dumps(
                 {
@@ -2292,13 +2292,13 @@ class TestRAGToolGetPaperDetails:
 
     def test_get_paper_details_in_agent_tools(self, mock_embeddings_manager, mock_database):
         """_tool_get_paper_details is registered in the Pydantic AI agent."""
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         tool_names = list(chat.agent._function_toolset.tools.keys())
         assert "get_paper_details" in tool_names
 
     def test_get_paper_details_in_agent_tools_with_mcp_disabled(self, mock_embeddings_manager, mock_database):
         """_tool_get_paper_details is available even when MCP tools are disabled."""
-        chat = RAGChat(mock_embeddings_manager, mock_database, enable_mcp_tools=False)
+        chat = RAGManager(mock_embeddings_manager, mock_database, enable_mcp_tools=False)
         tool_names = list(chat.agent._function_toolset.tools.keys())
         assert "get_paper_details" in tool_names
 
@@ -2372,8 +2372,8 @@ class TestParallelRAGRateLimiting:
         limiter._last_update = _time.monotonic()
         set_global_rate_limiter(limiter)
 
-        # Create RAGChat - rate limiting kicks in via _build_agent
-        chat = RAGChat(
+        # Create RAGManager - rate limiting kicks in via _build_agent
+        chat = RAGManager(
             em,
             db,
             backend_url=config.llm_backend_url,
@@ -2413,7 +2413,7 @@ class TestParallelRAGRateLimiting:
         assert elapsed >= 2.0, f"Queries should be rate-limited. Got {elapsed:.2f}s"
 
 
-class TestRAGChatInterestingPaperTools:
+class TestRAGManagerInterestingPaperTools:
     """Tests for the interesting-paper summary and recommendation tools."""
 
     @patch("abstracts_explorer.rag.tools.mcp_summarize_interesting_papers")
@@ -2432,7 +2432,7 @@ class TestRAGChatInterestingPaperTools:
                         return ModelResponse(parts=[TextPart(content="You rated one interesting paper.")])
             return ModelResponse(parts=[ToolCallPart(tool_name="summarize_interesting_papers", args={})])
 
-        chat = RAGChat(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
+        chat = RAGManager(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
 
         with chat.agent.override(model=FunctionModel(model_fn)):
             result = chat.query(
@@ -2465,7 +2465,7 @@ class TestRAGChatInterestingPaperTools:
                         return ModelResponse(parts=[TextPart(content="Here are some suggestions.")])
             return ModelResponse(parts=[ToolCallPart(tool_name="recommend_related_papers", args={})])
 
-        chat = RAGChat(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
+        chat = RAGManager(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
 
         with chat.agent.override(model=FunctionModel(model_fn)):
             result = chat.query(
@@ -2499,7 +2499,7 @@ class TestRAGChatInterestingPaperTools:
                         return ModelResponse(parts=[TextPart(content="Here are people to meet.")])
             return ModelResponse(parts=[ToolCallPart(tool_name="suggest_authors_to_meet", args={})])
 
-        chat = RAGChat(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
+        chat = RAGManager(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
 
         with chat.agent.override(model=FunctionModel(model_fn)):
             result = chat.query(
@@ -2558,7 +2558,7 @@ def test_extract_papers_from_interesting_tools():
         },
     ]
 
-    papers = RAGChat._extract_papers(tool_results)
+    papers = RAGManager._extract_papers(tool_results)
 
     assert [paper["uid"] for paper in papers] == ["1", "2"]
 
@@ -2610,11 +2610,11 @@ def test_tool_suggest_search_terms_from_orcid_forwards_args():
 
 def test_suggest_search_terms_from_orcid_in_agent_tools(mock_embeddings_manager, mock_database):
     """The ORCID search-term tool is registered when MCP tools are enabled."""
-    chat = RAGChat(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
+    chat = RAGManager(mock_embeddings_manager, mock_database, enable_mcp_tools=True)
     tool_names = list(chat.agent._function_toolset.tools.keys())
     assert "suggest_search_terms_from_orcid" in tool_names
 
-    chat_without_mcp = RAGChat(mock_embeddings_manager, mock_database, enable_mcp_tools=False)
+    chat_without_mcp = RAGManager(mock_embeddings_manager, mock_database, enable_mcp_tools=False)
     tool_names_without_mcp = list(chat_without_mcp.agent._function_toolset.tools.keys())
     assert "suggest_search_terms_from_orcid" not in tool_names_without_mcp
 
@@ -2638,7 +2638,7 @@ class TestSlowQueryWarning:
     def test_slow_query_logs_warning(self, mock_embeddings_manager, mock_database, monkeypatch, caplog):
         import logging
 
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         monkeypatch.setattr(chat, "_query", lambda *args, **kwargs: {"response": "ok"})
         self._fake_clock(monkeypatch, [100.0, 245.5])
 
@@ -2653,7 +2653,7 @@ class TestSlowQueryWarning:
     def test_fast_query_does_not_warn(self, mock_embeddings_manager, mock_database, monkeypatch, caplog):
         import logging
 
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         monkeypatch.setattr(chat, "_query", lambda *args, **kwargs: {"response": "ok"})
         self._fake_clock(monkeypatch, [10.0, 20.0])
 
@@ -2705,11 +2705,11 @@ class _FakeStreamAgent:
         return _FakeEvents(self._events, self._error)
 
 
-class TestRAGChatQueryStream:
-    """Tests for RAGChat.query_stream event mapping."""
+class TestRAGManagerQueryStream:
+    """Tests for RAGManager.query_stream event mapping."""
 
     def _make_chat(self, mock_embeddings_manager, mock_database):
-        chat = RAGChat(mock_embeddings_manager, mock_database)
+        chat = RAGManager(mock_embeddings_manager, mock_database)
         chat._safe_guard_check = lambda question: GuardDecision(blocked=False, checked=True, reason="allowed")
         return chat
 

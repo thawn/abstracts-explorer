@@ -29,7 +29,7 @@ import sys
 
 from sqlalchemy import inspect, select, text
 
-from abstracts_explorer.database import DatabaseError, DatabaseManager
+from abstracts_explorer.db import DatabaseError, DatabaseManager
 from abstracts_explorer.db_models import ClusteringCache
 
 

@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from abstracts_explorer.mcp.errors import ToolError
-from abstracts_explorer.mcp_server import suggest_search_terms_from_orcid
+from abstracts_explorer.mcp import suggest_search_terms_from_orcid
 from abstracts_explorer.mcp_tools import execute_mcp_tool
 from abstracts_explorer.orcid import OrcidError
 from tests.helpers import ORCID_FIXTURE_ID

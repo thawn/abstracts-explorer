@@ -1,6 +1,8 @@
 # Database Module
 
-The database module provides an interface for storing and retrieving conference papers using SQLAlchemy, supporting both SQLite and PostgreSQL backends.
+The database module provides an interface for storing and retrieving
+conference papers using SQLAlchemy, supporting both SQLite and PostgreSQL
+backends.
 
 ## Overview
 
@@ -9,12 +11,13 @@ The `DatabaseManager` class handles all database operations including:
 - Creating and managing the database schema
 - Adding papers and paper metadata
 - Searching and filtering papers
-- Storing embeddings metadata, clustering caches, validation data, and evaluation results
+- Storing embeddings metadata, clustering caches, validation data, and
+  evaluation results
 
 ## Class Reference
 
 ```{eval-rst}
-.. automodule:: abstracts_explorer.database
+.. automodule:: abstracts_explorer.db
    :members:
    :undoc-members:
    :show-inheritance:
@@ -26,11 +29,12 @@ The `DatabaseManager` class handles all database operations including:
 
 ### Basic Operations
 
-`DatabaseManager` reads its connection settings from the application configuration
-(`PAPER_DB`). Papers are added as validated `LightweightPaper` objects.
+`DatabaseManager` reads its connection settings from the application
+configuration (`PAPER_DB`). Papers are added as validated `LightweightPaper`
+objects.
 
 ```python
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.plugin import LightweightPaper
 
 db = DatabaseManager()
@@ -52,20 +56,48 @@ with db:
 
 ### Searching Papers
 
+Search methods are configured with typed option objects. This is the stable
+public signature; legacy filter keyword arguments are still accepted, but new
+code should use the option classes.
+
+| Method | Options class | Key fields |
+| ------ | ------------- | ---------- |
+| `keyword_search` | `KeywordSearchOptions` | `filters`, `limit` |
+| `find_paper_ids_within_distance` | `DistanceSearchOptions` | `filters`, `distance_threshold`, `limit` |
+| `search` | `SearchOptions` | `filters`, `limit`, `use_embeddings`, `distance_threshold`, `embeddings_manager` |
+
+All three accept a `PaperFilters` object under `filters`. `PaperFilters` holds
+`conferences`, `years`, `sessions`, `locations`, `where_filters`, and
+`field_filters`.
+
 ```python
+from abstracts_explorer.db import KeywordSearchOptions, PaperFilters
+
 # Keyword search across title, abstract, and keywords
-results = db.keyword_search(keyword="transformer")
+results = db.keyword_search(
+    keyword="transformer",
+    options=KeywordSearchOptions(limit=50),
+)
 
 # Field-specific substring search
-results = db.keyword_search(field_filters={"title": "attention"})
-results = db.keyword_search(field_filters={"authors": "John Doe"})
+results = db.keyword_search(
+    options=KeywordSearchOptions(
+        filters=PaperFilters(field_filters={"title": "attention"}),
+    )
+)
 
 # Filter by year and/or conference
-papers_2025 = db.keyword_search(years=[2025])
-neurips_2025 = db.keyword_search(conferences=["NeurIPS"], years=[2025])
+papers_2025 = db.keyword_search(
+    options=KeywordSearchOptions(filters=PaperFilters(years=[2025])),
+)
+neurips_2025 = db.keyword_search(
+    options=KeywordSearchOptions(
+        filters=PaperFilters(conferences=["NeurIPS"], years=[2025]),
+    )
+)
 
-# Structured filters with get_paper, the single paper-search authority
-results = db.get_paper(
+# Structured filters with find_papers, the single paper-search authority
+results = db.find_papers(
     {
         "$and": [
             {"year": 2025},
@@ -78,6 +110,7 @@ results = db.get_paper(
 ### Semantic Search
 
 ```python
+from abstracts_explorer.db import DistanceSearchOptions, PaperFilters, SearchOptions
 from abstracts_explorer.embeddings import EmbeddingsManager, QueryEmbedding
 
 embeddings_manager = EmbeddingsManager()
@@ -86,9 +119,10 @@ query = QueryEmbedding("graph neural networks", embeddings_manager)
 # Low-level matches: ordered (paper_uid, distance) tuples
 matches = db.find_paper_ids_within_distance(
     query,
-    distance_threshold=1.1,
-    conferences=["NeurIPS"],
-    years=[2025],
+    options=DistanceSearchOptions(
+        filters=PaperFilters(conferences=["NeurIPS"], years=[2025]),
+        distance_threshold=1.1,
+    ),
 )
 
 # Hydrate a page of matches
@@ -96,12 +130,15 @@ papers = db.get_result_details(matches, slice(0, 10))
 total_matches = len(matches)
 
 # High-level unified search: up to `limit` distinct papers (extra matches are
-# fetched so distance filtering and duplicate-presentation grouping can backfill)
+# fetched so distance filtering and duplicate-presentation grouping can
+# backfill)
 papers = db.search(
     "graph neural networks",
-    limit=10,
-    use_embeddings=True,
-    embeddings_manager=embeddings_manager,
+    options=SearchOptions(
+        limit=10,
+        use_embeddings=True,
+        embeddings_manager=embeddings_manager,
+    ),
 )
 ```
 
@@ -109,7 +146,7 @@ papers = db.search(
 
 ```python
 # Get all papers (limit=0 disables the default limit)
-all_papers = db.get_paper(limit=0)
+all_papers = db.find_papers(limit=0)
 
 # Get a specific paper by UID
 paper = db.get_paper_by_uid(paper_uid)
@@ -155,7 +192,7 @@ full model definitions.
 Database operations raise `DatabaseError`:
 
 ```python
-from abstracts_explorer.database import DatabaseError
+from abstracts_explorer.db import DatabaseError
 
 try:
     paper_uid = db.add_paper(paper)

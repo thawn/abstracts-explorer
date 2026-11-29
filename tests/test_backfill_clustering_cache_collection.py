@@ -6,7 +6,7 @@ import importlib.util
 import json
 from pathlib import Path
 
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.db_models import ClusteringCache
 from tests.conftest import set_test_db
 

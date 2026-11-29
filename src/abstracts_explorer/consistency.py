@@ -648,3 +648,16 @@ def apply_embedding_fixes(embeddings_manager: Any, report: ConsistencyReport) ->
     if not ids:
         return 0
     return embeddings_manager.delete_embeddings_by_ids(ids)
+
+
+__all__ = [
+    "ERROR",
+    "WARNING",
+    "INFO",
+    "ProgressCallback",
+    "ConsistencyIssue",
+    "ConsistencyReport",
+    "check_consistency",
+    "apply_cache_fixes",
+    "apply_embedding_fixes",
+]

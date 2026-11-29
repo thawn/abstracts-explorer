@@ -11,6 +11,24 @@ const UNAVAILABLE_MESSAGE =
     'The server is temporarily unavailable. Please try again  later.';
 
 /**
+ * Error thrown for a failed API response.
+ *
+ * The error message remains in ``message`` so existing callers keep working;
+ * the stable machine-readable ``code`` and HTTP ``status`` are additive.
+ */
+export class ApiRequestError extends Error {
+    code?: string;
+    status: number;
+
+    constructor(message: string, status: number, code?: string) {
+        super(message);
+        this.name = 'ApiRequestError';
+        this.status = status;
+        this.code = code;
+    }
+}
+
+/**
  * Parse a fetch response as JSON with helpful handling for non-JSON bodies.
  *
  * Reverse proxies may return an HTML error page (for example a 504 gateway
@@ -37,15 +55,18 @@ export async function parseJsonResponse(response: Response): Promise<any> {
 
     if (response.ok === false) {
         if (data && data.error) {
-            throw new Error(data.error);
+            throw new ApiRequestError(data.error, response.status, data.code);
         }
         if (response.status === 504 || response.status === 502) {
-            throw new Error(TIMEOUT_MESSAGE);
+            throw new ApiRequestError(TIMEOUT_MESSAGE, response.status);
         }
         if (response.status === 503) {
-            throw new Error(UNAVAILABLE_MESSAGE);
+            throw new ApiRequestError(UNAVAILABLE_MESSAGE, response.status);
         }
-        throw new Error(`The request could not be completed (HTTP ${response.status}). Please try again.`);
+        throw new ApiRequestError(
+            `The request could not be completed (HTTP ${response.status}). Please try again.`,
+            response.status
+        );
     }
 
     return data;

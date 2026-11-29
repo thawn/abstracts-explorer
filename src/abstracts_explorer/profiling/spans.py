@@ -23,13 +23,10 @@ import httpx2
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
 
+from abstracts_explorer.profiling.constants import LEAF_CATEGORIES, TOP_FINGERPRINTS, TOP_SPANS
 from abstracts_explorer.profiling.sql import normalize_sql
 
 logger = logging.getLogger(__name__)
-
-LEAF_CATEGORIES = ("sql", "chroma", "embedding", "llm", "guard")
-_TOP_SPANS = 25
-_TOP_FINGERPRINTS = 10
 
 _CURRENT_PROFILE: contextvars.ContextVar[Optional["RequestProfile"]] = contextvars.ContextVar(
     "abstracts_explorer_current_profile", default=None
@@ -196,7 +193,7 @@ class RequestProfile:
                 fingerprint_totals.items(),
                 key=lambda pair: pair[1]["total_ms"],
                 reverse=True,
-            )[:_TOP_FINGERPRINTS]
+            )[:TOP_FINGERPRINTS]
         ]
 
         top_spans = [
@@ -206,7 +203,7 @@ class RequestProfile:
                 "duration_ms": round(span.duration_ms, 3),
                 "metadata": span.metadata,
             }
-            for span in sorted(spans, key=lambda item: item.duration_ms, reverse=True)[:_TOP_SPANS]
+            for span in sorted(spans, key=lambda item: item.duration_ms, reverse=True)[:TOP_SPANS]
         ]
 
         return {

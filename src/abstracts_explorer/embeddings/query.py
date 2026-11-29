@@ -8,17 +8,14 @@ import threading
 from itertools import takewhile
 from typing import Any, Optional
 
-from abstracts_explorer.embeddings.batching import MAX_QUERY_RESULTS, iter_batches
+from abstracts_explorer.embeddings.batching import iter_batches
+from abstracts_explorer.embeddings.constants import CANDIDATE_OVERFETCH, MAX_QUERY_RESULTS
 from abstracts_explorer.embeddings.errors import EmbeddingsError, translate_errors
 from abstracts_explorer.profiling import profile_span
 
 logger = logging.getLogger(__name__)
 
 PaperMatch = tuple[str, float]
-
-# Extra Chroma candidates requested per match limit so distance-threshold
-# filtering can still return up to ``limit`` matches.
-CANDIDATE_OVERFETCH = 1.5
 
 
 def _collection_count(collection: Any) -> int:
@@ -99,7 +96,7 @@ class QueryMixin:
 
         The number of results is capped by ``limit`` (when given), the
         number of candidate IDs, the collection size, and
-        :data:`~abstracts_explorer.embeddings.batching.MAX_QUERY_RESULTS`.
+        :data:`~abstracts_explorer.embeddings.constants.MAX_QUERY_RESULTS`.
         When no candidates exist, an empty list is returned without querying.
 
         Parameters
@@ -210,7 +207,7 @@ class QueryMixin:
             logger.info("Found %d similar papers", len(result))
             return result
 
-    def query_ids_within_distance(
+    def find_ids_within_distance(
         self,
         query: QueryEmbedding,
         distance_threshold: float = 1.1,

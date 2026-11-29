@@ -19,7 +19,7 @@ Built-in plugins for downloading conference data:
 All built-in plugins return `LightweightPaper` objects.
 
 | Plugin | Conference | Years |
-|--------|-----------|-------|
+| -------- | ----------- | ------- |
 | `neurips` | NeurIPS | 2020–2025 |
 | `iclr` | ICLR | 2024–2026 |
 | `icml` | ICML | 2024–2025 |

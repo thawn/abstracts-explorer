@@ -33,7 +33,7 @@ from abstracts_explorer.clustering.hierarchy_levels import (
 )
 from abstracts_explorer.clustering.results import build_hierarchy_tree
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 
 

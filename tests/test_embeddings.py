@@ -20,7 +20,7 @@ from abstracts_explorer.embeddings import (
     hash_text,
     is_content_hash,
 )
-from abstracts_explorer.embeddings.batching import EMBEDDING_FETCH_BATCH_SIZE, MAX_QUERY_RESULTS
+from abstracts_explorer.embeddings.constants import EMBEDDING_FETCH_BATCH_SIZE, MAX_QUERY_RESULTS
 from abstracts_explorer.embeddings.tokens import count_tokens as _count_tokens
 from tests.conftest import set_test_db
 from tests.helpers import FakeTime
@@ -552,7 +552,7 @@ class TestEmbeddingsManager:
 
     def test_embed_from_database_empty_result(self, embeddings_manager, tmp_path, mock_lm_studio):
         """Test embedding from database with no matching papers."""
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         # Create empty database using DatabaseManager
         db_path = tmp_path / "empty.db"
@@ -577,7 +577,7 @@ class TestEmbeddingsManager:
         still exist in legacy databases before the purge script has been run.  The
         embeddings manager must handle them gracefully (title is used as fallback).
         """
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
         from abstracts_explorer.db_models import Paper
         from sqlalchemy import insert as sa_insert
 
@@ -612,7 +612,7 @@ class TestEmbeddingsManager:
 
     def test_embed_from_database_sql_error(self, embeddings_manager, tmp_path, monkeypatch):
         """Test embedding from database with a SQL error."""
-        from abstracts_explorer.database import DatabaseManager
+        from abstracts_explorer.db import DatabaseManager
 
         db_path = tmp_path / "bad.db"
         set_test_db(db_path)
@@ -620,7 +620,7 @@ class TestEmbeddingsManager:
         def fail_query(self, *args, **kwargs):
             raise RuntimeError("simulated query failure")
 
-        monkeypatch.setattr(DatabaseManager, "get_paper", fail_query)
+        monkeypatch.setattr(DatabaseManager, "find_papers", fail_query)
 
         embeddings_manager.create_collection()
 
@@ -722,7 +722,7 @@ def _add_shared_content_papers(db, title, abstract, original_ids):
 
 def test_embed_from_database_dedupes_identical_abstracts(embeddings_manager, tmp_path, mock_lm_studio):
     """Identical abstracts are embedded once and the vector is shared across UIDs."""
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
 
     db_path = tmp_path / "dedupe.db"
     set_test_db(db_path)
@@ -748,7 +748,7 @@ def test_embed_from_database_dedupes_identical_abstracts(embeddings_manager, tmp
 
 def test_embed_from_database_dedupes_across_batches(embeddings_manager, tmp_path, mock_lm_studio, monkeypatch):
     """Duplicates sharing content are embedded once even when spread across batches."""
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
     from abstracts_explorer.embeddings import ingest
 
     monkeypatch.setattr(ingest, "EMBED_BATCH_SIZE", 1)
@@ -777,7 +777,7 @@ def test_embed_from_database_dedupes_across_batches(embeddings_manager, tmp_path
 
 def test_embed_from_database_does_not_dedupe_across_years(embeddings_manager, tmp_path, mock_lm_studio):
     """Identical content in different years is treated as a separate paper."""
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
     from abstracts_explorer.plugin import LightweightPaper
 
     db_path = tmp_path / "dedupe_years.db"
@@ -823,7 +823,7 @@ def test_check_model_compatibility_no_database(embeddings_manager, tmp_path):
 
 def test_check_model_compatibility_no_model_stored(embeddings_manager, tmp_path):
     """Test checking model compatibility when no model is stored in database."""
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
 
     db_path = tmp_path / "test.db"
     set_test_db(db_path)
@@ -839,7 +839,7 @@ def test_check_model_compatibility_no_model_stored(embeddings_manager, tmp_path)
 
 def test_check_model_compatibility_matching_models(embeddings_manager, tmp_path):
     """Test checking model compatibility when models match."""
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
 
     db_path = tmp_path / "test.db"
     set_test_db(db_path)
@@ -856,7 +856,7 @@ def test_check_model_compatibility_matching_models(embeddings_manager, tmp_path)
 
 def test_check_model_compatibility_mismatched_models(embeddings_manager, tmp_path):
     """Test checking model compatibility when models differ."""
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
 
     db_path = tmp_path / "test.db"
     different_model = "different-embedding-model"
@@ -875,7 +875,7 @@ def test_check_model_compatibility_mismatched_models(embeddings_manager, tmp_pat
 
 def test_check_model_compatibility_alias_prefix_ignored(embeddings_manager, tmp_path):
     """Test that alias- prefix is ignored when checking model compatibility."""
-    from abstracts_explorer.database import DatabaseManager, normalize_model_name
+    from abstracts_explorer.db import DatabaseManager, normalize_model_name
 
     db_path = tmp_path / "test.db"
     # Store the model name without alias- prefix; embeddings_manager may use one with it
@@ -901,7 +901,7 @@ def test_check_model_compatibility_alias_prefix_ignored(embeddings_manager, tmp_
 
 def test_embed_from_database_stores_model(embeddings_manager, test_database):
     """Test that embed_from_database stores the embedding model in the database."""
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
 
     # Set env var for test_database fixture
     set_test_db(test_database)
@@ -926,7 +926,7 @@ def test_search_papers_semantic_with_year_filter(embeddings_manager, tmp_path, m
     converted to integers but ChromaDB stores metadata as strings, causing
     filters to return 0 results.
     """
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
     from abstracts_explorer.plugin import LightweightPaper
 
     # Create a database with papers from different years
@@ -1007,7 +1007,7 @@ def test_search_papers_semantic_field_filter_partial_match(embeddings_manager, t
       paper whose authors string contains "Vaswani")
     * the search does not raise an exception
     """
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
     from abstracts_explorer.plugin import LightweightPaper
 
     db_path = tmp_path / "test_field_filter.db"
@@ -1075,7 +1075,7 @@ def test_search_papers_semantic_field_filter_only(embeddings_manager, tmp_path, 
     extracting the field filter), the method should return matching papers from
     the SQL database directly without generating an embedding or querying ChromaDB.
     """
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
     from abstracts_explorer.plugin import LightweightPaper
 
     db_path = tmp_path / "test_field_only.db"
@@ -1151,7 +1151,7 @@ def test_search_papers_semantic_field_filter_only(embeddings_manager, tmp_path, 
 
 def test_search_papers_semantic_field_filter_only_with_filters(embeddings_manager, tmp_path, mock_lm_studio):
     """Test field-filter-only queries respect additional session/year/conference filters."""
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
     from abstracts_explorer.plugin import LightweightPaper
 
     db_path = tmp_path / "test_field_only_filters.db"
@@ -1226,7 +1226,7 @@ def test_search_papers_semantic_implicit_author_match(embeddings_manager, tmp_pa
     When the query text matches an author name in the database (even without using
     the ``author:"Name"`` syntax), those papers should appear first in the results.
     """
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
     from abstracts_explorer.plugin import LightweightPaper
 
     db_path = tmp_path / "test_implicit_author.db"
@@ -1282,7 +1282,7 @@ def test_search_papers_semantic_implicit_author_match(embeddings_manager, tmp_pa
 
 def test_search_papers_semantic_implicit_author_match_no_duplicate(embeddings_manager, tmp_path, mock_lm_studio):
     """Test that implicit author matches are not duplicated in the semantic results."""
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
     from abstracts_explorer.plugin import LightweightPaper
 
     db_path = tmp_path / "test_implicit_author_dedup.db"
@@ -1336,7 +1336,7 @@ def test_search_papers_semantic_implicit_author_match_no_duplicate(embeddings_ma
 
 def test_search_papers_semantic_no_author_match_falls_back_to_semantic(embeddings_manager, tmp_path, mock_lm_studio):
     """Test that when query doesn't match any author, semantic results are returned normally."""
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
     from abstracts_explorer.plugin import LightweightPaper
 
     db_path = tmp_path / "test_no_author_fallback.db"
@@ -1381,10 +1381,10 @@ def test_search_papers_semantic_distance_threshold(embeddings_manager, tmp_path,
     """Test that search_papers_semantic filters results by distance_threshold.
 
     Papers with distance greater than the threshold must be excluded from the
-    results, matching the behaviour of query_ids_within_distance.
+    results, matching the behaviour of find_ids_within_distance.
     """
     from unittest.mock import patch as mock_patch
-    from abstracts_explorer.database import DatabaseManager
+    from abstracts_explorer.db import DatabaseManager
     from abstracts_explorer.plugin import LightweightPaper
 
     db_path = tmp_path / "test_distance_threshold.db"
@@ -1430,7 +1430,7 @@ def test_search_papers_semantic_distance_threshold(embeddings_manager, tmp_path,
     def fake_query_ids(query, distance_threshold=1.1, ids=None, limit=None):
         return [(uid, distance) for uid, distance in mock_results if distance <= distance_threshold]
 
-    with mock_patch.object(embeddings_manager, "query_ids_within_distance", side_effect=fake_query_ids):
+    with mock_patch.object(embeddings_manager, "find_ids_within_distance", side_effect=fake_query_ids):
         with DatabaseManager() as db:
             # With default threshold (1.1): only the close paper should be returned
             results = _search_semantic(db, "query", limit=10, embeddings_manager=embeddings_manager)
@@ -1846,16 +1846,16 @@ class TestDistanceHelpers:
         }
         return manager
 
-    def test_query_ids_within_distance(self):
+    def test_find_ids_within_distance(self):
         manager = self._make_manager()
-        result = manager.query_ids_within_distance(
+        result = manager.find_ids_within_distance(
             QueryEmbedding("query", manager),
             distance_threshold=1.0,
         )
         assert result == [("paper-a", 0.1), ("paper-b", 0.2)]
         assert manager._collection.query.call_args.kwargs["include"] == ["distances"]
 
-    def test_query_ids_within_distance_overfetches_candidates(self):
+    def test_find_ids_within_distance_overfetches_candidates(self):
         """Chroma is over-fetched so threshold filtering can still fill the limit."""
         manager = self._make_manager()
         manager._collection.count.return_value = 100
@@ -1864,7 +1864,7 @@ class TestDistanceHelpers:
             "distances": [[0.1, 0.2, 0.3, 0.4, 0.5, 0.9]],
         }
 
-        result = manager.query_ids_within_distance(
+        result = manager.find_ids_within_distance(
             QueryEmbedding("query", manager),
             distance_threshold=0.6,
             limit=4,
@@ -1873,17 +1873,17 @@ class TestDistanceHelpers:
         assert result == [("paper-a", 0.1), ("paper-b", 0.2), ("paper-c", 0.3), ("paper-d", 0.4)]
         assert manager._collection.query.call_args.kwargs["n_results"] == 6
 
-    def test_query_ids_within_distance_reuses_query_embedding(self):
+    def test_find_ids_within_distance_reuses_query_embedding(self):
         manager = self._make_manager()
         query = QueryEmbedding("query", manager)
         query._vector = [0.5, 0.6]
-        manager.query_ids_within_distance(query, distance_threshold=1.0)
+        manager.find_ids_within_distance(query, distance_threshold=1.0)
         manager.generate_query_embedding.assert_not_called()
         assert manager._collection.query.call_args.kwargs["query_embeddings"] == [[0.5, 0.6]]
 
-    def test_query_ids_within_distance_with_ids(self):
+    def test_find_ids_within_distance_with_ids(self):
         manager = self._make_manager()
-        manager.query_ids_within_distance(
+        manager.find_ids_within_distance(
             QueryEmbedding("query", manager),
             distance_threshold=1.0,
             ids=["paper-a", "paper-b"],
@@ -1900,7 +1900,7 @@ class TestDistanceHelpers:
         ids = [f"paper-{index}" for index in range(MAX_QUERY_RESULTS + 1)]
         manager._collection.query.side_effect = self._fake_batch_query
 
-        result = manager.query_ids_within_distance(
+        result = manager.find_ids_within_distance(
             QueryEmbedding("query", manager),
             distance_threshold=1.0,
             ids=ids,
@@ -1915,7 +1915,7 @@ class TestDistanceHelpers:
         ids = [f"paper-{index}" for index in range(6000)]
         manager._collection.query.side_effect = self._fake_batch_query
 
-        result = manager.query_ids_within_distance(
+        result = manager.find_ids_within_distance(
             QueryEmbedding("query", manager),
             distance_threshold=1.0,
             ids=ids,
@@ -1926,17 +1926,17 @@ class TestDistanceHelpers:
 
     def test_empty_ids_returns_empty(self):
         manager = self._make_manager()
-        assert manager.query_ids_within_distance(QueryEmbedding("query", manager), ids=[]) == []
+        assert manager.find_ids_within_distance(QueryEmbedding("query", manager), ids=[]) == []
 
     def test_query_ids_reject_empty_query(self):
         manager = self._make_manager()
         with pytest.raises(EmbeddingsError, match="Query cannot be empty"):
-            manager.query_ids_within_distance(QueryEmbedding("  ", manager), distance_threshold=1.0)
+            manager.find_ids_within_distance(QueryEmbedding("  ", manager), distance_threshold=1.0)
 
     def test_query_ids_returns_empty_when_no_results(self):
         manager = self._make_manager()
         manager._collection.query.return_value = {"ids": [[]], "distances": [[]]}
-        assert manager.query_ids_within_distance(QueryEmbedding("query", manager)) == []
+        assert manager.find_ids_within_distance(QueryEmbedding("query", manager)) == []
 
 
 class TestRepresentativeEmbeddingFetch:

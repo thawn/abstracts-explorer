@@ -9,7 +9,8 @@ import hashlib
 import re
 from typing import Optional
 
-HASH_PREFIX = "sha256:"
+from abstracts_explorer.utils.constants import HASH_PREFIX
+
 _HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 

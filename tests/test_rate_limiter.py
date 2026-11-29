@@ -149,6 +149,42 @@ class TestTokenBucketBlocking:
         assert fake_time.sleeps == []
 
 
+class TestTokenBucketGrantHook:
+    def test_records_grant_times_under_lock(self, fake_time):
+        class RecordingLimiter(TokenBucketRateLimiter):
+            def __init__(self):
+                super().__init__(requests_per_minute=60, burst=1)
+                self.grants: list[float] = []
+
+            def _record_token_grant(self, now: float) -> None:
+                self.grants.append(now)
+
+        limiter = RecordingLimiter()
+        limiter.acquire(tokens=1.0)
+        limiter.acquire(tokens=1.0)
+
+        assert limiter.grants == [pytest.approx(1000.0), pytest.approx(1001.0)]
+
+    def test_async_acquire_records_grant_time(self, fake_time):
+        class RecordingLimiter(TokenBucketRateLimiter):
+            def __init__(self):
+                super().__init__(requests_per_minute=60, burst=1)
+                self.grants: list[float] = []
+
+            def _record_token_grant(self, now: float) -> None:
+                self.grants.append(now)
+
+        limiter = RecordingLimiter()
+
+        async def acquire():
+            await limiter.async_acquire(tokens=1.0)
+            await limiter.async_acquire(tokens=1.0)
+
+        asyncio.run(acquire())
+
+        assert limiter.grants == [pytest.approx(1000.0), pytest.approx(1001.0)]
+
+
 class TestTokenBucketReset:
     def test_reset_restores_capacity(self):
         limiter = TokenBucketRateLimiter(requests_per_minute=60)
@@ -387,7 +423,10 @@ class TestRateLimitedTransport:
         set_global_rate_limiter(limiter)
         before = limiter._tokens
 
-        transport = RateLimitedTransport(httpx2.AsyncHTTPTransport(), requests_per_minute=60)
+        async def handler(request):
+            return httpx2.Response(200, json={"ok": True})
+
+        transport = RateLimitedTransport(httpx2.MockTransport(handler), requests_per_minute=60)
 
         async def send():
             request = httpx2.Request("GET", "http://example.com")

@@ -10,11 +10,11 @@ from contextlib import closing
 
 
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager, EmbeddingsError
 from abstracts_explorer.evaluation import (
     EvaluationError,
-    Evaluator,
+    EvaluationManager,
     format_eval_summary,
     format_eval_result_detail,
 )
@@ -79,7 +79,7 @@ def eval_generate_command(args: argparse.Namespace) -> int:
                     return 1
                 print(f"\n📊 Found {total_papers:,} papers in database")
 
-                evaluator = Evaluator(embeddings_manager=em, db=db, model=args.model)
+                evaluator = EvaluationManager(embeddings_manager=em, db=db, model=args.model)
 
                 print("\n🤖 Generating Q/A pairs...")
                 pairs = evaluator.generate_qa_pairs(
@@ -302,7 +302,7 @@ def eval_run_command(args: argparse.Namespace) -> int:
                 actual_count = min(pair_count, args.limit) if args.limit else pair_count
                 print(f"\n📊 Evaluating {actual_count} Q/A pair(s)...")
 
-                evaluator = Evaluator(embeddings_manager=em, db=db, model=args.model)
+                evaluator = EvaluationManager(embeddings_manager=em, db=db, model=args.model)
                 run_id = evaluator.run_evaluation(
                     verified_only=not args.include_unverified,
                     limit=args.limit,

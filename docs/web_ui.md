@@ -79,16 +79,21 @@ Chat histories are kept in server memory, are not persisted, and expire after
 tools when you ask certain questions — you do not need to do anything special:
 
 | Tool | What it does | Example prompt |
-|------|-------------|----------------|
+| ------ | ------------- | ---------------- |
 | `analyze_topic_relevance` | Scores how prominent a topic is across conferences | *"How important is uncertainty quantification?"* |
 | `get_topic_evolution` | Tracks year-over-year changes in a topic | *"How has research on diffusion models evolved?"* |
 | `search_papers` | Finds the most relevant papers for a topic | *"Show me top papers on RLHF at NeurIPS"* |
 | `get_paper_details` | Returns full metadata for a specific paper | *"Who are the authors of 'PICProp'?"* |
 | `get_conference_topics` | Lists the main research clusters at a conference | *"What are the main topics at ICLR 2025?"* |
 | `get_cluster_visualization` | Describes the 2-D cluster layout | *"Describe the cluster layout for NeurIPS 2024"* |
+| `summarize_interesting_papers` | Summarizes the papers you starred | *"Summarize my interesting papers."* |
+| `recommend_related_papers` | Suggests related papers from your starred papers | *"Recommend papers based on my interesting papers."* |
+| `suggest_authors_to_meet` | Suggests authors to meet from your starred papers | *"Who should I meet at this conference?"* |
 | `suggest_search_terms_from_orcid` | Suggests search terms from a public ORCID record | *"Find papers that are interesting to me based on my ORCID record 0000-0002-2315-9247."* |
 
-See [Chat Example](chat_example.md) for a full worked example conversation.
+See [Chat Example](chat_example.md) for a full worked example conversation and
+the [MCP Server guide](mcp_server.md) for the canonical tool list and
+parameters.
 
 ## Interesting Papers
 
@@ -111,6 +116,41 @@ A personal reading list of papers you have starred.
   another device or browser.
 - **Donate Data** — optionally share your anonymized ratings to help improve
   the service.
+
+**Local storage and JSON format:**
+
+Ratings are stored in the browser under the `localStorage` key
+`paperPriorities`. The value is an object keyed by paper UID:
+
+```json
+{
+  "paper-uid": {
+    "priority": 5,
+    "searchTerm": "transformers"
+  }
+}
+```
+
+`priority` is an integer from 1 to 5 and `searchTerm` is always a string
+(`"Unknown"` when no search term was active). Removing a rating deletes its
+entry.
+
+The **Save JSON** file wraps that mapping in a versioned envelope:
+
+```json
+{
+  "version": "1.0",
+  "exportDate": "2026-01-01T12:00:00.000Z",
+  "sortOrder": "search-rating-poster",
+  "paperPriorities": {
+    "paper-uid": { "priority": 5, "searchTerm": "transformers" }
+  },
+  "paperCount": 1
+}
+```
+
+API requests use the snake_case field name `paper_priorities`; the
+`paperPriorities` spelling is only used for browser storage and the JSON file.
 
 ## Conference Statistics
 
@@ -181,7 +221,7 @@ abstracts-explorer serve web [OPTIONS]
 ```
 
 | Option | Description |
-|--------|-------------|
+| -------- | ------------- |
 | `--host TEXT` | Bind address (default: `127.0.0.1`) |
 | `--port INTEGER` | Port number (default: `5001`) |
 | `--dev` | Use Flask development server instead of Waitress |
@@ -198,7 +238,7 @@ These web UI features require database writes and are hidden when the server
 runs in read-only mode:
 
 | Feature | Behavior in read-only mode |
-|---------|----------------------------|
+| --------- | ---------------------------- |
 | **Donate Data** (Interesting Papers) | Button is not shown. |
 | **Donation prompt before ZIP export** | Prompt is skipped; export works normally. |
 | **Chat feedback (thumbs up/down)** | Feedback buttons are not shown on assistant messages. |

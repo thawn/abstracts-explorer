@@ -6,14 +6,13 @@ import logging
 from typing import Any, Optional
 
 from abstracts_explorer.db.errors import normalize_model_name
-from abstracts_explorer.embeddings.batching import IO_BATCH_SIZE, iter_batches
+from abstracts_explorer.embeddings.batching import iter_batches
+from abstracts_explorer.embeddings.constants import ARTIFACT_FORMAT_VERSION, IO_BATCH_SIZE
 from abstracts_explorer.embeddings.errors import EmbeddingsError, translate_errors
 from abstracts_explorer.embeddings.hashing import is_content_hash
 from abstracts_explorer.utils.read_only import require_writable
 
 logger = logging.getLogger(__name__)
-
-ARTIFACT_FORMAT_VERSION = 1
 
 
 class ArtifactsMixin:

@@ -81,7 +81,7 @@ def analyze_topic_relevance(
         collection_name = collection_name or config.collection_name
 
         with resources._get_mcp_resources(collection_name) as (em, db):
-            assert em is not None
+            em = resources._require_embeddings(em)
 
             # Find papers within distance
             logger.info(f"Analyzing relevance for topic: {topic}")
@@ -94,7 +94,7 @@ def analyze_topic_relevance(
             candidate_ids = db.resolve_paper_uids(conferences=conferences, years=years)
             if candidate_ids:
                 query = QueryEmbedding(topic, em)
-                matches = em.query_ids_within_distance(
+                matches = em.find_ids_within_distance(
                     query=query,
                     distance_threshold=distance_threshold,
                     ids=candidate_ids,
@@ -165,4 +165,4 @@ def analyze_topic_relevance(
         raise
     except Exception as e:
         logger.exception("Failed to analyze topic relevance: %s", e)
-        raise ToolError("Topic relevance analysis failed; check server logs for details.") from e
+        raise ToolError.from_exception(e, "Topic relevance analysis failed") from e

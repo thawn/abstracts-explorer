@@ -74,6 +74,19 @@ class PluginRegistry:
 
 _registry = PluginRegistry()
 
+_builtin_plugins_loaded = False
+
+
+def _ensure_builtin_plugins_loaded() -> None:
+    """Import built-in plugins once so they can register themselves."""
+    global _builtin_plugins_loaded
+    if _builtin_plugins_loaded:
+        return
+    _builtin_plugins_loaded = True
+    from abstracts_explorer import plugins as _plugins
+
+    _plugins.load_plugins()
+
 
 def register_plugin(plugin: DownloaderPlugin) -> None:
     """
@@ -101,6 +114,7 @@ def get_plugin(plugin_name: str) -> Optional[DownloaderPlugin]:
     DownloaderPlugin or None
         Plugin instance or None if not found
     """
+    _ensure_builtin_plugins_loaded()
     return _registry.get(plugin_name)
 
 
@@ -113,6 +127,7 @@ def list_plugins() -> List[Dict[str, Any]]:
     list
         List of plugin metadata dictionaries
     """
+    _ensure_builtin_plugins_loaded()
     return _registry.list_plugins()
 
 
@@ -125,6 +140,7 @@ def list_plugin_names() -> List[str]:
     list
         List of plugin names
     """
+    _ensure_builtin_plugins_loaded()
     return _registry.list_plugin_names()
 
 
@@ -137,6 +153,7 @@ def get_all_plugins() -> List[DownloaderPlugin]:
     list of DownloaderPlugin
         List of all registered plugin instances
     """
+    _ensure_builtin_plugins_loaded()
     plugins = []
     for name in _registry.list_plugin_names():
         plugin = _registry.get(name)

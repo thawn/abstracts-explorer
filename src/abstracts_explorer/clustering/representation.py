@@ -10,7 +10,8 @@ from bertopic.representation import BaseRepresentation
 from tqdm import tqdm
 
 from abstracts_explorer.clustering.labels import combine_label_description, parse_llm_label_response
-from abstracts_explorer.clustering.llm import DEFAULT_LABEL_MAX_TOKENS, _status_code, generate_llm_label
+from abstracts_explorer.clustering.constants import DEFAULT_LABEL_MAX_TOKENS
+from abstracts_explorer.clustering.llm import _status_code, generate_llm_label
 from abstracts_explorer.config import get_config
 
 logger = logging.getLogger(__name__)

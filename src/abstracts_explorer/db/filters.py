@@ -4,6 +4,7 @@ Where-filter DSL and field-filter parsing.
 
 import logging
 import re
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import String, cast, or_, and_
@@ -17,6 +18,51 @@ from abstracts_explorer.db_models import (
 
 from abstracts_explorer.db.errors import DatabaseError
 from abstracts_explorer.db.session import SessionMixin
+
+
+@dataclass
+class PaperFilters:
+    """
+    Structured filters shared by search and retrieval methods.
+
+    Parameters
+    ----------
+    conferences : list of str, optional
+        Restrict results to these conferences.
+    years : list of int, optional
+        Restrict results to these years.
+    sessions : list of str, optional
+        Restrict results to these sessions.
+    locations : list of str, optional
+        Restrict results to these presentation locations.
+    where_filters : dict, optional
+        Additional SQL-style filters.
+    field_filters : dict of str to str, optional
+        Case-insensitive SQL substring filters applied per field.
+    """
+
+    conferences: Optional[List[str]] = None
+    years: Optional[List[int]] = None
+    sessions: Optional[List[str]] = None
+    locations: Optional[List[str]] = None
+    where_filters: Optional[Dict[str, Any]] = None
+    field_filters: Optional[Dict[str, str]] = None
+
+    def as_kwargs(self) -> Dict[str, Any]:
+        """Return the filters as a keyword-argument dictionary."""
+        return {
+            "conferences": self.conferences,
+            "years": self.years,
+            "sessions": self.sessions,
+            "locations": self.locations,
+            "where_filters": self.where_filters,
+            "field_filters": self.field_filters,
+        }
+
+    def is_empty(self) -> bool:
+        """Return whether no filter is set."""
+        return not any(self.as_kwargs().values())
+
 
 logger = logging.getLogger(__name__)
 

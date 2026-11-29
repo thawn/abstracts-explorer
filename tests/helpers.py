@@ -7,12 +7,14 @@ to reduce code duplication and ensure consistency.
 
 import copy
 import functools
+import ipaddress
 import json
 import socket
 import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import pytest
 
@@ -22,7 +24,7 @@ from sqlalchemy import text
 
 from abstracts_explorer.config import get_config
 from abstracts_explorer.embeddings import EmbeddingsManager
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.utils.http_utils import is_llm_connection_error, is_llm_timeout
 
 from tests.conftest import get_env_test_path
@@ -496,6 +498,29 @@ def check_lm_studio_available():
         return False
 
 
+def is_loopback_url(url: str) -> bool:
+    """
+    Return whether *url* points at a loopback host.
+
+    Parameters
+    ----------
+    url : str
+        URL to inspect.
+
+    Returns
+    -------
+    bool
+        ``True`` for ``localhost``, IPv4 loopback addresses, and ``::1``.
+    """
+    host = (urlparse(url).hostname or "").rstrip(".")
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def find_free_port():
     """
     Find a free port to use for testing.
@@ -558,6 +583,7 @@ def requires_lm_studio(func):
     """
     func = pytest.mark.slow(func)
     func = pytest.mark.requires_lm_studio(func)
+    func = pytest.mark.xdist_group("llm")(func)
     return func
 
 
@@ -667,3 +693,155 @@ def skip_on_backend_unavailable(func):
             pytest.skip(f"LLM backend unavailable during test: {exc}")
 
     return wrapper
+
+
+def _response_json(response: Any) -> Any:
+    """Return JSON from either a Flask or requests response object."""
+    if hasattr(response, "get_json"):
+        return response.get_json()
+    return response.json()
+
+
+def api_error_codes() -> set[str]:
+    """
+    Return the stable web API error codes.
+
+    Returns
+    -------
+    set of str
+        Values of the ``ERROR_*`` constants in ``web_ui.constants``.
+    """
+    from abstracts_explorer.web_ui import constants
+
+    return {value for name, value in vars(constants).items() if name.startswith("ERROR_") and isinstance(value, str)}
+
+
+def assert_error_envelope(response: Any) -> dict:
+    """
+    Assert that *response* follows the standard web API error envelope.
+
+    Parameters
+    ----------
+    response : Any
+        Flask test client response or ``requests.Response``.
+
+    Returns
+    -------
+    dict
+        The parsed error payload.
+    """
+    data = _response_json(response)
+    assert response.status_code >= 400, f"Error payload returned with status {response.status_code}: {data!r}"
+    assert isinstance(data, dict), f"Error payload must be an object, got {type(data).__name__}: {data!r}"
+    assert isinstance(data.get("error"), str) and data["error"], f"Missing string error: {data!r}"
+    assert data.get("code") in api_error_codes(), f"Missing or unknown error code: {data!r}"
+    return data
+
+
+def seed_clustering_cache(
+    database: DatabaseManager,
+    embeddings_manager: EmbeddingsManager,
+    collection_name: str,
+    conference_years: Iterator[tuple[str | None, int | None]] | None = None,
+) -> None:
+    """
+    Seed realistic BERTopic-style clustering cache entries for tests.
+
+    Parameters
+    ----------
+    database : DatabaseManager
+        Connected database manager.
+    embeddings_manager : EmbeddingsManager
+        Embeddings manager whose collection is used for point metadata.
+    collection_name : str
+        ChromaDB collection name the cache entries belong to.
+    conference_years : iterator of tuple, optional
+        Conference/year scopes to cache. Defaults to all-years and
+        ``("NeurIPS", 2025)``.
+    """
+    import numpy as np
+    import pandas as pd
+
+    from abstracts_explorer.clustering import (
+        DEFAULT_CLUSTERING_METHOD,
+        DEFAULT_CLUSTERING_PARAMS,
+        DEFAULT_REDUCTION_METHOD,
+        ClusteringManager,
+    )
+    from abstracts_explorer.clustering.results import build_clustering_results
+    from abstracts_explorer.config import get_config
+
+    config = get_config()
+    database.create_tables()
+
+    manager = ClusteringManager(embeddings_manager, database)
+    manager.load_embeddings()
+
+    paper_ids = list(manager.paper_ids or [])
+    metadatas = list(manager.metadatas or [])
+    topics = list(range(len(paper_ids)))
+    reduced = np.array([[float(i), float(i % 3)] for i in range(len(paper_ids))])
+    labels = {index: f"Topic {index}" for index in topics}
+    keywords = {index: [f"keyword{index}"] for index in topics}
+
+    flat_topics = [int(topic) for topic in topics if int(topic) >= 0]
+    hierarchy_rows: list[dict] = []
+    parent_labels: dict[int, str] = {}
+    if flat_topics:
+        cumulative = [flat_topics[0]]
+        next_parent_id = max(flat_topics) + 1
+        if len(flat_topics) == 1:
+            hierarchy_rows.append(
+                {
+                    "Parent_ID": next_parent_id,
+                    "Parent_Name": "All Topics",
+                    "Topics": list(cumulative),
+                    "Child_Left_ID": flat_topics[0],
+                    "Child_Right_ID": -1,
+                    "Distance": 0.1,
+                }
+            )
+            parent_labels[next_parent_id] = "All Topics"
+        else:
+            for index, topic_id in enumerate(flat_topics[1:], start=1):
+                child_left_id = cumulative[0] if index == 1 else next_parent_id - 1
+                cumulative.append(topic_id)
+                node_id = next_parent_id
+                hierarchy_rows.append(
+                    {
+                        "Parent_ID": node_id,
+                        "Parent_Name": f"Topic Group {node_id}",
+                        "Topics": list(cumulative),
+                        "Child_Left_ID": child_left_id,
+                        "Child_Right_ID": topic_id,
+                        "Distance": 0.1 * index,
+                    }
+                )
+                parent_labels[node_id] = f"Topic Group {node_id}"
+                next_parent_id += 1
+
+    results = build_clustering_results(
+        paper_ids=paper_ids,
+        reduced_embeddings=reduced,
+        metadatas=metadatas,
+        topics=topics,
+        flat_labels=labels,
+        flat_keywords=keywords,
+        hierarchical_topics=pd.DataFrame(hierarchy_rows),
+        parent_labels=parent_labels,
+    )
+
+    scopes = conference_years or ((None, None), ("NeurIPS", 2025))
+    for conference, year in scopes:
+        database.save_clustering_cache(
+            embedding_model=config.embedding_model,
+            reduction_method=DEFAULT_REDUCTION_METHOD,
+            n_components=2,
+            clustering_method=DEFAULT_CLUSTERING_METHOD,
+            results=results,
+            n_clusters=None,
+            clustering_params=dict(DEFAULT_CLUSTERING_PARAMS),
+            conference=conference,
+            year=year,
+            collection_name=collection_name,
+        )

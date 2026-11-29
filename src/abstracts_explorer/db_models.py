@@ -11,6 +11,7 @@ from sqlalchemy import (
     Float,
     Index,
     Integer,
+    MetaData,
     String,
     Text,
     DateTime,
@@ -20,11 +21,19 @@ from sqlalchemy.orm import DeclarativeBase
 
 from abstracts_explorer.utils.time_utils import utcnow
 
+NAMING_CONVENTION = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
 
 class Base(DeclarativeBase):
     """Base class for all database models."""
 
-    pass
+    metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
 
 def timestamp_column(*, onupdate: bool = False) -> Column:
@@ -408,3 +417,16 @@ class EvalResult(Base):
             f"<EvalResult(id={self.id}, run='{self.run_id}', "
             f"qa_pair={self.qa_pair_id}, score={self.answer_score})>"
         )
+
+
+__all__ = [
+    "Base",
+    "timestamp_column",
+    "Paper",
+    "EmbeddingsMetadata",
+    "ClusteringCache",
+    "ValidationData",
+    "ChatDonation",
+    "EvalQAPair",
+    "EvalResult",
+]

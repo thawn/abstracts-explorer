@@ -430,3 +430,77 @@ describe('State Management Module', () => {
         });
     });
 });
+
+
+describe('Interesting-papers storage format contract', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        localStorage.clear();
+        State.resetState();
+        State.loadPriorities();
+    });
+
+    afterEach(() => {
+        localStorage.clear();
+        State.resetState();
+    });
+
+    it('stores exactly the paperPriorities key with canonical entries', () => {
+        State.setCurrentSearchTerm('transformers');
+        State.setPaperPriority('paper-1', 5);
+
+        const raw = localStorage.getItem('paperPriorities');
+        expect(raw).not.toBeNull();
+        const parsed = JSON.parse(raw);
+
+        expect(Object.keys(parsed)).toEqual(['paper-1']);
+        expect(Object.keys(parsed['paper-1']).sort()).toEqual(['priority', 'searchTerm']);
+        expect(parsed['paper-1']).toEqual({
+            priority: 5,
+            searchTerm: 'transformers'
+        });
+        expect(Number.isInteger(parsed['paper-1'].priority)).toBe(true);
+    });
+
+    it('defaults the search term to Unknown when no term is active', () => {
+        State.setPaperPriority('paper-1', 3);
+
+        const parsed = JSON.parse(localStorage.getItem('paperPriorities'));
+        expect(parsed['paper-1']).toEqual({
+            priority: 3,
+            searchTerm: 'Unknown'
+        });
+    });
+
+    it('preserves the existing search term when re-rating', () => {
+        State.setCurrentSearchTerm('first search');
+        State.setPaperPriority('paper-1', 3);
+        State.setCurrentSearchTerm('second search');
+        State.setPaperPriority('paper-1', 5);
+
+        const parsed = JSON.parse(localStorage.getItem('paperPriorities'));
+        expect(parsed['paper-1'].searchTerm).toBe('first search');
+    });
+
+    it('removes the entry when clicking the same star or setting zero', () => {
+        State.setCurrentSearchTerm('test');
+        State.setPaperPriority('paper-1', 4);
+        State.setPaperPriority('paper-1', 4);
+
+        expect(JSON.parse(localStorage.getItem('paperPriorities'))['paper-1']).toBeUndefined();
+
+        State.setPaperPriority('paper-2', 3);
+        State.setPaperPriority('paper-2', 0);
+
+        expect(JSON.parse(localStorage.getItem('paperPriorities'))['paper-2']).toBeUndefined();
+    });
+
+    it('does not crash or corrupt state on malformed JSON', () => {
+        State.setCurrentSearchTerm('valid');
+        State.setPaperPriority('paper-1', 5);
+        localStorage.setItem('paperPriorities', 'invalid json {{{');
+
+        expect(() => State.loadPriorities()).not.toThrow();
+        expect(State.getPaperIdsWithPriorities()).toEqual([]);
+    });
+});

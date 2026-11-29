@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager, hash_text, is_content_hash
 
 _BATCH_SIZE = 1000

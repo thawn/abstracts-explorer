@@ -84,7 +84,7 @@ class TestICMLLegacyDownload:
     def test_download_legacy_parses_citeproc_yaml(self, mock_get):
         mock_get.return_value = make_text_response(CITEPROC_YAML)
 
-        papers = ICMLDownloaderPlugin().download(year=2019)
+        papers = ICMLDownloaderPlugin().download(year=2019, request_delay=0)
 
         assert len(papers) == 2
         by_title = {paper.title: paper for paper in papers}
@@ -115,7 +115,7 @@ class TestICMLLegacyDownload:
   id: 'smith19a'
 """)
 
-        papers = ICMLDownloaderPlugin().download(year=2019)
+        papers = ICMLDownloaderPlugin().download(year=2019, request_delay=0)
 
         assert len(papers) == 1
         paper = papers[0]
@@ -136,7 +136,7 @@ class TestICMLLegacyDownload:
   url: 'https://proceedings.mlr.press/v97/jones19a.html'
 """)
 
-        papers = ICMLDownloaderPlugin().download(year=2019)
+        papers = ICMLDownloaderPlugin().download(year=2019, request_delay=0)
 
         assert [paper.title for paper in papers] == ["Paper One"]
 
@@ -145,14 +145,14 @@ class TestICMLLegacyDownload:
         mock_get.return_value = make_text_response("foo: [unclosed")
 
         with pytest.raises(RuntimeError, match="Invalid PMLR citation YAML"):
-            ICMLDownloaderPlugin().download(year=2019)
+            ICMLDownloaderPlugin().download(year=2019, request_delay=0)
 
     @patch("requests.Session.get")
     def test_download_legacy_empty_yaml_raises(self, mock_get):
         mock_get.return_value = make_text_response("[]")
 
         with pytest.raises(RuntimeError, match="No PMLR citation records"):
-            ICMLDownloaderPlugin().download(year=2019)
+            ICMLDownloaderPlugin().download(year=2019, request_delay=0)
 
     @patch("requests.Session.get")
     def test_download_modern_year_still_uses_json(self, mock_get):
@@ -171,7 +171,7 @@ class TestICMLLegacyDownload:
             }
         )
 
-        papers = ICMLDownloaderPlugin().download(year=2025)
+        papers = ICMLDownloaderPlugin().download(year=2025, request_delay=0)
 
         assert len(papers) == 1
         assert papers[0].title == "Modern Paper"

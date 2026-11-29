@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, TypedDict
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence
 
+from abstracts_explorer.db.constants import RESULT_OVERFETCH
 from abstracts_explorer.db.errors import DatabaseError
-from abstracts_explorer.db.filters import _filter_has_key
+from abstracts_explorer.db.filters import PaperFilters, _filter_has_key
 from abstracts_explorer.db.papers import PapersMixin
 
 if TYPE_CHECKING:
@@ -17,20 +19,126 @@ if TYPE_CHECKING:
 
 PaperMatch = tuple[str, float]
 
-# Extra semantic matches hydrated per result limit so grouping duplicate
-# presentations can still fill the requested number of papers.
-RESULT_OVERFETCH = 1.5
+
+@dataclass
+class KeywordSearchOptions:
+    """Options for :meth:`DatabaseManager.keyword_search`."""
+
+    filters: PaperFilters = field(default_factory=PaperFilters)
+    limit: int = 100
 
 
-class _SearchFilterKwargs(TypedDict, total=False):
-    """Shared keyword arguments for structured search filters."""
+@dataclass
+class DistanceSearchOptions:
+    """Options for :meth:`DatabaseManager.find_paper_ids_within_distance`."""
 
-    conferences: Optional[List[str]]
-    years: Optional[List[int]]
-    sessions: Optional[List[str]]
-    locations: Optional[List[str]]
-    where_filters: Optional[Dict[str, Any]]
-    field_filters: Optional[Dict[str, str]]
+    filters: PaperFilters = field(default_factory=PaperFilters)
+    distance_threshold: float = 1.1
+    limit: Optional[int] = None
+
+
+@dataclass
+class SearchOptions:
+    """Options for :meth:`DatabaseManager.search`."""
+
+    filters: PaperFilters = field(default_factory=PaperFilters)
+    limit: int = 10
+    use_embeddings: bool = False
+    distance_threshold: float = 1.1
+    embeddings_manager: Optional[Any] = None
+
+
+_FILTER_FIELDS = (
+    "conferences",
+    "years",
+    "sessions",
+    "locations",
+    "where_filters",
+    "field_filters",
+)
+
+
+def _merge_filters(filters: Optional[PaperFilters], values: Dict[str, Any]) -> PaperFilters:
+    """Merge legacy filter keyword arguments into a :class:`PaperFilters`."""
+    base = filters or PaperFilters()
+    merged = {name: getattr(base, name) for name in _FILTER_FIELDS}
+    for name in _FILTER_FIELDS:
+        if values.get(name) is not None:
+            merged[name] = values[name]
+    return PaperFilters(**merged)
+
+
+def _coerce_keyword_options(
+    options: Optional[KeywordSearchOptions | PaperFilters],
+    values: Dict[str, Any],
+) -> KeywordSearchOptions:
+    if isinstance(options, PaperFilters):
+        base = KeywordSearchOptions(filters=options)
+    elif isinstance(options, KeywordSearchOptions):
+        base = options
+    elif options is None:
+        base = KeywordSearchOptions()
+    else:
+        raise TypeError("options must be a KeywordSearchOptions or PaperFilters instance")
+    limit = values.pop("limit", base.limit)
+    unknown = set(values) - set(_FILTER_FIELDS)
+    if unknown:
+        raise TypeError(f"Unexpected keyword arguments: {', '.join(sorted(unknown))}")
+    return replace(base, filters=_merge_filters(base.filters, values), limit=limit)
+
+
+def _coerce_distance_options(
+    options: Optional[DistanceSearchOptions | PaperFilters],
+    values: Dict[str, Any],
+) -> DistanceSearchOptions:
+    if isinstance(options, PaperFilters):
+        base = DistanceSearchOptions(filters=options)
+    elif isinstance(options, DistanceSearchOptions):
+        base = options
+    elif options is None:
+        base = DistanceSearchOptions()
+    else:
+        raise TypeError("options must be a DistanceSearchOptions or PaperFilters instance")
+    limit = values.pop("limit", base.limit)
+    distance_threshold = values.pop("distance_threshold", base.distance_threshold)
+    unknown = set(values) - set(_FILTER_FIELDS)
+    if unknown:
+        raise TypeError(f"Unexpected keyword arguments: {', '.join(sorted(unknown))}")
+    return replace(
+        base,
+        filters=_merge_filters(base.filters, values),
+        limit=limit,
+        distance_threshold=distance_threshold,
+    )
+
+
+def _coerce_search_options(
+    options: Optional[SearchOptions | PaperFilters],
+    values: Dict[str, Any],
+) -> SearchOptions:
+    if isinstance(options, PaperFilters):
+        base = SearchOptions(filters=options)
+    elif isinstance(options, SearchOptions):
+        base = options
+    elif options is None:
+        base = SearchOptions()
+    else:
+        raise TypeError("options must be a SearchOptions or PaperFilters instance")
+    limit = values.pop("limit", base.limit)
+    use_embeddings = values.pop("use_embeddings", base.use_embeddings)
+    distance_threshold = values.pop("distance_threshold", base.distance_threshold)
+    embeddings_manager = values.pop("embeddings_manager", base.embeddings_manager)
+    unknown = set(values) - set(_FILTER_FIELDS)
+    if unknown:
+        raise TypeError(f"Unexpected keyword arguments: {', '.join(sorted(unknown))}")
+    return replace(
+        base,
+        filters=_merge_filters(base.filters, values),
+        limit=limit,
+        use_embeddings=use_embeddings,
+        distance_threshold=distance_threshold,
+        embeddings_manager=embeddings_manager,
+    )
 
 
 logger = logging.getLogger(__name__)
@@ -64,43 +172,23 @@ class SearchMixin(PapersMixin):
     def keyword_search(
         self,
         keyword: Optional[str] = None,
-        limit: int = 100,
-        *,
-        conferences: Optional[List[str]] = None,
-        years: Optional[List[int]] = None,
-        sessions: Optional[List[str]] = None,
-        locations: Optional[List[str]] = None,
-        where_filters: Optional[Dict[str, Any]] = None,
-        field_filters: Optional[Dict[str, str]] = None,
+        options: Optional[KeywordSearchOptions | PaperFilters] = None,
+        **filter_kwargs: Any,
     ) -> List[Dict[str, Any]]:
         """
         Search papers in the SQL database.
 
         This method handles database search requests with keyword,
         field-specific, session, year and conference filters.  It delegates
-        the actual query to :meth:`get_paper`.
+        the actual query to :meth:`find_papers`.
 
         Parameters
         ----------
         keyword : str, optional
             Keyword to search in title, abstract, or keywords fields.
-        limit : int, default=100
-            Maximum number of results to return.
-        conferences : list[str], optional
-            List of conferences to filter by (matches ANY).
-        years : list[int], optional
-            List of years to filter by (matches ANY).
-        sessions : list[str], optional
-            List of sessions to filter by (matches ANY).
-        locations : list[str], optional
-            List of presentation locations to filter by (matches ANY).
-        where_filters : dict, optional
-            Additional SQL-style filters.  Structured conference/year/session
-            filters already present here are not duplicated.
-        field_filters : dict of str to str, optional
-            Mapping of Paper column names to search values.  Each entry adds
-            a case-insensitive substring condition on the corresponding column
-            (e.g. ``{"authors": "Smith", "award": "Best Paper"}``).
+        options : KeywordSearchOptions or PaperFilters, optional
+            Typed search options.  Legacy filter keyword arguments are also
+            accepted for convenience.
 
         Returns
         -------
@@ -112,8 +200,11 @@ class SearchMixin(PapersMixin):
         DatabaseError
             If search fails.
         """
+        opts = _coerce_keyword_options(options, dict(filter_kwargs))
+        filters = opts.filters
+        limit = opts.limit
         try:
-            normalized_where = self._normalize_where_filters(where_filters)
+            normalized_where = self._normalize_where_filters(filters.where_filters)
             filter_terms: List[Dict[str, Any]] = []
 
             if normalized_where:
@@ -130,16 +221,16 @@ class SearchMixin(PapersMixin):
                     }
                 )
 
-            if conferences and not _filter_has_key(normalized_where, "conference"):
-                filter_terms.append({"conference": {"$in": conferences}})
-            if years and not _filter_has_key(normalized_where, "year"):
-                filter_terms.append({"year": {"$in": years}})
-            if sessions and not _filter_has_key(normalized_where, "session"):
-                filter_terms.append({"session": {"$in": sessions}})
-            if locations and not _filter_has_key(normalized_where, "location"):
-                filter_terms.append({"location": {"$in": locations}})
-            if field_filters:
-                for field_name, value in field_filters.items():
+            if filters.conferences and not _filter_has_key(normalized_where, "conference"):
+                filter_terms.append({"conference": {"$in": filters.conferences}})
+            if filters.years and not _filter_has_key(normalized_where, "year"):
+                filter_terms.append({"year": {"$in": filters.years}})
+            if filters.sessions and not _filter_has_key(normalized_where, "session"):
+                filter_terms.append({"session": {"$in": filters.sessions}})
+            if filters.locations and not _filter_has_key(normalized_where, "location"):
+                filter_terms.append({"location": {"$in": filters.locations}})
+            if filters.field_filters:
+                for field_name, value in filters.field_filters.items():
                     filter_terms.append({field_name: {"$contains": value}})
 
             if not filter_terms:
@@ -149,7 +240,7 @@ class SearchMixin(PapersMixin):
             else:
                 combined_filters = {"$and": filter_terms}
 
-            return self.get_paper(combined_filters, limit=limit)
+            return self.find_papers(combined_filters, limit=limit)
         except DatabaseError:
             raise
         except Exception as e:
@@ -158,15 +249,8 @@ class SearchMixin(PapersMixin):
     def find_paper_ids_within_distance(
         self,
         query: QueryEmbedding,
-        distance_threshold: float = 1.1,
-        *,
-        conferences: Optional[List[str]] = None,
-        years: Optional[List[int]] = None,
-        sessions: Optional[List[str]] = None,
-        locations: Optional[List[str]] = None,
-        where_filters: Optional[Dict[str, Any]] = None,
-        field_filters: Optional[Dict[str, str]] = None,
-        limit: Optional[int] = None,
+        options: Optional[DistanceSearchOptions | PaperFilters] = None,
+        **filter_kwargs: Any,
     ) -> List[PaperMatch]:
         """
         Return ordered paper matches within a distance threshold.
@@ -180,45 +264,26 @@ class SearchMixin(PapersMixin):
         ----------
         query : QueryEmbedding
             Query embedding object. Its vector is generated lazily once.
-        distance_threshold : float, optional
-            Euclidean distance radius, by default 1.1.
-        conferences : list of str, optional
-            Restrict results to these conferences.
-        years : list of int, optional
-            Restrict results to these years.
-        sessions : list of str, optional
-            Restrict results to these sessions.
-        locations : list of str, optional
-            Restrict results to these presentation locations.
-        where_filters : dict, optional
-            Additional SQL-style filters.
-        field_filters : dict of str to str, optional
-            Case-insensitive SQL substring filters applied per field.
-        limit : int, optional
-            Maximum number of matches to return.  When omitted, all matches
-            within the threshold are returned.
+        options : DistanceSearchOptions or PaperFilters, optional
+            Typed search options.  Legacy filter keyword arguments are also
+            accepted for convenience.
 
         Returns
         -------
         list of tuple
             Ordered ``(paper_uid, distance)`` pairs within the threshold.
         """
-        ids = self._resolve_filter_ids(
-            conferences=conferences,
-            years=years,
-            sessions=sessions,
-            locations=locations,
-            where_filters=where_filters,
-            field_filters=field_filters,
-        )
+        opts = _coerce_distance_options(options, dict(filter_kwargs))
+        filters = opts.filters
+        ids = self._resolve_filter_ids(**filters.as_kwargs())
         if ids is not None and not ids:
             return []
 
-        return query.embeddings_manager.query_ids_within_distance(
+        return query.embeddings_manager.find_ids_within_distance(
             query=query,
-            distance_threshold=distance_threshold,
+            distance_threshold=opts.distance_threshold,
             ids=ids,
-            limit=limit,
+            limit=opts.limit,
         )
 
     def get_result_details(
@@ -329,16 +394,8 @@ class SearchMixin(PapersMixin):
     def search(
         self,
         query: str,
-        limit: int = 10,
-        *,
-        conferences: Optional[List[str]] = None,
-        years: Optional[List[int]] = None,
-        sessions: Optional[List[str]] = None,
-        locations: Optional[List[str]] = None,
-        where_filters: Optional[Dict[str, Any]] = None,
-        use_embeddings: bool = False,
-        distance_threshold: float = 1.1,
-        embeddings_manager: Optional[Any] = None,
+        options: Optional[SearchOptions | PaperFilters] = None,
+        **option_kwargs: Any,
     ) -> List[Dict[str, Any]]:
         """
         Perform a user-query search, optionally using semantic embeddings.
@@ -351,25 +408,9 @@ class SearchMixin(PapersMixin):
         ----------
         query : str
             Search query text.  May include ``field:"value"`` filters.
-        limit : int, optional
-            Maximum number of results, by default 10.
-        conferences : list of str, optional
-            Filter by conference names.
-        years : list of int, optional
-            Filter by publication years.
-        sessions : list of str, optional
-            Filter by paper sessions.
-        locations : list of str, optional
-            Filter by presentation locations.
-        where_filters : dict, optional
-            Additional SQL-style filters.
-        use_embeddings : bool, optional
-            Use semantic search instead of SQL keyword search.
-        distance_threshold : float, optional
-            Maximum embedding distance for semantic results.
-        embeddings_manager : EmbeddingsManager, optional
-            Connected embeddings manager.  A temporary manager is created when
-            omitted.
+        options : SearchOptions or PaperFilters, optional
+            Typed search options.  Legacy option keyword arguments are also
+            accepted for convenience.
 
         Returns
         -------
@@ -385,40 +426,38 @@ class SearchMixin(PapersMixin):
         """
         from abstracts_explorer.embeddings import EmbeddingsManager
 
+        opts = _coerce_search_options(options, dict(option_kwargs))
         field_filters, remaining_query = self.parse_field_filters(query)
-        filters: _SearchFilterKwargs = {
-            "conferences": conferences,
-            "years": years,
-            "sessions": sessions,
-            "locations": locations,
-            "where_filters": where_filters,
-            "field_filters": field_filters or None,
-        }
+        filters = PaperFilters(
+            conferences=opts.filters.conferences,
+            years=opts.filters.years,
+            sessions=opts.filters.sessions,
+            locations=opts.filters.locations,
+            where_filters=opts.filters.where_filters,
+            field_filters=field_filters or None,
+        )
+        limit = opts.limit
 
-        if not use_embeddings:
+        if not opts.use_embeddings:
             papers = self.keyword_search(
                 keyword=remaining_query if remaining_query else None,
-                limit=limit,
-                **filters,
+                options=KeywordSearchOptions(filters=filters, limit=limit),
             )
             return self.group_papers_by_content(papers)
 
         if field_filters and not remaining_query:
-            uids = self._resolve_filter_ids(**filters) or []
+            uids = self._resolve_filter_ids(**filters.as_kwargs()) or []
             papers = self.get_papers_by_uids(uids[:limit] if limit else uids)
             return self.group_papers_by_content(papers)
 
         if not field_filters:
-            author_filters: _SearchFilterKwargs = {
-                **filters,
-                "field_filters": {"authors": remaining_query},
-            }
-            author_uids = self._resolve_filter_ids(**author_filters) or []
+            author_filters = replace(filters, field_filters={"authors": remaining_query})
+            author_uids = self._resolve_filter_ids(**author_filters.as_kwargs()) or []
             if author_uids:
                 return self.group_papers_by_content(self.get_papers_by_uids(author_uids[:limit]))
 
-        owns_manager = embeddings_manager is None
-        em = embeddings_manager or EmbeddingsManager()
+        owns_manager = opts.embeddings_manager is None
+        em = opts.embeddings_manager or EmbeddingsManager()
         try:
             from abstracts_explorer.embeddings.query import QueryEmbedding
 
@@ -426,9 +465,11 @@ class SearchMixin(PapersMixin):
             candidate_limit = math.ceil(limit * RESULT_OVERFETCH) if limit else limit
             matches = self.find_paper_ids_within_distance(
                 query_embedding,
-                distance_threshold,
-                limit=candidate_limit,
-                **filters,
+                options=DistanceSearchOptions(
+                    filters=filters,
+                    distance_threshold=opts.distance_threshold,
+                    limit=candidate_limit,
+                ),
             )
             grouped = self.group_papers_by_content(self.get_result_details(matches))
             return grouped[:limit] if limit else grouped

@@ -4,16 +4,37 @@ import math
 import threading
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from typing import Optional, Tuple
 
 from abstracts_explorer.config import get_config
 from abstracts_explorer.rate_limiter import TokenBucketRateLimiter
 from abstracts_explorer.web_ui.api_utils import ApiError
-
-_MAX_CLIENTS = 4096
+from abstracts_explorer.web_ui.constants import RATE_LIMIT_MAX_CLIENTS
 
 _client_limiter: Optional["ClientRateLimiter"] = None
 _client_limiter_lock = threading.Lock()
+
+
+@dataclass(frozen=True)
+class RateLimitResult:
+    """
+    Outcome of a per-client rate-limit check.
+
+    Parameters
+    ----------
+    allowed : bool
+        Whether the request may proceed.
+    retry_after : float
+        Seconds until the next token is available.  ``0.0`` when allowed.
+    """
+
+    allowed: bool
+    retry_after: float
+
+    def __bool__(self) -> bool:
+        """Return whether the request is allowed."""
+        return self.allowed
 
 
 class ClientRateLimiter:
@@ -28,7 +49,7 @@ class ClientRateLimiter:
         Maximum number of client buckets retained in memory.
     """
 
-    def __init__(self, requests_per_minute: int, max_clients: int = _MAX_CLIENTS) -> None:
+    def __init__(self, requests_per_minute: int, max_clients: int = RATE_LIMIT_MAX_CLIENTS) -> None:
         self._requests_per_minute = requests_per_minute
         self._max_clients = max_clients
         self._buckets: "OrderedDict[str, Tuple[TokenBucketRateLimiter, float]]" = OrderedDict()
@@ -39,7 +60,7 @@ class ClientRateLimiter:
         """Return the configured requests per minute."""
         return self._requests_per_minute
 
-    def check(self, client_id: str) -> Tuple[bool, float]:
+    def check(self, client_id: str) -> RateLimitResult:
         """
         Consume one token for *client_id*.
 
@@ -50,9 +71,8 @@ class ClientRateLimiter:
 
         Returns
         -------
-        tuple
-            ``(allowed, retry_after)`` where ``retry_after`` is the number of
-            seconds until the next token is available.
+        RateLimitResult
+            Whether the request is allowed and, if not, how long to wait.
         """
         now = time.monotonic()
         with self._lock:
@@ -67,7 +87,7 @@ class ClientRateLimiter:
             retry_after = 0.0 if allowed else bucket.time_until_available()
             self._buckets[client_id] = (bucket, now)
             self._buckets.move_to_end(client_id)
-            return allowed, retry_after
+            return RateLimitResult(allowed=allowed, retry_after=retry_after)
 
     def reset(self) -> None:
         """Clear all client buckets."""
@@ -108,10 +128,10 @@ def enforce_client_rate_limit(client_id: str) -> None:
     """
     if get_config().web_rate_limit_per_minute <= 0:
         return
-    allowed, retry_after = get_client_rate_limiter().check(client_id)
-    if allowed:
+    result = get_client_rate_limiter().check(client_id)
+    if result.allowed:
         return
-    retry_seconds = max(1, math.ceil(retry_after)) if math.isfinite(retry_after) else 60
+    retry_seconds = max(1, math.ceil(result.retry_after)) if math.isfinite(result.retry_after) else 60
     raise ApiError(
         "Rate limit exceeded. Please retry later.",
         429,

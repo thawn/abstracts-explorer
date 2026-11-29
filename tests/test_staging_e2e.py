@@ -20,6 +20,26 @@ Add ``-s`` (``--capture=no``) to see chat history output in real time::
 
     uv run pytest tests/test_staging_e2e.py -m staging --staging-url http://localhost:5000 -s
 
+TLS verification
+----------------
+The staging deployment must serve its full certificate chain (leaf plus
+intermediates).  If it does not, or if it uses a private CA, point the tests at
+a CA bundle or disable verification for local runs::
+
+    uv run pytest tests/test_staging_e2e.py -m staging \
+        --staging-url https://staging.example.com \
+        --staging-ca-bundle /path/to/fullchain.pem
+
+    STAGING_CA_BUNDLE=/path/to/fullchain.pem uv run pytest tests/test_staging_e2e.py -m staging
+
+    uv run pytest tests/test_staging_e2e.py -m staging \
+        --staging-url https://staging.example.com --staging-insecure
+
+``--staging-ca-bundle`` falls back to ``STAGING_CA_BUNDLE``,
+``REQUESTS_CA_BUNDLE``, and ``CURL_CA_BUNDLE``.  Custom CA bundles are used by
+the HTTP tests; Chromium uses the operating system trust store.  Prefer fixing
+the server chain over ``--staging-insecure``.
+
 Notes
 -----
 * All tests are marked with ``@pytest.mark.staging`` **and**
@@ -36,7 +56,12 @@ Notes
   and are included in the captured output shown on test failure.
 """
 
+import os
+import sqlite3
+import subprocess
+import sys
 import time
+from pathlib import Path
 from warnings import warn
 
 import pytest
@@ -46,7 +71,11 @@ from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError, ex
 from abstracts_explorer.config import get_config
 from abstracts_explorer.orcid import OrcidError, fetch_orcid_record
 from tests.conftest import get_env_test_path
-from tests.helpers import sse_final_payload
+from tests.helpers import assert_error_envelope, is_loopback_url, requires_lm_studio, sse_final_payload
+
+# Staging tests mutate shared deployment state (chat reset, ratings) and must not be
+# spread across xdist workers.
+pytestmark = pytest.mark.xdist_group("staging")
 
 # CSS selectors used for chart detection in the chat area
 _CSS_PLOTLY_RENDERED = "#chat-messages .js-plotly-plot"
@@ -1506,7 +1535,7 @@ class TestParallelChatRequests:
         "Find papers about unsupervised learning at NeurIPS 2025.",
     ]  # type: ignore[var-annotated]
 
-    def test_concurrent_chat_api_requests(self, staging_url, staging_page):
+    def test_concurrent_chat_api_requests(self, staging_url, staging_page, staging_session):
         """
         Concurrent RAG chat requests should all complete with HTTP 200.
 
@@ -1523,21 +1552,19 @@ class TestParallelChatRequests:
         num_requests = len(self._RAG_QUERIES)
 
         # First reset the chat to clear prior conversation state
-        _requests.post(
+        staging_session.post(
             f"{staging_url}/api/chat/reset",
             timeout=5,
-            verify=False,
         )
 
         results: list[tuple[int, str | dict | None]] = []
 
         def chat_request(idx: int) -> tuple[int, str | dict | None]:
             try:
-                resp = _requests.post(
+                resp = staging_session.post(
                     f"{staging_url}/api/chat",
                     json={"message": self._RAG_QUERIES[idx], "reset": True},
                     timeout=120,
-                    verify=False,
                 )
                 if resp.status_code == 200:
                     return resp.status_code, sse_final_payload(resp.text)
@@ -1571,3 +1598,198 @@ class TestParallelChatRequests:
             f"Expected {num_requests} HTTP 200 responses, got {success_count}. "
             f"Non-200 status codes likely indicate threading issues."
         )
+
+
+# ---------------------------------------------------------------------------
+# 7. Full pipeline (local staging only)
+# ---------------------------------------------------------------------------
+
+
+def _ieeevis_program_available() -> bool:
+    """Return True if the IEEE VIS 2025 program JSON is reachable."""
+    try:
+        response = _requests.get("https://ieeevis.org/year/2025/program/papers.json", timeout=5)
+        return response.status_code < 400
+    except (_requests.RequestException, OSError):
+        return False
+
+
+@pytest.mark.staging
+@pytest.mark.slow
+class TestFullPipelineLive:
+    """Run the real download -> embeddings -> clustering -> search pipeline."""
+
+    @requires_lm_studio
+    def test_full_pipeline_from_real_download(self, staging_url, tmp_path):
+        """
+        Exercise the full CLI pipeline against real services.
+
+        This test is deliberately limited to local staging deployments because
+        it downloads real conference data and makes real embedding/LLM calls.
+        It uses the IEEE VIS 2025 JSON feed, which returns all papers and
+        abstracts in a single request.  The staging database is not modified:
+        all state lives in *tmp_path*.
+
+        Parameters
+        ----------
+        staging_url : str
+            Base URL of the staging deployment.
+        tmp_path : Path
+            Temporary directory for the isolated database and embedding store.
+        """
+        if not is_loopback_url(staging_url):
+            pytest.skip("Full live pipeline tests only run against a loopback staging URL")
+        if not _ieeevis_program_available():
+            pytest.skip("IEEE VIS 2025 program JSON not accessible")
+
+        from tests.conftest import get_env_test_path
+
+        config = get_config(reload=True, env_path=get_env_test_path())
+        data_dir = tmp_path / "data"
+        data_dir.mkdir()
+        paper_db = tmp_path / "papers.db"
+        embedding_db = tmp_path / "chroma"
+        collection = "staging_pipeline"
+
+        env = os.environ.copy()
+        env.update(
+            {
+                "DATA_DIR": str(data_dir),
+                "PAPER_DB": str(paper_db),
+                "EMBEDDING_DB": str(embedding_db),
+                "COLLECTION_NAME": collection,
+                "EMBEDDING_MODEL": config.embedding_model,
+                "CHAT_MODEL": config.chat_model,
+                "LLM_BACKEND_URL": config.llm_backend_url,
+                "READ_ONLY": "0",
+                "PYTHONPATH": str(Path(__file__).resolve().parent.parent / "src")
+                + os.pathsep
+                + env.get("PYTHONPATH", ""),
+            }
+        )
+        if config.llm_backend_auth_token:
+            env["LLM_BACKEND_AUTH_TOKEN"] = config.llm_backend_auth_token
+
+        root = Path(__file__).resolve().parent.parent
+        pipeline = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "abstracts_explorer.cli.main",
+                "pipeline",
+                "run",
+                "-c",
+                "ieeevis",
+                "--year",
+                "2025",
+                "--collection",
+                collection,
+                "--embedding-model",
+                config.embedding_model,
+                "--embedding-backend-url",
+                config.llm_backend_url,
+            ],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=1800,
+        )
+        assert pipeline.returncode == 0, pipeline.stdout + pipeline.stderr
+        assert "Pipeline completed successfully" in pipeline.stdout
+
+        with sqlite3.connect(paper_db) as connection:
+            paper_count = connection.execute("SELECT COUNT(*) FROM papers").fetchone()[0]
+            cache_count = connection.execute("SELECT COUNT(*) FROM clustering_cache").fetchone()[0]
+        assert paper_count > 0, "The live download should store real papers.\n" + pipeline.stdout + pipeline.stderr
+        assert cache_count > 0, "Clustering cache should be populated"
+
+        search = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "abstracts_explorer.cli.main",
+                "papers",
+                "search",
+                "visual analytics",
+                "--collection",
+                collection,
+                "--embedding-model",
+                config.embedding_model,
+                "--embedding-backend-url",
+                config.llm_backend_url,
+                "--distance-threshold",
+                "2.0",
+                "--limit",
+                "5",
+            ],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert search.returncode == 0, search.stdout + search.stderr
+        assert "Found" in search.stdout
+        assert "No results found" not in search.stdout
+
+
+# ---------------------------------------------------------------------------
+# 8. API contract smoke test
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.staging
+@pytest.mark.slow
+class TestApiContractLive:
+    """Fast live checks for the stable web API error envelope."""
+
+    def test_api_error_envelope_smoke(self, staging_url, staging_session):
+        """Cheap invalid requests must all return a non-2xx error envelope."""
+        checks = [
+            (
+                "get",
+                "/api/does-not-exist",
+                {},
+                404,
+                "not_found",
+            ),
+            (
+                "get",
+                "/api/chat",
+                {},
+                405,
+                "method_not_allowed",
+            ),
+            (
+                "post",
+                "/api/search",
+                {"json": {"query": "   "}},
+                400,
+                "bad_request",
+            ),
+            (
+                "post",
+                "/api/search",
+                {"json": {"query": "test", "years": [1800]}},
+                400,
+                "bad_request",
+            ),
+            (
+                "post",
+                "/api/topic-evolution",
+                {"json": {}},
+                400,
+                "bad_request",
+            ),
+        ]
+
+        for method, path, kwargs, expected_status, expected_code in checks:
+            response = getattr(staging_session, method)(f"{staging_url}{path}", timeout=10, **kwargs)
+            assert response.status_code == expected_status
+            data = assert_error_envelope(response)
+            assert data["code"] == expected_code
+
+        stats = staging_session.get(f"{staging_url}/api/stats", timeout=10)
+        assert stats.status_code == 200
+        assert isinstance(stats.json(), dict)

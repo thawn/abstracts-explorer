@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import text
 
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 
 LEGACY_HIERARCHY_KEYS = ("levels", "nr_levels", "level_scale")
 LEGACY_PARAM_KEYS = ("nr_levels", "level_scale")

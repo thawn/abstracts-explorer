@@ -21,6 +21,7 @@ import {
     loadInterestingPapersFromJSON,
     handleJSONFileLoad,
     saveInterestingPapersAsMarkdown,
+    saveInterestingPapersAsJSON,
     donateInterestingPapersData,
     switchInterestingSession,
     switchInterestingConferenceFromMenu,
@@ -28,7 +29,7 @@ import {
     updateControlsVisibility
 } from '../static/modules/interesting-papers.js';
 
-import { loadPriorities } from '../static/modules/state.js';
+import { loadPriorities, resetState } from '../static/modules/state.js';
 
 describe('Interesting Papers Module', () => {
     beforeEach(() => {
@@ -731,5 +732,192 @@ describe('Interesting Papers JSON import rating format', () => {
         expect(global.alert).toHaveBeenCalledWith(
             expect.not.stringContaining('Invalid rating format')
         );
+    });
+});
+
+
+describe('Interesting-papers JSON format contract', () => {
+    let store;
+    let originalBlob;
+    let originalCreateObjectURL;
+    let originalRevokeObjectURL;
+    let originalAnchorClick;
+
+    beforeEach(() => {
+        global.alert = jest.fn();
+        global.confirm = jest.fn(() => true);
+        store = {};
+        global.localStorage = {
+            getItem: jest.fn((key) => store[key] || null),
+            setItem: jest.fn((key, value) => { store[key] = value.toString(); }),
+            removeItem: jest.fn((key) => { delete store[key]; }),
+            clear: jest.fn(() => {
+                for (const key in store) {
+                    delete store[key];
+                }
+            })
+        };
+        resetState();
+        loadPriorities();
+
+        originalBlob = global.Blob;
+        originalCreateObjectURL = URL.createObjectURL;
+        originalRevokeObjectURL = URL.revokeObjectURL;
+        originalAnchorClick = HTMLAnchorElement.prototype.click;
+        URL.createObjectURL = jest.fn(() => 'blob:test');
+        URL.revokeObjectURL = jest.fn();
+        HTMLAnchorElement.prototype.click = jest.fn();
+    });
+
+    afterEach(() => {
+        global.Blob = originalBlob;
+        URL.createObjectURL = originalCreateObjectURL;
+        URL.revokeObjectURL = originalRevokeObjectURL;
+        HTMLAnchorElement.prototype.click = originalAnchorClick;
+    });
+
+    const setRatings = (ratings) => {
+        localStorage.setItem('paperPriorities', JSON.stringify(ratings));
+        localStorage.setItem('interestingPapersSortOrder', 'rating-poster-search');
+        loadPriorities();
+    };
+
+    const captureExport = () => {
+        const captured = {};
+        global.Blob = class {
+            constructor(parts) {
+                captured.text = parts.join('');
+            }
+        };
+        saveInterestingPapersAsJSON();
+        return JSON.parse(captured.text);
+    };
+
+    test('exports the canonical envelope and entry shape', () => {
+        setRatings({ paper1: { priority: 5, searchTerm: 'transformers' } });
+
+        const exported = captureExport();
+
+        expect(Object.keys(exported).sort()).toEqual(
+            ['exportDate', 'paperCount', 'paperPriorities', 'sortOrder', 'version']
+        );
+        expect(exported.version).toBe('1.0');
+        expect(Number.isNaN(Date.parse(exported.exportDate))).toBe(false);
+        expect(exported.sortOrder).toBe('rating-poster-search');
+        expect(exported.paperCount).toBe(1);
+        expect(exported.paperPriorities).toEqual({
+            paper1: { priority: 5, searchTerm: 'transformers' }
+        });
+        expect(Object.keys(exported.paperPriorities.paper1).sort()).toEqual(['priority', 'searchTerm']);
+    });
+
+    test('round-trips an export through import without changing ratings', () => {
+        setRatings({ paper1: { priority: 5, searchTerm: 'transformers' } });
+        const exported = captureExport();
+
+        resetState();
+        localStorage.clear();
+        loadPriorities();
+
+        global.FileReader = class {
+            readAsText(file) {
+                this.result = file._content;
+                this.onload({ target: { result: this.result } });
+            }
+        };
+
+        handleJSONFileLoad({
+            target: {
+                files: [{ name: 'ratings.json', _content: JSON.stringify(exported) }],
+                value: 'ratings.json'
+            }
+        });
+
+        const stored = JSON.parse(localStorage.getItem('paperPriorities'));
+        expect(stored).toEqual({
+            paper1: { priority: 5, searchTerm: 'transformers' }
+        });
+    });
+
+    test('normalizes a missing searchTerm to Unknown on import', () => {
+        global.FileReader = class {
+            readAsText(file) {
+                this.result = file._content;
+                this.onload({ target: { result: this.result } });
+            }
+        };
+
+        handleJSONFileLoad({
+            target: {
+                files: [{
+                    name: 'ratings.json',
+                    _content: JSON.stringify({
+                        paperPriorities: { 'paper-missing-term': { priority: 4 } }
+                    })
+                }],
+                value: 'ratings.json'
+            }
+        });
+
+        const stored = JSON.parse(localStorage.getItem('paperPriorities'));
+        expect(stored['paper-missing-term']).toEqual({ priority: 4, searchTerm: 'Unknown' });
+    });
+
+    test('rejects scalar and array ratings', () => {
+        global.FileReader = class {
+            readAsText(file) {
+                this.result = file._content;
+                this.onload({ target: { result: this.result } });
+            }
+        };
+
+        handleJSONFileLoad({
+            target: {
+                files: [{
+                    name: 'scalar.json',
+                    _content: JSON.stringify({ paperPriorities: { paper1: 5 } })
+                }],
+                value: 'scalar.json'
+            }
+        });
+        expect(global.alert).toHaveBeenCalledWith(expect.stringContaining('Invalid rating format'));
+
+        global.alert.mockClear();
+        handleJSONFileLoad({
+            target: {
+                files: [{
+                    name: 'array.json',
+                    _content: JSON.stringify({ paperPriorities: { paper1: [5] } })
+                }],
+                value: 'array.json'
+            }
+        });
+        expect(global.alert).toHaveBeenCalledWith(expect.stringContaining('Invalid rating format'));
+    });
+
+    test('keeps existing ratings when imported entries conflict', () => {
+        setRatings({ paper1: { priority: 5, searchTerm: 'existing' } });
+
+        global.FileReader = class {
+            readAsText(file) {
+                this.result = file._content;
+                this.onload({ target: { result: this.result } });
+            }
+        };
+
+        handleJSONFileLoad({
+            target: {
+                files: [{
+                    name: 'ratings.json',
+                    _content: JSON.stringify({
+                        paperPriorities: { paper1: { priority: 2, searchTerm: 'imported' } }
+                    })
+                }],
+                value: 'ratings.json'
+            }
+        });
+
+        const stored = JSON.parse(localStorage.getItem('paperPriorities'));
+        expect(stored.paper1).toEqual({ priority: 5, searchTerm: 'existing' });
     });
 });

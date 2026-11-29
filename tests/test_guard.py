@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import httpx2
 import pytest
 
-from abstracts_explorer.rag.guard import DEFAULT_REFUSAL_MESSAGE, InputGuard
+from abstracts_explorer.rag.constants import DEFAULT_REFUSAL_MESSAGE
+from abstracts_explorer.rag.guard import InputGuard
 
 
 def _config(**overrides):
@@ -126,7 +127,7 @@ def test_low_probability_is_allowed():
 def test_guard_failures_fail_open(handler, caplog, monkeypatch):
     import abstracts_explorer.rag.guard as guard_module
 
-    monkeypatch.setattr(guard_module, "_last_warning_at", 0.0)
+    monkeypatch.setattr(guard_module, "_last_warning_at", float("-inf"))
     guard = InputGuard(config=_config(), http_client=_client(handler))
 
     with caplog.at_level("WARNING", logger="abstracts_explorer.rag.guard"):
@@ -138,6 +139,24 @@ def test_guard_failures_fail_open(handler, caplog, monkeypatch):
     assert "Chat input guard unavailable" in caplog.text
     assert "fail-open" in caplog.text
     assert any(record.levelname == "WARNING" and "fail-open" in record.getMessage() for record in caplog.records)
+
+
+def test_guard_warning_logs_with_low_monotonic_clock(caplog, monkeypatch):
+    import abstracts_explorer.rag.guard as guard_module
+
+    def handler(request):
+        raise RuntimeError("connection refused")
+
+    monkeypatch.setattr(guard_module, "_last_warning_at", float("-inf"))
+    monkeypatch.setattr(guard_module.time, "monotonic", lambda: 10.0)
+    guard = InputGuard(config=_config(), http_client=_client(handler))
+
+    with caplog.at_level("WARNING", logger="abstracts_explorer.rag.guard"):
+        decision = guard.check("Which papers discuss attention mechanisms?")
+
+    assert decision.reason == "guard_unavailable"
+    assert "Chat input guard unavailable" in caplog.text
+    assert "fail-open" in caplog.text
 
 
 def test_request_payload_and_truncation():

@@ -168,20 +168,18 @@ export async function loadClusters() {
         await ensurePlotly();
         showLoading('cluster-plot', 'Loading clusters...');
 
-        // Build request body with conference/year filters
-        const computeBody = {};
+        // Build query parameters with conference/year/location filters
+        const clusterParams = new URLSearchParams();
         const selectedConference = getSelectedConference();
         const selectedYears = getSelectedYears();
-        if (selectedConference) computeBody.conferences = [selectedConference];
-        if (selectedYears.length > 0) computeBody.years = selectedYears;
+        if (selectedConference) clusterParams.append('conferences', selectedConference);
+        selectedYears.forEach((year) => clusterParams.append('years', String(year)));
         const selectedLocation = getSelectedLocation();
-        if (selectedLocation) computeBody.locations = [selectedLocation];
+        if (selectedLocation) clusterParams.append('locations', selectedLocation);
 
-        // Fetch pre-computed clustering data
-        const response = await fetch(`${API_BASE}/api/clusters/compute`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(computeBody)
+        // Fetch pre-computed clustering data (read-only)
+        const response = await fetch(`${API_BASE}/api/clusters?${clusterParams.toString()}`, {
+            method: 'GET'
         });
 
         clusterData = await parseJsonResponse(response);

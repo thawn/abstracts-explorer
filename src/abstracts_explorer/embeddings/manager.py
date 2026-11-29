@@ -83,7 +83,7 @@ class EmbeddingsManager(GenerationMixin, QueryMixin, IngestMixin, ArtifactsMixin
         collection_name: Optional[str] = None,
         requests_per_minute: Optional[int] = None,
         max_input_tokens: Optional[int] = None,
-    ):
+    ) -> None:
         """
         Initialize the EmbeddingsManager.
 

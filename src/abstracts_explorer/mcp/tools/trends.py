@@ -62,7 +62,7 @@ def _compute_topic_evolution(
                 years=available_years,
             )
             if candidate_ids:
-                matches = em.query_ids_within_distance(
+                matches = em.find_ids_within_distance(
                     query=query_embedding,
                     distance_threshold=distance_threshold,
                     ids=candidate_ids,
@@ -161,7 +161,7 @@ def get_topic_evolution(
     Analyze how topics have evolved over the years for one or more conferences.
 
     For each conference and year in the given range, this tool uses
-    ``shared_dependencies.EmbeddingsManager.query_ids_within_distance()`` to count how many
+    ``shared_dependencies.EmbeddingsManager.find_ids_within_distance()`` to count how many
     papers are semantically close to the topic keywords.  It also
     computes the relative percentage of matching papers with respect to
     the total number of papers for that conference and year.
@@ -203,7 +203,7 @@ def get_topic_evolution(
         collection_name = collection_name or config.collection_name
 
         with resources._get_mcp_resources(collection_name) as (em, db):
-            assert em is not None
+            em = resources._require_embeddings(em)
             result = _compute_topic_evolution(
                 em,
                 db,
@@ -219,4 +219,4 @@ def get_topic_evolution(
         raise
     except Exception as e:
         logger.exception("Failed to get topic evolution: %s", e)
-        raise ToolError("Topic evolution analysis failed; check server logs for details.") from e
+        raise ToolError.from_exception(e, "Topic evolution analysis failed") from e

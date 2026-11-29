@@ -21,7 +21,7 @@ import os
 from typing import Any, Dict, Mapping, Sequence, Tuple
 
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseError, DatabaseManager
+from abstracts_explorer.db import DatabaseError, DatabaseManager
 from abstracts_explorer.clustering.results import (
     attach_tree_centers,
     build_cluster_centers_from_points,

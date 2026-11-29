@@ -18,9 +18,9 @@ import requests
 
 from abstracts_explorer.config import get_config
 from abstracts_explorer.embeddings.models import ModelMixin
+from abstracts_explorer.keywords import extract_top_keywords
 from abstracts_explorer.llm_utils import chat_completion_text
 from abstracts_explorer.metadata_cache import MetadataCache
-from abstracts_explorer.paper_utils import extract_top_keywords
 from abstracts_explorer.utils.text_utils import html_to_text
 
 logger = logging.getLogger(__name__)
@@ -28,10 +28,10 @@ logger = logging.getLogger(__name__)
 ORCID_API_BASE = "https://pub.orcid.org/v3.0"
 ORCID_ID_PATTERN = re.compile(r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
 ORCID_USER_AGENT = "abstracts-explorer ORCID client"
+ORCID_TERM_TIMEOUT = 30.0
 
 _ORCID_CACHE = MetadataCache()
 
-_ORCID_TERM_TIMEOUT = 30.0
 _ORCID_LLM_CLIENT: Optional[Any] = None
 _ORCID_LLM_LOCK = threading.Lock()
 
@@ -85,7 +85,7 @@ def _get_orcid_llm_client() -> Any:
         if _ORCID_LLM_CLIENT is None:
             config = get_config()
             provider = _OrcidLlmProvider()
-            timeout = min(float(config.llm_request_timeout), _ORCID_TERM_TIMEOUT)
+            timeout = min(float(config.llm_request_timeout), ORCID_TERM_TIMEOUT)
             _ORCID_LLM_CLIENT = provider.openai_client.with_options(max_retries=0, timeout=timeout)
         return _ORCID_LLM_CLIENT
 
@@ -426,7 +426,7 @@ def _generate_llm_terms(
         user_prompt=_build_user_prompt(record, works),
         temperature=0.3,
         max_tokens=800,
-        timeout=min(float(config.llm_request_timeout), _ORCID_TERM_TIMEOUT),
+        timeout=min(float(config.llm_request_timeout), ORCID_TERM_TIMEOUT),
         reasoning_effort="low",
     )
 
@@ -532,3 +532,12 @@ def suggest_search_terms_from_orcid(
         result["warning"] = f"LLM term generation failed ({exc}); used ORCID keywords and work titles instead."
 
     return result
+
+
+__all__ = [
+    "OrcidError",
+    "normalize_orcid_id",
+    "fetch_orcid_record",
+    "suggest_search_terms_from_orcid",
+    "reset_orcid_llm_client",
+]

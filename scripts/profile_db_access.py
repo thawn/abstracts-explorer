@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 from abstracts_explorer.mcp_tools import execute_mcp_tool
 from abstracts_explorer.plugin import LightweightPaper
@@ -214,11 +214,11 @@ def select_scope(db: DatabaseManager, args: argparse.Namespace) -> Scope:
     if year is not None:
         filters["year"] = year
 
-    rows = db.get_paper(filters, limit=50) if filters else db.get_paper(limit=50)
+    rows = db.find_papers(filters, limit=50) if filters else db.find_papers(limit=50)
     if not rows and filters:
-        rows = db.get_paper({"conference": conference} if conference else {}, limit=50)
+        rows = db.find_papers({"conference": conference} if conference else {}, limit=50)
     if not rows:
-        rows = db.get_paper(limit=50)
+        rows = db.find_papers(limit=50)
 
     uids = [str(row["uid"]) for row in rows if row.get("uid")]
     priorities = {uid: {"priority": 5 - (index % 5), "searchTerm": args.topic} for index, uid in enumerate(uids[:10])}
@@ -342,7 +342,7 @@ def instrument_database(profiler: SqlProfiler) -> Callable[[], None]:
         "get_clustering_cache",
         "get_conference_years_from_db",
         "get_conferences",
-        "get_paper",
+        "find_papers",
         "get_paper_by_original_id_or_uid",
         "get_paper_by_uid",
         "get_paper_count",
@@ -428,7 +428,7 @@ def raw_cases(db: DatabaseManager, scope: Scope, args: argparse.Namespace) -> Li
         )
         add(
             "raw:list.conference_year",
-            lambda: db.get_paper({"conference": conference, "year": year}, limit=100) if year is not None else [],
+            lambda: db.find_papers({"conference": conference, "year": year}, limit=100) if year is not None else [],
         )
         add(
             "raw:get_stats.conference_year",
@@ -468,7 +468,7 @@ def raw_cases(db: DatabaseManager, scope: Scope, args: argparse.Namespace) -> Li
         add("raw:get_clustering_cache", clustering_cache)
 
     if args.include_full_scan:
-        add("raw:get_paper.full_scan", lambda: db.get_paper(limit=0))
+        add("raw:find_papers.full_scan", lambda: db.find_papers(limit=0))
 
     return cases
 

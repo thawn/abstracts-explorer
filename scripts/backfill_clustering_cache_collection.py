@@ -29,7 +29,7 @@ from typing import Optional, Tuple
 from sqlalchemy import select
 
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseError, DatabaseManager
+from abstracts_explorer.db import DatabaseError, DatabaseManager
 from abstracts_explorer.db_models import ClusteringCache
 
 COLLECTION_KEY = "__collection__"

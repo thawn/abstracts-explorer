@@ -14,7 +14,7 @@ import { renderEmptyState, renderErrorBlock, showLoading, showErrorInElement, sh
 import { naturalSortPosterPosition, sortClustersBySizeDesc } from '../static/modules/utils/sort-utils.js';
 import { getClusterLabelWithCount } from '../static/modules/utils/cluster-utils.js';
 import { renderMarkdownWithLatex, configureMarkedWithKatex, renderInlineMarkdownWithLatex } from '../static/modules/utils/markdown-utils.js';
-import { parseJsonResponse } from '../static/modules/utils/api-utils.js';
+import { ApiRequestError, parseJsonResponse } from '../static/modules/utils/api-utils.js';
 import { API_BASE, PLOTLY_COLORS } from '../static/modules/utils/constants.js';
 
 describe('Utility Modules', () => {
@@ -306,6 +306,23 @@ describe('Utility Modules', () => {
                 };
 
                 await expect(parseJsonResponse(response)).rejects.toThrow('boom');
+            });
+
+            it('should expose the stable error code on ApiRequestError', async () => {
+                const response = {
+                    ok: false,
+                    status: 429,
+                    json: async () => ({ error: 'Too many requests', code: 'rate_limited' })
+                };
+
+                try {
+                    await parseJsonResponse(response);
+                    throw new Error('expected parseJsonResponse to reject');
+                } catch (error) {
+                    expect(error).toBeInstanceOf(ApiRequestError);
+                    expect(error.code).toBe('rate_limited');
+                    expect(error.status).toBe(429);
+                }
             });
         });
     });

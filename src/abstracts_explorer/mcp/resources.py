@@ -2,6 +2,8 @@
 MCP resource loading and lifecycle helpers.
 """
 
+from __future__ import annotations
+
 import atexit
 import logging
 import threading
@@ -10,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterator, Optional, Tuple
 
 from abstracts_explorer.mcp import shared_dependencies
-from abstracts_explorer.mcp.errors import ClusterAnalysisError
+from abstracts_explorer.mcp.errors import ToolError
 
 logger = logging.getLogger(__name__)
 
@@ -144,42 +146,30 @@ def close_mcp_resources(force: bool = False) -> None:
 atexit.register(close_mcp_resources)
 
 
-def load_clustering_data(
-    collection_name: Optional[str] = None,
-) -> tuple[shared_dependencies.ClusteringManager, shared_dependencies.DatabaseManager]:
+def _require_embeddings(
+    em: Optional[shared_dependencies.EmbeddingsManager],
+) -> shared_dependencies.EmbeddingsManager:
     """
-    Load clustering data and database.
+    Return the embeddings manager or raise a typed tool error.
 
     Parameters
     ----------
-    collection_name : str, optional
-        Name of the ChromaDB collection
+    em : shared_dependencies.EmbeddingsManager or None
+        Embeddings manager yielded by :func:`_get_mcp_resources`.
 
     Returns
     -------
-    tuple[shared_dependencies.ClusteringManager, shared_dependencies.DatabaseManager]
-        Clustering manager and database manager instances.  The database and
-        embeddings managers are process-cached per thread; the clustering
-        manager is constructed fresh for each call.
+    shared_dependencies.EmbeddingsManager
+        The non-``None`` embeddings manager.
 
     Raises
     ------
-    ClusterAnalysisError
-        If loading fails
+    ToolError
+        If *em* is ``None``.
     """
-    config = shared_dependencies.get_config()
-
-    # Use config defaults if not provided
-    collection_name = collection_name or config.collection_name
-
-    try:
-        em = _get_shared_embeddings(collection_name)
-        db = _get_shared_database()
-        cm = shared_dependencies.ClusteringManager(em, db)
-        return cm, db
-
-    except Exception as e:
-        raise ClusterAnalysisError(f"Failed to load clustering data: {str(e)}") from e
+    if em is None:
+        raise ToolError("Embeddings are required for this tool but were not loaded.")
+    return em
 
 
 @contextmanager
@@ -214,24 +204,3 @@ def _get_mcp_resources(
         em = _get_shared_embeddings(resolved_collection)
     db = _get_shared_database()
     yield em, db
-
-
-@contextmanager
-def _get_clustering_resources(
-    collection_name: Optional[str] = None,
-) -> Iterator[Tuple[shared_dependencies.ClusteringManager, shared_dependencies.DatabaseManager]]:
-    """
-    Provide clustering resources backed by the cached MCP database/embeddings.
-
-    Parameters
-    ----------
-    collection_name : str, optional
-        ChromaDB collection name.
-
-    Yields
-    ------
-    tuple
-        ``(clustering_manager, database_manager)``.
-    """
-    cm, db = load_clustering_data(collection_name)
-    yield cm, db

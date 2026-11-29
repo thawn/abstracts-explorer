@@ -13,7 +13,7 @@ from unittest.mock import patch, Mock
 import requests
 
 from abstracts_explorer.plugins.iclr_downloader import ICLRDownloaderPlugin
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from tests.conftest import set_test_db
 from tests.helpers import raw_query
 

@@ -10,7 +10,7 @@ with simplifications suited to our project.
 The central repository (`origin`) holds two long-lived branches:
 
 | Branch | Purpose |
-|---|---|
+| --- | --- |
 | **main** | Production-ready code. Every commit on `main` is a tagged release. |
 | **develop** | Integration branch with the latest delivered changes for the next release. |
 
@@ -36,7 +36,7 @@ staging environment until it is ready, then merged into `main` with a version ta
 ### Feature branches
 
 | | |
-|---|---|
+| --- | --- |
 | Branch off from | `develop` |
 | Merge back into | `develop` |
 | Naming convention | author/brief-description |
@@ -62,7 +62,7 @@ feature if needed.
 ### Hotfix branches
 
 | | |
-|---|---|
+| --- | --- |
 | Branch off from | `main` |
 | Merge back into | `main` **and** `develop` |
 | Naming convention | `hotfix-*` |
@@ -97,12 +97,14 @@ Because we do not use release branches, the release process is straightforward:
 3. The [staging end-to-end tests](#staging-end-to-end-tests) are executed against the
    staging deployment.
 4. If all tests pass and the release is approved, `develop` is merged into `main`:
+
    ```bash
    git checkout main
    git merge --no-ff develop
    git tag -a v1.3.0 -m "Release v1.3.0"
    git push origin main --tags
    ```
+
 5. The version tag on `main` marks the new production release.
 
 ## Staging end-to-end tests
@@ -115,14 +117,14 @@ designed to catch show-stopping regressions quickly.
 ### 1. Application startup
 
 | Test | What it verifies |
-|---|---|
+| --- | --- |
 | **Page loads successfully** | The web UI returns HTTP 200, the page title is correct, and the main application container is present. |
 | **No JavaScript errors on load** | The browser console contains no errors after the initial page load. |
 
 ### 2. Core search functionality
 
 | Test | What it verifies |
-|---|---|
+| --- | --- |
 | **Keyword search returns results** | Entering a query and clicking search displays matching papers. |
 | **Empty search shows a message** | Submitting an empty search shows appropriate user feedback. |
 | **Search with no results** | A query that matches nothing displays a "no results" message instead of an error. |
@@ -130,14 +132,14 @@ designed to catch show-stopping regressions quickly.
 ### 3. Paper display
 
 | Test | What it verifies |
-|---|---|
+| --- | --- |
 | **Paper detail view** | Clicking a paper shows its title, authors, and abstract. |
 | **Collapsible abstract** | The abstract section can be expanded and collapsed. |
 
 ### 4. Chat (RAG) interface
 
 | Test | What it verifies |
-|---|---|
+| --- | --- |
 | **Chat UI elements present** | The chat input, send button, and reset button are visible. |
 | **Send a chat message** | Typing a question and clicking send returns a response (or a graceful error if the LLM backend is unavailable). |
 
@@ -148,7 +150,7 @@ The test passes when the response contains the listed success criteria (or a gra
 error when the LLM backend is unavailable).
 
 | MCP tool | Example query | Success criteria |
-|---|---|---|
+| --- | --- | --- |
 | `get_conference_topics` | *"What are the main topics at NeurIPS 2025?"* | Response lists topic names with keywords and paper counts. |
 | `get_topic_evolution` | *"How has research on transformers evolved at NeurIPS over the years?"* | Response includes a year-by-year breakdown of paper counts or trend description. |
 | `search_papers` | *"Find papers about reinforcement learning at NeurIPS 2025."* | Response returns paper titles with authors and abstracts. |
@@ -169,16 +171,29 @@ automatically with the chat request.
 ### 5. Clustering tab
 
 | Test | What it verifies |
-|---|---|
+| --- | --- |
 | **Clustering tab exists** | The clustering tab is present and can be activated. |
 | **Clustering plot loads** | Switching to the clustering tab renders a Plotly visualization (or shows a meaningful placeholder). |
 
 ### 6. Accessibility & responsiveness
 
 | Test | What it verifies |
-|---|---|
+| --- | --- |
 | **Keyboard navigation** | Core interactive elements (search input, tabs) are reachable via keyboard. |
 | **Responsive layout** | The page renders without horizontal overflow at a narrow viewport width (e.g. 768 px). |
+
+### 7. Full pipeline (local staging only)
+
+| Test | What it verifies |
+| --- | --- |
+| **Full pipeline from a real download** | The real CLI runs `pipeline run` for ML4PS 2025, creates embeddings and a clustering cache, then returns papers from `papers search`. |
+
+```{note}
+This test performs real network downloads and real embedding/LLM calls. It is
+skipped unless the staging URL is a loopback address (`localhost`, `127.0.0.0/8`,
+or `::1`), so it never runs against a shared staging deployment. It uses a
+temporary database and embedding store and does not modify the staging server.
+```
 
 ```{note}
 Staging and production deployments must be writable. The staging suite includes
@@ -201,6 +216,30 @@ and can be run against any deployment URL::
 Alternatively, set the ``STAGING_URL`` environment variable::
 
     STAGING_URL=https://staging.example.com uv run pytest tests/test_staging_e2e.py -m staging
+
+The staging deployment must serve its **full TLS certificate chain** (leaf plus
+intermediates).  If nginx only sends the leaf certificate, Python requests fail
+with ``unable to get local issuer certificate`` even though browsers may still
+work via AIA fetching.  To diagnose a deployment, inspect the chain::
+
+    openssl s_client -connect staging.example.com:443 -servername staging.example.com -showcerts
+
+For private CAs or deployments that do not yet send the intermediate, provide a
+CA bundle or disable verification locally::
+
+    uv run pytest tests/test_staging_e2e.py -m staging \
+        --staging-url https://staging.example.com \
+        --staging-ca-bundle /path/to/fullchain.pem
+
+    STAGING_CA_BUNDLE=/path/to/fullchain.pem uv run pytest tests/test_staging_e2e.py -m staging
+
+    uv run pytest tests/test_staging_e2e.py -m staging \
+        --staging-url https://staging.example.com --staging-insecure
+
+``--staging-ca-bundle`` falls back to ``STAGING_CA_BUNDLE``,
+``REQUESTS_CA_BUNDLE``, and ``CURL_CA_BUNDLE``.  The bundle is used by the HTTP
+checks; Chromium uses the operating system trust store.  Fixing the nginx chain
+is preferred over ``--staging-insecure``.
 ```
 
 ## Stress tests

@@ -67,6 +67,7 @@ nano .env
   - Default: `abstracts.db`
 
 The configuration automatically detects the database type based on the format:
+
 - URLs starting with `postgresql://`, `sqlite://`, or other database schemes are treated as database URLs
 - Other values are treated as SQLite file paths (relative to DATA_DIR unless absolute)
 
@@ -125,6 +126,42 @@ uv run python scripts/migrate_pg_search_indexes.py --paper-db "$PAPER_DB" --drop
 
 For container deployments, see [Docker: Create PostgreSQL search indexes](docker.md#create-postgresql-search-indexes).
 
+##### Schema migrations
+
+The paper database schema is versioned with [Alembic](https://alembic.sqlalchemy.org/).
+Migrations ship inside the package (`abstracts_explorer.db.migrations`) and are
+applied at startup by default, behind a PostgreSQL advisory lock (or a file lock
+for SQLite) so concurrent processes cannot race.
+
+- **AUTO_MIGRATE**: Apply pending migrations at startup (default: `true`). When
+  set to `false`, the application only verifies the schema revision and refuses
+  to start if the database is behind.
+
+The web server's `/health` endpoint only issues a `SELECT 1` on a direct
+connection; it never applies or joins a migration. Container startup health
+checks are configured to tolerate long migrations without restarting the
+container (see [Docker: Startup and health checks](docker.md#startup-and-health-checks)).
+
+Fresh databases are created from the current models and stamped at the head
+revision. Existing databases from before Alembic was introduced are assumed to
+match the baseline schema and are stamped at head on first start; bring any
+lagging database up to the baseline with the relevant backfill script first.
+
+Inspect and manage the schema with the `db` command group:
+
+```bash
+abstracts-explorer db status          # current, head, and pending revisions
+abstracts-explorer db migrate         # apply pending migrations
+abstracts-explorer db migrate --dry-run
+abstracts-explorer db stamp head      # mark a revision without running it
+abstracts-explorer db downgrade base  # destructive; see docs/docker.md
+```
+
+`READ_ONLY=true` never writes: the schema is verified against the head revision
+instead. Downgrades may drop columns or tables and lose data; the OCI registry is
+the recovery path (`abstracts-explorer registry push` before risky changes and
+`abstracts-explorer registry pull` to restore).
+
 ##### Metadata cache
 
 - **METADATA_CACHE_TTL**: Time-to-live in seconds for cached database metadata
@@ -167,6 +204,7 @@ For container deployments, see [Docker: Create PostgreSQL search indexes](docker
   - Default: `chroma_db`
 
 The configuration automatically detects the type based on the format:
+
 - URLs starting with `http://` or `https://` are treated as remote ChromaDB services
 - Other values are treated as local file paths (relative to DATA_DIR unless absolute)
 

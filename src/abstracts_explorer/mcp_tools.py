@@ -16,51 +16,23 @@ import logging
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Any, Optional, Tuple
 
-from abstracts_explorer.mcp_server import (
-    get_conference_topics,
-    get_topic_evolution,
-    search_papers,
-    get_cluster_visualization,
+from abstracts_explorer.mcp import (
     analyze_topic_relevance,
+    get_cluster_visualization,
+    get_conference_topics,
     get_paper_details,
-    summarize_interesting_papers,
+    get_topic_evolution,
     recommend_related_papers,
+    search_papers,
     suggest_authors_to_meet,
     suggest_search_terms_from_orcid,
+    summarize_interesting_papers,
 )
+from abstracts_explorer.mcp.errors import tool_error_json
 from abstracts_explorer.paper_utils import paper_citation_key
 from abstracts_explorer.utils.paper_presentation import truncate_abstract
 
 logger = logging.getLogger(__name__)
-
-TOOL_DESCRIPTIONS: Dict[str, str] = {
-    "search_papers": "Search for papers on a specific topic. Returns relevant papers from the database.",
-    "get_conference_topics": "Get the main research topics of a conference.",
-    "analyze_topic_relevance": (
-        "Analyze the relevance and popularity of a research topic by counting "
-        "papers within a specified distance in embedding space."
-    ),
-    "get_topic_evolution": "Analyze how a specific topic has evolved over the years.",
-    "get_cluster_visualization": "Retrieve pre-computed visualization data for clustered embeddings.",
-    "get_paper_details": "Get detailed metadata for one or more papers by title or paper ID.",
-    "summarize_interesting_papers": "Summarize the papers the user marked as interesting.",
-    "recommend_related_papers": "Recommend further papers based on the user's interesting papers.",
-    "suggest_authors_to_meet": "Suggest authors to meet based on the user's interesting papers.",
-    "suggest_search_terms_from_orcid": ("Suggest paper search terms based on a researcher's public ORCID record."),
-}
-
-TOOL_ARGUMENT_EXAMPLES: Dict[str, str] = {
-    "search_papers": '{"topic_keywords": "deep learning", "conference": "NeurIPS", "limit": 5}',
-    "get_conference_topics": '{"conferences": ["NeurIPS"], "years": [2025]}',
-    "analyze_topic_relevance": '{"topic": "transformers", "conferences": ["NeurIPS"], "distance_threshold": 1.1}',
-    "get_topic_evolution": '{"topic_keywords": "reinforcement learning", "conferences": ["NeurIPS"], "start_year": 2020}',
-    "get_cluster_visualization": '{"conferences": ["NeurIPS"], "years": [2025]}',
-    "get_paper_details": '{"title": "attention is all you need"}',
-    "summarize_interesting_papers": '{"conference": "ICLR", "years": [2026]}',
-    "recommend_related_papers": '{"conferences": ["ICLR"], "years": [2026], "limit": 10}',
-    "suggest_authors_to_meet": '{"conferences": ["ICLR"], "years": [2026], "limit": 10, "paper_limit": 50}',
-    "suggest_search_terms_from_orcid": '{"orcid": "0000-0002-2315-9247", "max_terms": 15}',
-}
 
 
 def abbreviate_result(text: str, max_length: int = 200) -> str:
@@ -87,11 +59,6 @@ def abbreviate_result(text: str, max_length: int = 200) -> str:
 def _identity(value: Any) -> Any:
     """Return *value* unchanged."""
     return value
-
-
-def _as_list(value: Any) -> List[Any]:
-    """Wrap a scalar in a list; keep lists unchanged."""
-    return value if isinstance(value, list) else [value]
 
 
 def _paper_citation_label(paper: Dict[str, Any], paper_numbers: Optional[Dict[str, int]]) -> Optional[str]:
@@ -187,83 +154,95 @@ class NormRule:
     drop_on_error: bool = False
 
 
-SEARCH_PAPERS_RULES = [
+@dataclass(frozen=True)
+class ToolSpec:
+    """
+    Single registry entry describing an MCP tool.
+
+    Parameters
+    ----------
+    name : str
+        Tool name as exposed to the LLM.
+    func : callable
+        Tool implementation.
+    rules : list of NormRule
+        Argument-normalization rules applied before dispatch.
+    description : str
+        Short tool description used in prompts.
+    example : str
+        Example JSON arguments used in prompts.
+    formatter : callable
+        Result formatter accepting ``(data, paper_numbers)``.
+    """
+
+    name: str
+    func: Callable[..., str]
+    rules: Tuple[NormRule, ...]
+    description: str
+    example: str
+    formatter: Callable[[Dict[str, Any], Optional[Dict[str, int]]], str]
+
+
+CONFERENCE_YEARS_RULES = (
+    NormRule("conferences", ("conference",), _to_conference_list),
+    NormRule("years", ("year",), _to_int_list_or_none),
+)
+
+SEARCH_PAPERS_RULES = (
     NormRule("years", ("year",), _to_int_list_or_none),
     NormRule("sessions", ("session",), _to_conference_list),
-    NormRule("topic_keywords", ("query",), _join_list),
+    NormRule("topic_keywords", ("topic", "query"), _join_list),
     NormRule("conference", ("conferences",), _first_or_none),
-    NormRule(
-        "limit",
-        ("n_results", "num_results", "max_results", "count"),
-        int,
-        drop_on_error=True,
-    ),
-]
+    NormRule("limit", ("n_results", "num_results", "max_results", "count"), int, drop_on_error=True),
+)
 
-GET_TOPIC_EVOLUTION_RULES = [
-    NormRule("topic_keywords", (), _join_list),
-    NormRule("start_year", (), _first_int_or_none),
-    NormRule("end_year", (), _first_int_or_none),
-]
-
-GET_CONFERENCE_TOPICS_RULES = [
+GET_TOPIC_EVOLUTION_RULES = (
+    NormRule("topic_keywords", ("topic",), _join_list),
     NormRule("conferences", ("conference",), _to_conference_list),
+    NormRule("start_year", ("start",), _first_int_or_none),
+    NormRule("end_year", ("end",), _first_int_or_none),
+)
+
+ANALYZE_TOPIC_RELEVANCE_RULES = (
+    NormRule("topic", ("topic_keywords",), _join_list),
     NormRule("years", ("year",), _to_int_list_or_none),
-]
-
-GET_CLUSTER_VISUALIZATION_RULES = [
     NormRule("conferences", ("conference",), _to_conference_list),
-    NormRule("years", ("year",), _to_int_list_or_none),
-]
+)
 
-ANALYZE_TOPIC_RELEVANCE_RULES = [
-    NormRule("topic", (), _join_list),
-    NormRule("conferences", ("conference",), _to_conference_list),
-]
+GET_PAPER_DETAILS_RULES = (
+    NormRule("year", ("years",), _first_int_or_none),
+    NormRule("conference", ("conferences",), _first_or_none),
+    NormRule("paper_id", ("paper_ids",), _first_or_none),
+)
 
-GET_PAPER_DETAILS_RULES = [
-    NormRule("year", (), _first_int_or_none),
-    NormRule("conference", (), _first_or_none),
-]
-
-SUGGEST_SEARCH_TERMS_FROM_ORCID_RULES = [
+SUGGEST_SEARCH_TERMS_FROM_ORCID_RULES = (
     NormRule("orcid", ("orcid_id", "orcidId", "id"), _first_or_none),
-    NormRule(
-        "max_terms",
-        ("limit", "n_terms", "num_terms", "max_results"),
-        int,
-        drop_on_error=True,
-    ),
+    NormRule("max_terms", ("limit", "n_terms", "num_terms", "max_results"), int, drop_on_error=True),
     NormRule("min_year", (), _first_int_or_none),
     NormRule("max_works", ("n_works", "num_works"), int, drop_on_error=True),
-]
+)
 
 
-def _interesting_paper_rules(array_conference: bool) -> List[NormRule]:
+def _interesting_paper_rules(array_conference: bool) -> Tuple[NormRule, ...]:
     """Build normalization rules for the interesting-paper tools."""
     if array_conference:
         conference_rule = NormRule("conferences", ("conference",), _to_conference_list)
     else:
         conference_rule = NormRule("conference", ("conferences",), _first_or_none)
 
-    return [
-        NormRule("paper_ids", ("ids", "paper_uids", "uids"), _to_paper_ids),
+    return (
+        NormRule("paper_ids", ("paper_id", "ids", "paper_uids", "uids"), _to_paper_ids),
         NormRule("years", ("year",), _to_int_list_or_none),
         conference_rule,
-        NormRule(
-            "limit",
-            ("n_results", "num_results", "max_results", "count"),
-            int,
-            drop_on_error=True,
-        ),
-    ]
+        NormRule("limit", ("n_results", "num_results", "max_results", "count"), int, drop_on_error=True),
+    )
 
 
 INTERESTING_PAPER_SINGLE_RULES = _interesting_paper_rules(array_conference=False)
 INTERESTING_PAPER_ARRAY_RULES = _interesting_paper_rules(array_conference=True)
 
 
-def _normalize_args(arguments: Dict[str, Any], rules: List[NormRule]) -> Dict[str, Any]:
+def _normalize_args(arguments: Dict[str, Any], rules: Tuple[NormRule, ...]) -> Dict[str, Any]:
     """
     Normalize argument shapes produced by LLMs using declarative rules.
 
@@ -271,7 +250,7 @@ def _normalize_args(arguments: Dict[str, Any], rules: List[NormRule]) -> Dict[st
     ----------
     arguments : dict
         Raw arguments dict from the LLM.
-    rules : list of NormRule
+    rules : tuple of NormRule
         Rules to apply in order.
 
     Returns
@@ -310,7 +289,7 @@ def _normalize_args(arguments: Dict[str, Any], rules: List[NormRule]) -> Dict[st
 def _execute_tool(
     func: Callable,
     arguments: Dict[str, Any],
-    rules: List[NormRule],
+    rules: Tuple[NormRule, ...],
 ) -> Any:
     """Normalize arguments, filter unknown keys, and invoke *func*."""
     args = _filter_unknown_kwargs(func, _normalize_args(arguments, rules))
@@ -384,55 +363,19 @@ def execute_mcp_tool(tool_name: str, arguments: Dict[str, Any]) -> str:
     """
     logger.info("Executing MCP tool: %s with argument keys: %s", tool_name, sorted(arguments))
 
-    try:
-        if tool_name == "analyze_topic_relevance":
-            result = _execute_tool(analyze_topic_relevance, arguments, ANALYZE_TOPIC_RELEVANCE_RULES)
-        elif tool_name == "get_conference_topics":
-            result = _execute_tool(get_conference_topics, arguments, GET_CONFERENCE_TOPICS_RULES)
-        elif tool_name == "get_topic_evolution":
-            result = _execute_tool(get_topic_evolution, arguments, GET_TOPIC_EVOLUTION_RULES)
-        elif tool_name == "search_papers":
-            result = _execute_tool(search_papers, arguments, SEARCH_PAPERS_RULES)
-        elif tool_name == "get_cluster_visualization":
-            result = _execute_tool(get_cluster_visualization, arguments, GET_CLUSTER_VISUALIZATION_RULES)
-        elif tool_name == "get_paper_details":
-            result = _execute_tool(get_paper_details, arguments, GET_PAPER_DETAILS_RULES)
-        elif tool_name == "summarize_interesting_papers":
-            result = _execute_tool(
-                summarize_interesting_papers,
-                arguments,
-                INTERESTING_PAPER_SINGLE_RULES,
-            )
-        elif tool_name == "recommend_related_papers":
-            result = _execute_tool(
-                recommend_related_papers,
-                arguments,
-                INTERESTING_PAPER_ARRAY_RULES,
-            )
-        elif tool_name == "suggest_authors_to_meet":
-            result = _execute_tool(
-                suggest_authors_to_meet,
-                arguments,
-                INTERESTING_PAPER_ARRAY_RULES,
-            )
-        elif tool_name == "suggest_search_terms_from_orcid":
-            result = _execute_tool(
-                suggest_search_terms_from_orcid,
-                arguments,
-                SUGGEST_SEARCH_TERMS_FROM_ORCID_RULES,
-            )
-        else:
-            # Return error JSON for unknown tools
-            error_result = {"error": f"Unknown MCP tool: {tool_name}"}
-            result = json.dumps(error_result, indent=2)
+    spec = TOOL_SPECS.get(tool_name)
+    if spec is None:
+        logger.warning("Unknown MCP tool requested: %s", tool_name)
+        return tool_error_json(f"Unknown MCP tool: {tool_name}")
 
+    try:
+        func = globals().get(tool_name, spec.func)
+        result = _execute_tool(func, arguments, spec.rules)
         logger.info("MCP tool %s returned: %s", tool_name, abbreviate_result(result))
         return result
-
     except Exception as e:
-        logger.error(f"MCP tool execution failed: {str(e)}")
-        error_result = {"error": f"Tool execution failed: {str(e)}"}
-        return json.dumps(error_result, indent=2)
+        logger.error("MCP tool execution failed: %s", e)
+        return tool_error_json(f"Tool execution failed: {str(e)}")
 
 
 def format_tool_result_for_llm(tool_name: str, result: str, paper_numbers: Optional[Dict[str, int]] = None) -> str:
@@ -460,39 +403,21 @@ def format_tool_result_for_llm(tool_name: str, result: str, paper_numbers: Optio
     """
     try:
         result_data = json.loads(result)
-
-        # Check for errors
-        if "error" in result_data:
-            return f"Tool execution failed: {result_data['error']}"
-
-        # Format based on tool type
-        if tool_name == "analyze_topic_relevance":
-            return _format_topic_relevance_result(result_data, paper_numbers)
-        elif tool_name == "get_conference_topics":
-            return _format_conference_topics_result(result_data)
-        elif tool_name == "get_topic_evolution":
-            return _format_topic_evolution_result(result_data)
-        elif tool_name == "search_papers":
-            return _format_search_papers_result(result_data, paper_numbers)
-        elif tool_name == "get_cluster_visualization":
-            return _format_visualization_result(result_data)
-        elif tool_name == "get_paper_details":
-            return _format_paper_details_result(result_data, paper_numbers)
-        elif tool_name == "summarize_interesting_papers":
-            return _format_summarize_interesting_papers_result(result_data, paper_numbers)
-        elif tool_name == "recommend_related_papers":
-            return _format_recommend_related_papers_result(result_data, paper_numbers)
-        elif tool_name == "suggest_authors_to_meet":
-            return _format_suggest_authors_to_meet_result(result_data)
-        elif tool_name == "suggest_search_terms_from_orcid":
-            return _format_suggest_search_terms_from_orcid_result(result_data)
-        else:
-            # Return raw result for unknown tools
-            return result
-
     except json.JSONDecodeError:
         logger.warning(f"Failed to parse tool result as JSON: {result[:100]}...")
         return result
+
+    if "error" in result_data:
+        message = str(result_data["error"])
+        if message.startswith("Tool execution failed:"):
+            return message
+        return f"Tool execution failed: {message}"
+
+    spec = TOOL_SPECS.get(tool_name)
+    if spec is None:
+        logger.warning("No formatter registered for MCP tool: %s", tool_name)
+        return result
+    return spec.formatter(result_data, paper_numbers)
 
 
 def _format_topic_relevance_result(data: Dict[str, Any], paper_numbers: Optional[Dict[str, int]] = None) -> str:
@@ -541,8 +466,14 @@ def _format_topic_relevance_result(data: Dict[str, Any], paper_numbers: Optional
     return "\n".join(lines)
 
 
-def _format_conference_topics_result(data: Dict[str, Any]) -> str:
+def _format_conference_topics_result(data: Dict[str, Any], paper_numbers: Optional[Dict[str, int]] = None) -> str:
     """Format conference topics result for LLM."""
+    conference_results = data.get("conference_results")
+    if isinstance(conference_results, list) and conference_results:
+        sections = [_format_conference_topics_result(item) for item in conference_results if isinstance(item, dict)]
+        if sections:
+            return "\n\n".join(sections)
+
     conference = data.get("conference", "unknown")
     total = data.get("total_papers", 0)
     n_topics = data.get("n_topics", 0)
@@ -564,7 +495,7 @@ def _format_conference_topics_result(data: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _format_topic_evolution_result(data: Dict[str, Any]) -> str:
+def _format_topic_evolution_result(data: Dict[str, Any], paper_numbers: Optional[Dict[str, int]] = None) -> str:
     """Format topic evolution result for LLM."""
     lines = [f"Topic Evolution Analysis for '{data.get('topic', 'unknown')}':\n"]
 
@@ -614,7 +545,7 @@ def _format_search_papers_result(data: Dict[str, Any], paper_numbers: Optional[D
     return "\n".join(lines)
 
 
-def _format_visualization_result(data: Dict[str, Any]) -> str:
+def _format_visualization_result(data: Dict[str, Any], paper_numbers: Optional[Dict[str, int]] = None) -> str:
     """Format visualization result for LLM."""
     lines = ["Cluster Visualization Data Generated:\n"]
 
@@ -624,9 +555,6 @@ def _format_visualization_result(data: Dict[str, Any]) -> str:
 
     lines.append(f"Generated {n_dims}D visualization with {n_points} points")
     lines.append(f"Clusters: {stats.get('n_clusters', 0)}")
-
-    if data.get("visualization_saved"):
-        lines.append(f"Saved to: {data.get('output_path')}")
 
     return "\n".join(lines)
 
@@ -801,7 +729,9 @@ def _format_author_location(paper: Dict[str, Any]) -> str:
     return f" — {', '.join(parts)}" if parts else ""
 
 
-def _format_suggest_authors_to_meet_result(data: Dict[str, Any]) -> str:
+def _format_suggest_authors_to_meet_result(
+    data: Dict[str, Any], paper_numbers: Optional[Dict[str, int]] = None
+) -> str:
     """Format suggested authors to meet for the LLM."""
     authors = data.get("authors", [])
     lines = [f"Suggested Authors to Meet ({len(authors)} found):\n"]
@@ -844,7 +774,9 @@ def _format_suggest_authors_to_meet_result(data: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _format_suggest_search_terms_from_orcid_result(data: Dict[str, Any]) -> str:
+def _format_suggest_search_terms_from_orcid_result(
+    data: Dict[str, Any], paper_numbers: Optional[Dict[str, int]] = None
+) -> str:
     """Format ORCID search-term suggestions for the LLM."""
     orcid_id = data.get("orcid", "unknown")
     name = data.get("name") or "Unknown researcher"
@@ -877,3 +809,90 @@ def _format_suggest_search_terms_from_orcid_result(data: Dict[str, Any]) -> str:
             lines.append(f"  - {title}")
 
     return "\n".join(lines)
+
+
+TOOL_SPECS: Dict[str, ToolSpec] = {
+    "search_papers": ToolSpec(
+        name="search_papers",
+        func=search_papers,
+        rules=SEARCH_PAPERS_RULES,
+        description="Search for papers on a specific topic. Returns relevant papers from the database.",
+        example='{"topic_keywords": "deep learning", "conference": "NeurIPS", "limit": 5}',
+        formatter=_format_search_papers_result,
+    ),
+    "get_conference_topics": ToolSpec(
+        name="get_conference_topics",
+        func=get_conference_topics,
+        rules=CONFERENCE_YEARS_RULES,
+        description="Get the main research topics of a conference.",
+        example='{"conferences": ["NeurIPS"], "years": [2025]}',
+        formatter=_format_conference_topics_result,
+    ),
+    "analyze_topic_relevance": ToolSpec(
+        name="analyze_topic_relevance",
+        func=analyze_topic_relevance,
+        rules=ANALYZE_TOPIC_RELEVANCE_RULES,
+        description=(
+            "Analyze the relevance and popularity of a research topic by counting "
+            "papers within a specified distance in embedding space."
+        ),
+        example='{"topic": "transformers", "conferences": ["NeurIPS"], "distance_threshold": 1.1}',
+        formatter=_format_topic_relevance_result,
+    ),
+    "get_topic_evolution": ToolSpec(
+        name="get_topic_evolution",
+        func=get_topic_evolution,
+        rules=GET_TOPIC_EVOLUTION_RULES,
+        description="Analyze how a specific topic has evolved over the years.",
+        example='{"topic_keywords": "reinforcement learning", "conferences": ["NeurIPS"], "start_year": 2020}',
+        formatter=_format_topic_evolution_result,
+    ),
+    "get_cluster_visualization": ToolSpec(
+        name="get_cluster_visualization",
+        func=get_cluster_visualization,
+        rules=CONFERENCE_YEARS_RULES,
+        description="Retrieve pre-computed visualization data for clustered embeddings.",
+        example='{"conferences": ["NeurIPS"], "years": [2025]}',
+        formatter=_format_visualization_result,
+    ),
+    "get_paper_details": ToolSpec(
+        name="get_paper_details",
+        func=get_paper_details,
+        rules=GET_PAPER_DETAILS_RULES,
+        description="Get detailed metadata for one or more papers by title or paper ID.",
+        example='{"title": "attention is all you need"}',
+        formatter=_format_paper_details_result,
+    ),
+    "summarize_interesting_papers": ToolSpec(
+        name="summarize_interesting_papers",
+        func=summarize_interesting_papers,
+        rules=INTERESTING_PAPER_SINGLE_RULES,
+        description="Summarize the papers the user marked as interesting.",
+        example='{"conference": "ICLR", "years": [2026]}',
+        formatter=_format_summarize_interesting_papers_result,
+    ),
+    "recommend_related_papers": ToolSpec(
+        name="recommend_related_papers",
+        func=recommend_related_papers,
+        rules=INTERESTING_PAPER_ARRAY_RULES,
+        description="Recommend further papers based on the user's interesting papers.",
+        example='{"conferences": ["ICLR"], "years": [2026], "limit": 10}',
+        formatter=_format_recommend_related_papers_result,
+    ),
+    "suggest_authors_to_meet": ToolSpec(
+        name="suggest_authors_to_meet",
+        func=suggest_authors_to_meet,
+        rules=INTERESTING_PAPER_ARRAY_RULES,
+        description="Suggest authors to meet based on the user's interesting papers.",
+        example='{"conferences": ["ICLR"], "years": [2026], "limit": 10, "paper_limit": 50}',
+        formatter=_format_suggest_authors_to_meet_result,
+    ),
+    "suggest_search_terms_from_orcid": ToolSpec(
+        name="suggest_search_terms_from_orcid",
+        func=suggest_search_terms_from_orcid,
+        rules=SUGGEST_SEARCH_TERMS_FROM_ORCID_RULES,
+        description="Suggest paper search terms based on a researcher's public ORCID record.",
+        example='{"orcid": "0000-0002-2315-9247", "max_terms": 15}',
+        formatter=_format_suggest_search_terms_from_orcid_result,
+    ),
+}

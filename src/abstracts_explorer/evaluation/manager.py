@@ -1,18 +1,18 @@
 """
-Evaluator facade composing generation and running mixins.
+EvaluationManager facade composing generation and running mixins.
 """
 
 from typing import Optional
 
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 from abstracts_explorer.evaluation.errors import EvaluationError
 from abstracts_explorer.evaluation.generator import GeneratorMixin
 from abstracts_explorer.evaluation.runner import RunnerMixin
 
 
-class Evaluator(GeneratorMixin, RunnerMixin):
+class EvaluationManager(GeneratorMixin, RunnerMixin):
     """
     Automatic evaluation of the RAG system.
 
@@ -36,7 +36,7 @@ class Evaluator(GeneratorMixin, RunnerMixin):
     >>> em = EmbeddingsManager()
     >>> em.create_collection()
     >>> with DatabaseManager() as db:
-    ...     evaluator = Evaluator(em, db)
+    ...     evaluator = EvaluationManager(em, db)
     ...     pairs = evaluator.generate_qa_pairs(n_pairs_per_tool=2)
     ...     evaluator.store_qa_pairs(pairs)
     ...     run_id = evaluator.run_evaluation()
@@ -48,7 +48,7 @@ class Evaluator(GeneratorMixin, RunnerMixin):
         embeddings_manager: EmbeddingsManager,
         db: DatabaseManager,
         model: Optional[str] = None,
-    ):
+    ) -> None:
         if embeddings_manager is None:
             raise EvaluationError("embeddings_manager is required.")
         if db is None:

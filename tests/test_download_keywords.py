@@ -43,7 +43,7 @@ class TestDownloadKeywordGeneration:
     def test_generates_keywords_after_adding_papers(self, tmp_path):
         db = MagicMock()
         db.__enter__.return_value = db
-        db.add_papers.return_value = 1
+        db.add_papers.return_value = ["uid"]
 
         with (
             patch("abstracts_explorer.cli.download.get_all_plugins", return_value=[_plugin()]),
@@ -59,7 +59,7 @@ class TestDownloadKeywordGeneration:
     def test_generation_failure_does_not_fail_download(self, tmp_path):
         db = MagicMock()
         db.__enter__.return_value = db
-        db.add_papers.return_value = 1
+        db.add_papers.return_value = ["uid"]
 
         with (
             patch("abstracts_explorer.cli.download.get_all_plugins", return_value=[_plugin()]),

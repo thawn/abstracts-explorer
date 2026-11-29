@@ -33,6 +33,8 @@ def run_mcp_server(
     --------
     >>> run_mcp_server(host="0.0.0.0", port=8000)
     """
+    import abstracts_explorer.mcp.tools  # noqa: F401  (registers MCP tools)
+
     logger.info(f"Starting MCP server on {host}:{port} with {transport} transport")
 
     if transport == "stdio":

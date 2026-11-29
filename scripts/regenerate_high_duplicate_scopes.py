@@ -41,7 +41,7 @@ from tqdm import tqdm
 
 from abstracts_explorer.clustering.pipeline import compute_clusters_with_cache
 from abstracts_explorer.config import get_config
-from abstracts_explorer.database import DatabaseManager
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 
 STATE_FILENAME = "regenerate_high_duplicate_scopes.state.json"

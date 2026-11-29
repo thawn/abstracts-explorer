@@ -17,6 +17,15 @@ Guidance for AI coding agents working on **abstracts-explorer** (Python package 
 - NumPy-style docstrings on all public functions/classes/methods.
 - No comments unless asked.
 
+## Constants
+
+- Reusable package constants live in the nearest `constants.py`; root
+  `constants.py` is only for cross-package primitives.
+- Use `UPPER_SNAKE_CASE`; `_UPPER_SNAKE_CASE` is module-private and must not
+  be imported across modules. Do not create `_X = X` aliases.
+- See [the constants conventions](docs/contributing.md#constants) for naming,
+  unit suffixes, and what stays module-local.
+
 ## Test Driven Development
 
 - Write a failing test first, then implement the feature/bugfix, then run tests to verify.
@@ -48,6 +57,7 @@ them with `--no-verify` unless explicitly asked.
   - `rag/`: agent, tool wrappers, conversation, extraction.
   - `evaluation/`: prompts, formatting, generator, runner.
   - `interesting_papers/`: loading, summary, recommendations.
+  - `keywords/`: keyword extraction, aggregation, and generation.
   - `export/`: markdown/ZIP export (`export_utils.py` is a facade).
   - `utils/`: shared time/json/url/conference/paper-presentation helpers.
   - Top-level: `config.py`, `db_models.py`, `paper_utils.py`, `registry.py`, `rate_limiter.py`, `metadata_cache.py`, `llm_utils.py`, `web_ui/` (Flask + `request_services.py` + TypeScript modules bundled with esbuild).
@@ -67,8 +77,21 @@ them with `--no-verify` unless explicitly asked.
 - Python: pytest + pytest-mock. Coverage target >90%.
 - Frontend: Jest + jsdom via `@swc/jest` for TypeScript sources. Coverage target >80%.
 - Mock external services (APIs, LLM backends, DBs). Tests must skip gracefully when optional services are unavailable.
+- Default selection excludes `slow`, `e2e`, and `stress`; run those explicitly with
+  `uv run pytest -m e2e` / `-m slow` / `-m stress`.
+- Tests run in parallel by default (`-n auto --dist loadgroup` via pytest-xdist).
+  Use `uv run pytest -n0` to force serial execution. `staging`, `stress`, and
+  `requires_lm_studio` tests are pinned to single workers with `xdist_group`;
+  selecting staging tests automatically disables xdist entirely (forced serial).
+- Slow suites are mutually exclusive by CI selection using the precedence
+  `staging` > `requires_lm_studio` > `e2e` (capability markers may still overlap):
+  `e2e and not requires_lm_studio and not staging`,
+  `requires_lm_studio and not staging` (run with `-n0`),
+  `staging` (manual against a live deployment). CI runs E2E and LLM in separate
+  jobs; staging is not run in CI.
 - Commands:
   - `uv run pytest`
+  - `uv run pytest -n0` (serial)
   - `uv run pytest --cov=src/abstracts_explorer`
   - `uv run pytest tests/test_database.py::test_add_paper`
   - `npm run typecheck` (tsc --noEmit)
@@ -78,8 +101,11 @@ them with `--no-verify` unless explicitly asked.
 ## Configuration
 
 - Priority: CLI args > env vars > `.env` > built-in defaults.
-- Key vars: `CHAT_MODEL`, `EMBEDDING_MODEL`, `LLM_BACKEND_URL`, `LLM_BACKEND_AUTH_TOKEN`, `PAPER_DB` (SQLite path or PostgreSQL URL), `EMBEDDING_DB`, `COLLECTION_NAME`, `MAX_CONTEXT_PAPERS`, `DATA_DIR`, `WEB_UI_THREADS`.
+- Key vars: `CHAT_MODEL`, `EMBEDDING_MODEL`, `LLM_BACKEND_URL`, `LLM_BACKEND_AUTH_TOKEN`, `PAPER_DB` (SQLite path or PostgreSQL URL), `EMBEDDING_DB`, `COLLECTION_NAME`, `MAX_CONTEXT_PAPERS`, `DATA_DIR`, `WEB_UI_THREADS`, `AUTO_MIGRATE`.
 - Access via `get_config()` from `abstracts_explorer.config`.
+- Schema is versioned with Alembic (`src/abstracts_explorer/db/migrations/`); new
+  changes need a revision (`uv run alembic revision --autogenerate -m ...`).
+  Inspect/apply with `abstracts-explorer db status|migrate`.
 - Never commit `.env` or secrets.
 
 ## Architecture Notes

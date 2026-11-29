@@ -10,6 +10,7 @@ import requests
 
 from abstracts_explorer import orcid
 from abstracts_explorer.orcid import (
+    ORCID_TERM_TIMEOUT,
     OrcidError,
     fetch_orcid_record,
     normalize_orcid_id,
@@ -364,7 +365,7 @@ class TestSuggestSearchTerms:
 
         suggest_search_terms_from_orcid("0000-0002-2315-9247", client=Mock())
 
-        assert mock_chat.call_args.kwargs["timeout"] <= orcid._ORCID_TERM_TIMEOUT
+        assert mock_chat.call_args.kwargs["timeout"] <= ORCID_TERM_TIMEOUT
 
     @patch("abstracts_explorer.orcid.chat_completion_text")
     @patch("abstracts_explorer.orcid.fetch_orcid_record")

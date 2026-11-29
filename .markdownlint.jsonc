@@ -1,0 +1,6 @@
+{
+  // The documentation intentionally contains long tables, code samples, and
+  // links, as well as MyST admonitions whose bodies are indented.
+  "MD013": false,
+  "MD046": false
+}

@@ -8,13 +8,11 @@ from datetime import datetime
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 from urllib.parse import quote, urlsplit
 
+from abstracts_explorer.export.constants import DEFAULT_FILENAME, MAX_FILENAME_LENGTH
 from abstracts_explorer.utils.time_utils import format_timestamp
 from abstracts_explorer.utils.url_utils import paper_pdf_url
 
 logger = logging.getLogger(__name__)
-
-_MAX_FILENAME_LENGTH = 50
-_DEFAULT_FILENAME = "unknown"
 
 
 def _coerce_priority(value: Any) -> int:
@@ -54,12 +52,12 @@ def _safe_http_url(value: Any) -> Optional[str]:
     return quote(url, safe=":/?#[]@!$&'*+,;=%")
 
 
-def _sanitize_filename_base(value: Any, max_length: int = _MAX_FILENAME_LENGTH) -> str:
+def _sanitize_filename_base(value: Any, max_length: int = MAX_FILENAME_LENGTH) -> str:
     """Sanitize a search term into a deterministic filename base."""
     safe_name = re.sub(r"[^\w\s-]", "", str(value)).strip().replace(" ", "_")
     safe_name = re.sub(r"[\r\n\t]+", "_", safe_name)
     safe_name = safe_name[:max_length]
-    return safe_name or _DEFAULT_FILENAME
+    return safe_name or DEFAULT_FILENAME
 
 
 def build_search_term_filename_map(
@@ -88,7 +86,7 @@ def build_search_term_filename_map(
         counter = 2
         while candidate.lower() in used:
             suffix = f"_{counter}"
-            candidate = f"{base[: max(0, _MAX_FILENAME_LENGTH - len(suffix))]}{suffix}"
+            candidate = f"{base[: max(0, MAX_FILENAME_LENGTH - len(suffix))]}{suffix}"
             counter += 1
         used.add(candidate.lower())
         filenames[search_term] = f"{candidate}.md"

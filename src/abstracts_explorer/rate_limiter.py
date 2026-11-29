@@ -132,6 +132,7 @@ class TokenBucketRateLimiter:
                 self._refill()
 
             self._tokens -= tokens
+            self._record_token_grant(self._last_update)
 
     def try_acquire(self, tokens: float = 1.0) -> bool:
         """
@@ -199,6 +200,7 @@ class TokenBucketRateLimiter:
                 self._refill()
 
             self._tokens -= tokens
+            self._record_token_grant(self._last_update)
 
     def _refill(self) -> None:
         """
@@ -210,6 +212,20 @@ class TokenBucketRateLimiter:
         elapsed = now - self._last_update
         self._tokens = min(self._max_tokens, self._tokens + elapsed * self._rate)
         self._last_update = now
+
+    def _record_token_grant(self, now: float) -> None:
+        """
+        Record the instant a token was granted.
+
+        Called with the bucket lock held after tokens are consumed. Subclasses
+        can override this to observe precise grant times without altering the
+        rate-limiting algorithm. The default implementation does nothing.
+
+        Parameters
+        ----------
+        now : float
+            Monotonic timestamp of the token grant.
+        """
 
     @property
     def requests_per_minute(self) -> int:
@@ -671,3 +687,19 @@ def reset_last_rate_limit() -> None:
     with _last_rate_limit_lock:
         _last_rate_limit_at = None
         _last_rate_limit_delay = 0.0
+
+
+__all__ = [
+    "TokenBucketRateLimiter",
+    "RateLimitedTransport",
+    "get_global_rate_limiter",
+    "set_global_rate_limiter",
+    "RateLimitCooldown",
+    "parse_retry_after_seconds",
+    "CooldownAwareTransport",
+    "get_global_cooldown",
+    "set_global_cooldown",
+    "record_rate_limit",
+    "get_last_rate_limit",
+    "reset_last_rate_limit",
+]
