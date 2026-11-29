@@ -1894,6 +1894,7 @@ class TestWebUIRunServer:
                     with (
                         patch("waitress.serve") as mock_serve,
                         patch("abstracts_explorer.web_ui.app.warm_up"),
+                        patch("abstracts_explorer.web_ui.app._migrate_schema"),
                     ):
                         mock_serve.side_effect = KeyboardInterrupt()
 
@@ -1941,6 +1942,7 @@ class TestPortConflictDetection:
         with (
             patch("abstracts_explorer.web_ui.app.os.path.exists", return_value=True),
             patch("abstracts_explorer.web_ui.app._port_in_use", return_value=True),
+            patch("abstracts_explorer.web_ui.app._migrate_schema"),
             patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config,
         ):
             mock_cfg = Mock()
@@ -1963,6 +1965,7 @@ class TestPortConflictDetection:
         with (
             patch("abstracts_explorer.web_ui.app.os.path.exists", return_value=True),
             patch("abstracts_explorer.web_ui.app._port_in_use", return_value=False),
+            patch("abstracts_explorer.web_ui.app._migrate_schema"),
             patch("abstracts_explorer.web_ui.request_services.get_config") as mock_config,
         ):
             mock_cfg = Mock()

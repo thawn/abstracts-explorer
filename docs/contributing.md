@@ -747,10 +747,20 @@ with db:
 
 **Adding Database Fields:**
 
-1. Update ORM model in `db_models.py`
-2. Create migration if needed (manual for now)
-3. Update `DatabaseManager` methods if necessary
-4. Add tests for new fields
+1. Update ORM model in `db_models.py`.
+2. Generate a migration revision and review it:
+
+   ```bash
+   uv run alembic revision --autogenerate -m "add <field>"
+   ```
+
+   Revisions live in `src/abstracts_explorer/db/migrations/versions/` and are
+   applied automatically at startup (or with `abstracts-explorer db migrate`).
+   Review SQLite batch output, PostgreSQL/SQLite defaults, and constraint names.
+   Implement a best-effort `downgrade()` where feasible; downgrades may be
+   lossy and the OCI registry is the recovery path.
+3. Update `DatabaseManager` methods if necessary.
+4. Add tests for new fields, including a migration round-trip where relevant.
 
 **Testing Different Backends:**
 

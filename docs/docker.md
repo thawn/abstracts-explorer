@@ -364,6 +364,38 @@ script with `--skip-extension`.
 on large databases and temporarily increases disk usage. The script runs
 `ANALYZE papers` after creating the indexes.
 
+#### Schema migrations
+
+The application applies pending schema migrations at startup (`AUTO_MIGRATE=true`,
+the default). Migrations are serialized with a PostgreSQL advisory lock so a
+single container can start safely. Set `AUTO_MIGRATE=false` to only verify the
+revision; the container then refuses to start when the database is behind.
+
+Inspect the schema from inside the container:
+
+```bash
+podman exec abstracts-explorer abstracts-explorer db status
+```
+
+Apply pending migrations manually (for example before switching images):
+
+```bash
+podman exec abstracts-explorer abstracts-explorer db migrate
+```
+
+A fresh database is created from the models and stamped at the head revision.
+Existing databases from before Alembic was introduced are stamped at head on
+first start, so bring a lagging database up to the baseline schema first (for
+example with the helper script above).
+
+Downgrades are destructive and may drop columns or tables. The OCI registry is
+the recovery path: push before a risky change, and pull to restore afterwards.
+
+```bash
+podman exec abstracts-explorer abstracts-explorer db downgrade base --yes
+podman exec abstracts-explorer abstracts-explorer registry pull --conference neurips --year 2025
+```
+
 ## Available Images
 
 Pre-built container images are available from:

@@ -1412,11 +1412,21 @@ def _validate_database(config) -> None:
     raise FileNotFoundError(f"Database not found: {db_path}")
 
 
+def _migrate_schema() -> None:
+    """Apply or verify schema migrations before serving requests."""
+    from abstracts_explorer.db import DatabaseManager
+
+    with DatabaseManager() as database:
+        database.connect()
+        database.create_tables()
+
+
 def _prepare_app(config) -> None:
     """Apply runtime configuration and warm up shared resources."""
     _ensure_secret_key(persist=True)
     _configure_proxy_fix(config)
     init_profiling(app)
+    _migrate_schema()
     warm_up()
 
 

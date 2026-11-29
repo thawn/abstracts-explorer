@@ -5302,6 +5302,8 @@ _LEAF_COMMAND_IDS = [" ".join(path) for path, _ in _LEAF_COMMANDS]
 
 _REQUIRED_COMMAND_ARGS = {
     ("data", "delete"): ["-c", "NeurIPS", "--year", "2025"],
+    ("db", "stamp"): ["head"],
+    ("db", "downgrade"): ["base"],
     ("papers", "search"): ["test query"],
     ("registry", "update-conference-image"): ["-c", "neurips"],
 }
