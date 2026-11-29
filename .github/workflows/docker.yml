@@ -58,6 +58,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       push: ${{ steps.detect.outputs.push }}
+      matrix: ${{ steps.detect.outputs.matrix }}
     steps:
       - name: Detect push permission
         id: detect
@@ -66,7 +67,15 @@ jobs:
             github.event.pull_request.head.repo.full_name == github.repository ||
             contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
             github.event.pull_request.author_association) }}
-        run: echo "push=${PUSH}" >> "${GITHUB_OUTPUT}"
+        run: |
+          # Job-level `if` cannot read the matrix context, so instead build the
+          # matrix dynamically: fork PRs get amd64 only, internal runs get both.
+          if [[ "${PUSH}" == "true" ]]; then
+            echo 'matrix={"include":[{"arch":"amd64","runner":"ubuntu-latest"},{"arch":"arm64","runner":"ubuntu-24.04-arm"}]}' >> "${GITHUB_OUTPUT}"
+          else
+            echo 'matrix={"include":[{"arch":"amd64","runner":"ubuntu-latest"}]}' >> "${GITHUB_OUTPUT}"
+          fi
+          echo "push=${PUSH}" >> "${GITHUB_OUTPUT}"
 
   # Build each architecture on a native runner so no QEMU emulation is needed.
   # Each job pushes its image by digest and shares the digest via an artifact;
@@ -74,16 +83,10 @@ jobs:
   build:
     name: Build (${{ matrix.arch }})
     needs: setup
-    if: needs.setup.outputs.push == 'true' || matrix.arch == 'amd64'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-latest
-          - arch: arm64
-            runner: ubuntu-24.04-arm
+      matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
     permissions:
       contents: read
       packages: write
