@@ -1109,7 +1109,7 @@ def topic_evolution():
     )
 
     from abstracts_explorer.mcp.errors import ToolError
-    from abstracts_explorer.mcp_server import get_topic_evolution as mcp_get_topic_evolution
+    from abstracts_explorer.mcp import get_topic_evolution as mcp_get_topic_evolution
 
     enforce_client_rate_limit(_client_id())
     try:

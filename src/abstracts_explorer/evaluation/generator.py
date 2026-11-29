@@ -17,8 +17,7 @@ from abstracts_explorer.evaluation.prompts import (
 )
 from abstracts_explorer.llm_utils import chat_completion_text
 from abstracts_explorer.mcp_tools import (
-    TOOL_ARGUMENT_EXAMPLES,
-    TOOL_DESCRIPTIONS,
+    TOOL_SPECS,
     execute_mcp_tool,
     format_tool_result_for_llm,
 )
@@ -104,7 +103,7 @@ class GeneratorMixin:
         EvaluationError
             If generation fails.
         """
-        available_tools = list(TOOL_DESCRIPTIONS.keys())
+        available_tools = list(TOOL_SPECS.keys())
         target_tools = tools if tools else available_tools
         invalid = set(target_tools) - set(available_tools)
         if invalid:
@@ -115,8 +114,9 @@ class GeneratorMixin:
 
         for tool_name in target_tools:
             logger.info(f"Generating {n_pairs_per_tool} Q/A pair(s) for tool: {tool_name}")
-            tool_desc = TOOL_DESCRIPTIONS[tool_name]
-            tool_args_example = TOOL_ARGUMENT_EXAMPLES[tool_name]
+            tool_spec = TOOL_SPECS[tool_name]
+            tool_desc = tool_spec.description
+            tool_args_example = tool_spec.example
 
             user_prompt = format_qa_generation_user_prompt(
                 n_pairs=n_pairs_per_tool,
@@ -258,31 +258,27 @@ class GeneratorMixin:
             Formatted tool output, or ``None`` if the tool returned an error or
             the result is not a valid JSON string.
         """
-        try:
-            raw_result = execute_mcp_tool(tool_name, tool_args)
-            if not isinstance(raw_result, str):
-                logger.warning(
-                    f"MCP tool {tool_name} returned unexpected type {type(raw_result).__name__} "
-                    f"(conv {conv_id}, turn {turn}) — skipping pair"
-                )
-                return None
-            try:
-                result_data = json.loads(raw_result)
-            except json.JSONDecodeError as exc:
-                logger.warning(
-                    f"MCP tool {tool_name} returned invalid JSON (conv {conv_id}, turn {turn}): {exc} — skipping pair"
-                )
-                return None
-            if isinstance(result_data, dict) and "error" in result_data:
-                logger.warning(
-                    f"MCP tool {tool_name} returned error (conv {conv_id}, turn {turn}): "
-                    f"{result_data['error']} — skipping pair"
-                )
-                return None
-            return format_tool_result_for_llm(tool_name, raw_result)
-        except Exception as exc:
-            logger.warning(f"MCP tool {tool_name} failed (conv {conv_id}, turn {turn}): {exc} — skipping pair")
+        raw_result = execute_mcp_tool(tool_name, tool_args)
+        if not isinstance(raw_result, str):
+            logger.warning(
+                f"MCP tool {tool_name} returned unexpected type {type(raw_result).__name__} "
+                f"(conv {conv_id}, turn {turn}) — skipping pair"
+            )
             return None
+        try:
+            result_data = json.loads(raw_result)
+        except json.JSONDecodeError as exc:
+            logger.warning(
+                f"MCP tool {tool_name} returned invalid JSON (conv {conv_id}, turn {turn}): {exc} — skipping pair"
+            )
+            return None
+        if isinstance(result_data, dict) and "error" in result_data:
+            logger.warning(
+                f"MCP tool {tool_name} returned error (conv {conv_id}, turn {turn}): "
+                f"{result_data['error']} — skipping pair"
+            )
+            return None
+        return format_tool_result_for_llm(tool_name, raw_result)
 
     def store_qa_pairs(self, pairs: List[Dict[str, Any]]) -> int:
         """

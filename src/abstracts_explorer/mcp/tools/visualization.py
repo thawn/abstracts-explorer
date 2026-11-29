@@ -8,12 +8,12 @@ from typing import Any, Dict, List, Optional
 
 from abstracts_explorer.clustering import ClusteringError, derive_hierarchy_levels
 from abstracts_explorer.mcp import cache, resources, shared_dependencies
+from abstracts_explorer.mcp.constants import MAX_VISUALIZATION_POINTS, VISUALIZATION_HIERARCHY_LEVEL
 from abstracts_explorer.mcp.errors import ToolError
 from abstracts_explorer.mcp.server import mcp
+from abstracts_explorer.utils.conference_utils import resolve_conference_years
 
 logger = logging.getLogger(__name__)
-
-VISUALIZATION_HIERARCHY_LEVEL = 9
 
 
 def _point_cluster_id(point: Dict[str, Any]) -> Optional[int]:
@@ -299,14 +299,7 @@ def get_cluster_visualization(
         payloads: List[Dict[str, Any]] = []
 
         for conf in conferences:
-            # Parse year from conference name if present (e.g. "NeurIPS 2025")
-            parsed_conf, extracted_year = shared_dependencies.parse_conference_year(conf)
-            vis_years = list(years) if years else None
-            if extracted_year is not None:
-                if vis_years is None:
-                    vis_years = [extracted_year]
-                elif extracted_year not in vis_years:
-                    vis_years = sorted(vis_years + [extracted_year])
+            parsed_conf, vis_years = resolve_conference_years(conf, years)
 
             with resources._get_mcp_resources(with_embeddings=False) as (_, db):
                 cached = cache._lookup_clustering_cache(db, config, parsed_conf, vis_years, collection_name)
@@ -324,7 +317,7 @@ def get_cluster_visualization(
         combined = _merge_conference_payloads(payloads)
         all_points = combined["points"]
         total_points = len(all_points)
-        max_points = 1000
+        max_points = MAX_VISUALIZATION_POINTS
 
         result = {
             "n_dimensions": 2,
@@ -344,4 +337,4 @@ def get_cluster_visualization(
         raise
     except Exception as e:
         logger.exception("Failed to generate cluster visualization: %s", e)
-        raise ToolError("Cluster visualization failed; check server logs for details.") from e
+        raise ToolError.from_exception(e, "Cluster visualization failed") from e

@@ -367,7 +367,7 @@ graph TD
     subgraph "MCP Tools (mcp_tools.py)"
         EXEC["execute_mcp_tool<br/>(dispatcher)"]
         NORM["_normalize_args(arguments, rules)"]
-        RULES["NormRule rule tables"]
+        RULES["ToolSpec registry"]
         FORMAT["format_tool_result_for_llm"]
     end
 
@@ -385,7 +385,7 @@ graph TD
             S10["suggest_search_terms_from_orcid"]
         end
 
-        RES["_get_mcp_resources()<br/>_get_clustering_resources()"]
+        RES["_get_mcp_resources()"]
 
     end
 
@@ -536,4 +536,4 @@ resolved. The table records where each concern now lives.
 | 13 | Progress callback definitions | `registry.py` |
 | 14 | Web route error handling | `web_ui/api_utils.py` (`api_error_handler`) |
 | 15 | Timestamps / JSON / URL / conference parsing | `utils/` package |
-| 16 | Tool descriptions/examples (evaluation drift) | `mcp_tools.py` (`TOOL_DESCRIPTIONS`) |
+| 16 | Tool descriptions/examples (evaluation drift) | `mcp_tools.py` (`TOOL_SPECS`) |

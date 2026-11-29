@@ -17,7 +17,7 @@ Complete API documentation for Abstracts Explorer.
 
 ## MCP Integration
 
-- [MCP Server Module](mcp_server.md) — Model Context Protocol server for cluster analysis
+- [MCP Module](mcp_server.md) — Model Context Protocol server for cluster analysis
 - [MCP Tools Module](mcp_tools.md) — MCP tools integration for RAG chat
 
 ## Utilities
@@ -37,7 +37,7 @@ for stable imports:
 - `abstracts_explorer.embeddings` — ChromaDB store, generation, queries, artifacts
 - `abstracts_explorer.clustering` — BERTopic + UMAP, hierarchy tree and derived levels, labeling, cache
 - `abstracts_explorer.plugin` — plugin framework, models, registry, HTTP, persistence
-- `abstracts_explorer.mcp` — MCP server/resources/cache/tools (`mcp_server.py` facade)
+- `abstracts_explorer.mcp` — MCP server/resources/cache/tools/constants (canonical import path)
 - `abstracts_explorer.rag` — agent, tool wrappers, conversation, extraction
 - `abstracts_explorer.evaluation` — prompts, formatting, generation, running
 - `abstracts_explorer.interesting_papers` — loading, summary, recommendations, author suggestions

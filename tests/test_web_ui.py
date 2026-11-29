@@ -3927,7 +3927,7 @@ class TestTopicEvolutionEndpoint:
             with patch("abstracts_explorer.web_ui.app.json") as mock_json:
                 mock_json.loads.return_value = mock_result
                 with patch(
-                    "abstracts_explorer.mcp_server.get_topic_evolution",
+                    "abstracts_explorer.mcp.get_topic_evolution",
                     return_value='{"topic": "transformers"}',
                 ):
                     response = client.post(
@@ -3959,7 +3959,7 @@ class TestTopicEvolutionEndpoint:
             with patch("abstracts_explorer.web_ui.app.json") as mock_json:
                 mock_json.loads.side_effect = Exception("Parse error")
                 with patch(
-                    "abstracts_explorer.mcp_server.get_topic_evolution",
+                    "abstracts_explorer.mcp.get_topic_evolution",
                     return_value="{}",
                 ):
                     response = client.post(
@@ -4310,7 +4310,7 @@ class TestPhase1CorrectnessRegressions:
         from abstracts_explorer.mcp.errors import ToolError
 
         with patch(
-            "abstracts_explorer.mcp_server.get_topic_evolution",
+            "abstracts_explorer.mcp.get_topic_evolution",
             side_effect=ToolError("backend unavailable"),
         ):
             response = client.post("/api/topic-evolution", json={"topic_keywords": "transformers"})

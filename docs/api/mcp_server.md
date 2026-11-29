@@ -15,7 +15,7 @@ assistants to answer questions about conference paper topics, trends, and develo
 ## Quick Start
 
 ```python
-from abstracts_explorer.mcp_server import (
+from abstracts_explorer.mcp import (
     get_conference_topics,
     get_topic_evolution,
     search_papers,
@@ -23,7 +23,7 @@ from abstracts_explorer.mcp_server import (
 )
 
 # Get main topics across conferences
-topics = get_conference_topics(n_clusters=8)
+topics = get_conference_topics(conferences=["NeurIPS"])
 
 # Track evolution of a topic
 evolution = get_topic_evolution(
@@ -48,7 +48,7 @@ See the [MCP Server Guide](../mcp_server.md) for usage with LLM assistants.
 ## API Reference
 
 ```{eval-rst}
-.. automodule:: abstracts_explorer.mcp_server
+.. automodule:: abstracts_explorer.mcp
    :members:
    :undoc-members:
    :show-inheritance:

@@ -63,7 +63,7 @@ def mock_embeddings_manager_empty():
 
 @pytest.fixture
 def mock_search_papers():
-    """Mock mcp_server.search_papers to return test papers."""
+    """Mock mcp.search_papers to return test papers."""
     with patch("abstracts_explorer.rag.tools.mcp_search_papers") as mock_sp:
         mock_sp.return_value = json.dumps(
             {
@@ -106,7 +106,7 @@ def mock_search_papers():
 
 @pytest.fixture
 def mock_cluster_topics():
-    """Mock mcp_server.get_conference_topics to return test data."""
+    """Mock mcp.get_conference_topics to return test data."""
     with patch("abstracts_explorer.rag.tools.mcp_get_conference_topics") as mock_ct:
         mock_ct.return_value = json.dumps(
             {
@@ -126,7 +126,7 @@ def mock_cluster_topics():
 
 @pytest.fixture
 def mock_topic_evolution():
-    """Mock mcp_server.get_topic_evolution to return test data."""
+    """Mock mcp.get_topic_evolution to return test data."""
     with patch("abstracts_explorer.rag.tools.mcp_get_topic_evolution") as mock_te:
         mock_te.return_value = json.dumps(
             {
@@ -147,7 +147,7 @@ def mock_topic_evolution():
 
 @pytest.fixture
 def mock_analyze_topic():
-    """Mock mcp_server.analyze_topic_relevance to return test data."""
+    """Mock mcp.analyze_topic_relevance to return test data."""
     with patch("abstracts_explorer.rag.tools.mcp_analyze_topic_relevance") as mock_at:
         mock_at.return_value = json.dumps(
             {
@@ -2171,7 +2171,7 @@ class TestRAGToolGetPaperDetails:
 
     @pytest.fixture
     def mock_paper_details(self):
-        """Mock mcp_server.get_paper_details to return test data."""
+        """Mock mcp.get_paper_details to return test data."""
         with patch("abstracts_explorer.rag.tools.mcp_get_paper_details") as mock_gpd:
             mock_gpd.return_value = json.dumps(
                 {

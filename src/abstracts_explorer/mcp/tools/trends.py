@@ -203,7 +203,7 @@ def get_topic_evolution(
         collection_name = collection_name or config.collection_name
 
         with resources._get_mcp_resources(collection_name) as (em, db):
-            assert em is not None
+            em = resources._require_embeddings(em)
             result = _compute_topic_evolution(
                 em,
                 db,
@@ -219,4 +219,4 @@ def get_topic_evolution(
         raise
     except Exception as e:
         logger.exception("Failed to get topic evolution: %s", e)
-        raise ToolError("Topic evolution analysis failed; check server logs for details.") from e
+        raise ToolError.from_exception(e, "Topic evolution analysis failed") from e

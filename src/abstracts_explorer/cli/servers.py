@@ -8,7 +8,7 @@ import logging
 import sys
 
 
-from abstracts_explorer.mcp_server import run_mcp_server
+from abstracts_explorer.mcp import run_mcp_server
 
 
 from abstracts_explorer.cli._common import (

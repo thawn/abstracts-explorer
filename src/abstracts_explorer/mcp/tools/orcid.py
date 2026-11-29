@@ -77,4 +77,4 @@ def suggest_search_terms_from_orcid(
         raise ToolError(str(exc)) from exc
     except Exception as exc:
         logger.exception("Failed to suggest search terms from ORCID: %s", exc)
-        raise ToolError("ORCID search-term suggestion failed; check server logs for details.") from exc
+        raise ToolError.from_exception(exc, "ORCID search-term suggestion failed") from exc

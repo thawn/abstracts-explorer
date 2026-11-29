@@ -9,19 +9,17 @@ from typing import Any, Dict, List, Optional
 
 from abstracts_explorer.clustering import ClusteringError, derive_hierarchy_levels
 from abstracts_explorer.mcp import cache, resources, shared_dependencies
+from abstracts_explorer.mcp.constants import MCP_HIERARCHY_LEVEL
 from abstracts_explorer.mcp.errors import ClusterAnalysisError, ToolError
 from abstracts_explorer.mcp.server import mcp
+from abstracts_explorer.utils.conference_utils import resolve_conference_years
 
 logger = logging.getLogger(__name__)
-
-MCP_HIERARCHY_LEVEL = 6
 
 
 def analyze_cluster_topics(
     cm: shared_dependencies.ClusteringManager,
-    db: shared_dependencies.DatabaseManager,
     cluster_id: int,
-    use_llm: bool = False,
 ) -> Dict[str, Any]:
     """
     Analyze a single flat topic (cluster) and return a concise summary.
@@ -30,12 +28,8 @@ def analyze_cluster_topics(
     ----------
     cm : shared_dependencies.ClusteringManager
         Clustering manager with loaded data.
-    db : shared_dependencies.DatabaseManager
-        Database manager for paper metadata.
     cluster_id : int
         Internal cluster ID to analyze.
-    use_llm : bool, optional
-        Retained for compatibility; unused.
 
     Returns
     -------
@@ -221,12 +215,7 @@ def _get_conference_topics_for_single_conference(
     config = shared_dependencies.get_config()
     collection_name = collection_name or config.collection_name
 
-    conference, extracted_year = shared_dependencies.parse_conference_year(conference)
-    if extracted_year is not None:
-        if years is None:
-            years = [extracted_year]
-        elif extracted_year not in years:
-            years = sorted(years + [extracted_year])
+    conference, years = resolve_conference_years(conference, years)
 
     with resources._get_mcp_resources(with_embeddings=False) as (_, db):
         cached = cache._lookup_clustering_cache(db, config, conference, years, collection_name)
@@ -309,9 +298,6 @@ def get_conference_topics(
                 collection_name=collection_name,
             )
             all_results.append(result)
-
-        if len(all_results) == 1:
-            return json.dumps(all_results[0], indent=2)
 
         return json.dumps({"conference_results": all_results}, indent=2)
 

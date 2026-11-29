@@ -66,11 +66,9 @@ def summarize_interesting_papers(
             return json.dumps(result, indent=2, default=str)
     except ToolError:
         raise
-    except (TypeError, ValueError) as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
         logger.exception("Failed to summarize interesting papers: %s", e)
-        raise ToolError("Interesting-paper summary failed; check server logs for details.") from e
+        raise ToolError.from_exception(e, "Interesting-paper summary failed") from e
 
 
 @mcp.tool()
@@ -130,7 +128,7 @@ def recommend_related_papers(
 
     try:
         with resources._get_mcp_resources(collection_name) as (em, db):
-            assert em is not None
+            em = resources._require_embeddings(em)
             result = shared_dependencies._recommend_related_papers(
                 database=db,
                 embeddings_manager=em,
@@ -144,11 +142,9 @@ def recommend_related_papers(
             return json.dumps(result, indent=2, default=str)
     except ToolError:
         raise
-    except (TypeError, ValueError) as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
         logger.exception("Failed to recommend related papers: %s", e)
-        raise ToolError("Related-paper recommendation failed; check server logs for details.") from e
+        raise ToolError.from_exception(e, "Related-paper recommendation failed") from e
 
 
 @mcp.tool()
@@ -211,7 +207,7 @@ def suggest_authors_to_meet(
 
     try:
         with resources._get_mcp_resources(collection_name) as (em, db):
-            assert em is not None
+            em = resources._require_embeddings(em)
             result = shared_dependencies._suggest_authors_to_meet(
                 database=db,
                 embeddings_manager=em,
@@ -226,8 +222,6 @@ def suggest_authors_to_meet(
             return json.dumps(result, indent=2, default=str)
     except ToolError:
         raise
-    except (TypeError, ValueError) as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
         logger.exception("Failed to suggest authors to meet: %s", e)
-        raise ToolError("Author suggestion failed; check server logs for details.") from e
+        raise ToolError.from_exception(e, "Author suggestion failed") from e
