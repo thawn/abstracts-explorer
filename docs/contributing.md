@@ -295,6 +295,24 @@ Tests run in parallel by default via pytest-xdist (`-n auto --dist loadgroup`).
 parallel runs do not mutate shared live-service state or overload the LLM backend. Use
 `pytest -n0` when you need fully serial output.
 
+Slow tests are split into three mutually exclusive suites. A test keeps its capability
+markers (for example, a browser test may also need the LLM backend), but CI selections
+apply the precedence **`staging` > `requires_lm_studio` > `e2e`** so every test runs in
+exactly one suite:
+
+```bash
+# Browser E2E suite (no real LLM access)
+uv run pytest -m "e2e and not requires_lm_studio and not staging"
+
+# LLM integration suite (single process to respect the per-process rate limiter)
+uv run pytest -m "requires_lm_studio and not staging" -n0
+
+# Staging suite (run manually against a live deployment)
+uv run pytest tests/test_staging_e2e.py -m staging --staging-url http://localhost:5000
+```
+
+CI runs the browser E2E and LLM suites in separate jobs; staging is not run in CI.
+
 **Local test configuration overrides:** The test suite reads backend settings from the
 tracked `.env.tests` file. To use a local backend or a personal token without editing
 that file, copy it to the gitignored `.env.tests.local` and edit the copy:

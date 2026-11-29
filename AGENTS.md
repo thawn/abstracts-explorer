@@ -82,6 +82,12 @@ them with `--no-verify` unless explicitly asked.
 - Tests run in parallel by default (`-n auto --dist loadgroup` via pytest-xdist).
   Use `uv run pytest -n0` to force serial execution. `staging`, `stress`, and
   `requires_lm_studio` tests are pinned to single workers with `xdist_group`.
+- Slow suites are mutually exclusive by CI selection using the precedence
+  `staging` > `requires_lm_studio` > `e2e` (capability markers may still overlap):
+  `e2e and not requires_lm_studio and not staging`,
+  `requires_lm_studio and not staging` (run with `-n0`),
+  `staging` (manual against a live deployment). CI runs E2E and LLM in separate
+  jobs; staging is not run in CI.
 - Commands:
   - `uv run pytest`
   - `uv run pytest -n0` (serial)
