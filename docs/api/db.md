@@ -56,17 +56,45 @@ with db:
 
 ### Searching Papers
 
+Search methods are configured with typed option objects. This is the stable
+public signature; legacy filter keyword arguments are still accepted, but new
+code should use the option classes.
+
+| Method | Options class | Key fields |
+| ------ | ------------- | ---------- |
+| `keyword_search` | `KeywordSearchOptions` | `filters`, `limit` |
+| `find_paper_ids_within_distance` | `DistanceSearchOptions` | `filters`, `distance_threshold`, `limit` |
+| `search` | `SearchOptions` | `filters`, `limit`, `use_embeddings`, `distance_threshold`, `embeddings_manager` |
+
+All three accept a `PaperFilters` object under `filters`. `PaperFilters` holds
+`conferences`, `years`, `sessions`, `locations`, `where_filters`, and
+`field_filters`.
+
 ```python
+from abstracts_explorer.db import KeywordSearchOptions, PaperFilters
+
 # Keyword search across title, abstract, and keywords
-results = db.keyword_search(keyword="transformer")
+results = db.keyword_search(
+    keyword="transformer",
+    options=KeywordSearchOptions(limit=50),
+)
 
 # Field-specific substring search
-results = db.keyword_search(field_filters={"title": "attention"})
-results = db.keyword_search(field_filters={"authors": "John Doe"})
+results = db.keyword_search(
+    options=KeywordSearchOptions(
+        filters=PaperFilters(field_filters={"title": "attention"}),
+    )
+)
 
 # Filter by year and/or conference
-papers_2025 = db.keyword_search(years=[2025])
-neurips_2025 = db.keyword_search(conferences=["NeurIPS"], years=[2025])
+papers_2025 = db.keyword_search(
+    options=KeywordSearchOptions(filters=PaperFilters(years=[2025])),
+)
+neurips_2025 = db.keyword_search(
+    options=KeywordSearchOptions(
+        filters=PaperFilters(conferences=["NeurIPS"], years=[2025]),
+    )
+)
 
 # Structured filters with find_papers, the single paper-search authority
 results = db.find_papers(
@@ -82,6 +110,7 @@ results = db.find_papers(
 ### Semantic Search
 
 ```python
+from abstracts_explorer.db import DistanceSearchOptions, PaperFilters, SearchOptions
 from abstracts_explorer.embeddings import EmbeddingsManager, QueryEmbedding
 
 embeddings_manager = EmbeddingsManager()
@@ -90,9 +119,10 @@ query = QueryEmbedding("graph neural networks", embeddings_manager)
 # Low-level matches: ordered (paper_uid, distance) tuples
 matches = db.find_paper_ids_within_distance(
     query,
-    distance_threshold=1.1,
-    conferences=["NeurIPS"],
-    years=[2025],
+    options=DistanceSearchOptions(
+        filters=PaperFilters(conferences=["NeurIPS"], years=[2025]),
+        distance_threshold=1.1,
+    ),
 )
 
 # Hydrate a page of matches
@@ -104,9 +134,11 @@ total_matches = len(matches)
 # backfill)
 papers = db.search(
     "graph neural networks",
-    limit=10,
-    use_embeddings=True,
-    embeddings_manager=embeddings_manager,
+    options=SearchOptions(
+        limit=10,
+        use_embeddings=True,
+        embeddings_manager=embeddings_manager,
+    ),
 )
 ```
 

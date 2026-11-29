@@ -86,9 +86,14 @@ tools when you ask certain questions — you do not need to do anything special:
 | `get_paper_details` | Returns full metadata for a specific paper | *"Who are the authors of 'PICProp'?"* |
 | `get_conference_topics` | Lists the main research clusters at a conference | *"What are the main topics at ICLR 2025?"* |
 | `get_cluster_visualization` | Describes the 2-D cluster layout | *"Describe the cluster layout for NeurIPS 2024"* |
+| `summarize_interesting_papers` | Summarizes the papers you starred | *"Summarize my interesting papers."* |
+| `recommend_related_papers` | Suggests related papers from your starred papers | *"Recommend papers based on my interesting papers."* |
+| `suggest_authors_to_meet` | Suggests authors to meet from your starred papers | *"Who should I meet at this conference?"* |
 | `suggest_search_terms_from_orcid` | Suggests search terms from a public ORCID record | *"Find papers that are interesting to me based on my ORCID record 0000-0002-2315-9247."* |
 
-See [Chat Example](chat_example.md) for a full worked example conversation.
+See [Chat Example](chat_example.md) for a full worked example conversation and
+the [MCP Server guide](mcp_server.md) for the canonical tool list and
+parameters.
 
 ## Interesting Papers
 

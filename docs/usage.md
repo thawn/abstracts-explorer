@@ -129,7 +129,7 @@ To enable the optional offline input guard, run Ollaya locally and set
 ### Database Operations
 
 ```python
-from abstracts_explorer.db import DatabaseManager
+from abstracts_explorer.db import DatabaseManager, KeywordSearchOptions, PaperFilters
 
 # Open database (connection settings come from PAPER_DB)
 db = DatabaseManager()
@@ -141,10 +141,16 @@ papers = db.find_papers(limit=0)
 results = db.keyword_search(keyword="transformer")
 
 # Field-specific substring search
-title_matches = db.keyword_search(field_filters={"title": "attention"})
+title_matches = db.keyword_search(
+    options=KeywordSearchOptions(
+        filters=PaperFilters(field_filters={"title": "attention"}),
+    )
+)
 
 # Filter by year
-papers_2025 = db.keyword_search(years=[2025])
+papers_2025 = db.keyword_search(
+    options=KeywordSearchOptions(filters=PaperFilters(years=[2025])),
+)
 
 # Authors are stored on the paper record as a semicolon-separated string
 authors = papers[0]["authors"] if papers else None
@@ -208,14 +214,17 @@ results = em.search_similar(
 ### RAG Chat
 
 ```python
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 from abstracts_explorer.rag import RAGManager
 
-# Initialize
+# Initialize (both the embeddings manager and database are required)
 em = EmbeddingsManager()
+db = DatabaseManager()
 
 chat = RAGManager(
     em,
+    db,
     backend_url="http://localhost:1234",
     model="diffbot-small-xl-2508"
 )
@@ -265,16 +274,20 @@ config = get_config()
 ### Programmatic Search
 
 ```python
-from abstracts_explorer.db import DatabaseManager
+from abstracts_explorer.db import DatabaseManager, KeywordSearchOptions, PaperFilters
 
 db = DatabaseManager()
 
-# Complex search with multiple filters
+# Combine a keyword with structured filters
 papers = db.keyword_search(
-    title="learning",
-    abstract="neural network",
-    year=2025,
-    limit=20
+    keyword="learning",
+    options=KeywordSearchOptions(
+        filters=PaperFilters(
+            years=[2025],
+            field_filters={"abstract": "neural network"},
+        ),
+        limit=20,
+    ),
 )
 
 for paper in papers:

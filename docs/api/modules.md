@@ -67,3 +67,68 @@ are the packages themselves; there are no compatibility facades:
 
 The SQL and request profilers live in `abstracts_explorer.profiling`. Web
 request profiling is opt-in via `WEB_PROFILE=1`.
+
+## Public API Surface
+
+The public contract is the `__all__` of the top-level package and of the
+`db`, `embeddings`, `clustering`, `plugin`, `mcp`, `rag`, `evaluation`, and
+`export` packages. Every name in those lists is importable and no private
+names are exported.
+
+The top-level package exposes:
+
+```python
+from abstracts_explorer import (
+    Config,
+    get_config,
+    DatabaseManager,
+    EmbeddingsManager,
+    ClusteringManager,
+    ClusteringError,
+    perform_clustering,
+    RAGManager,
+    RAGQueryOptions,
+    RAGToolContext,
+    PaperCitationRegistry,
+    EvaluationManager,
+    MetadataCache,
+    check_consistency,
+    ConsistencyReport,
+    RegistryClient,
+    RegistryError,
+    EmbeddingModelMismatchError,
+    DownloaderPlugin,
+    HTTPDownloaderPlugin,
+    LightweightPaper,
+    PluginRegistry,
+    register_plugin,
+    get_plugin,
+    list_plugins,
+    list_plugin_names,
+)
+```
+
+Key stability guarantees:
+
+- **Canonical packages only.** The legacy facade modules
+  `abstracts_explorer.database`, `abstracts_explorer.export_utils`, and
+  `abstracts_explorer.mcp_server` are removed and raise
+  `ModuleNotFoundError`.
+- **No legacy class aliases.** `RAGChat` and `Evaluator` no longer exist; use
+  `RAGManager` and `EvaluationManager`.
+- **Typed options.** `DatabaseManager.search`, `keyword_search`, and
+  `find_paper_ids_within_distance` take `SearchOptions`,
+  `KeywordSearchOptions`, and `DistanceSearchOptions`; `RAGManager.query` and
+  `query_stream` take `RAGQueryOptions`. `paper_priorities` is an option field,
+  not a direct parameter.
+- **Authoritative lookup.** `DatabaseManager.find_papers` is the single paper
+  lookup method.
+- **Lazy imports.** Importing `abstracts_explorer` does not eagerly import the
+  clustering or embeddings packages, `abstracts_explorer.mcp` does not import
+  individual tool modules until a tool symbol is accessed, and
+  `abstracts_explorer.plugins` does not import built-in plugin
+  implementations until needed.
+
+`MetadataCache`, `check_consistency`/`ConsistencyReport`, and
+`EmbeddingModelMismatchError` are the public entry points for the metadata
+cache, consistency checks, and embedding-model conflict handling.

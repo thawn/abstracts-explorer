@@ -382,6 +382,20 @@ If an error occurs, tools return JSON with an error field:
 }
 ```
 
+`execute_mcp_tool` turns every failure — including an unknown tool name — into
+this envelope instead of raising. Unexpected exceptions are reduced to a
+contextual message so internal details stay in the server logs. See
+[MCP Tools Module](api/mcp_tools.md#error-envelope) for the `ToolError` mapping.
+
+### Argument Normalization
+
+Tool arguments are normalized before dispatch so common LLM aliases work:
+`topic`/`topic_keywords`, `conference`/`conferences`, `paper_id`/`paper_ids`,
+`year`/`years`, and `n_results`/`limit` (plus related synonyms). Unknown keys
+are dropped and logged rather than rejected. See
+[MCP Tools Module](api/mcp_tools.md#argument-normalization) for the full alias
+table.
+
 ## Requirements
 
 Before using the MCP server, ensure:

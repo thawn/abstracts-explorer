@@ -28,15 +28,18 @@ The `RAGManager` class implements:
 ### Basic Setup
 
 ```python
+from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 from abstracts_explorer.rag import RAGManager
 
-# Initialize embeddings manager
+# Initialize embeddings manager and database (both are required)
 em = EmbeddingsManager()
+db = DatabaseManager()
 
 # Initialize RAG chat
 chat = RAGManager(
     embeddings_manager=em,
+    database=db,
     backend_url="http://localhost:1234",
     model="diffbot-small-xl-2508"
 )
@@ -70,20 +73,30 @@ print(response3)
 
 ### Custom Parameters
 
+Per-query settings are passed as a `RAGQueryOptions` object. Model-level
+settings such as `temperature` are configured on `RAGManager` itself.
+
 ```python
+from abstracts_explorer.rag import RAGQueryOptions
+
 # Query with custom settings
 response = chat.query(
-    query="Explain self-attention mechanisms",
-    limit=10,              # Use 10 papers for context
-    temperature=0.8,           # More creative responses
-    max_tokens=2000,           # Longer responses
-    system_prompt="You are a helpful research assistant."
+    "Explain self-attention mechanisms",
+    options=RAGQueryOptions(
+        limit=10,  # Use 10 papers for context
+        system_prompt="You are a helpful research assistant.",
+    ),
 )
 ```
 
+`RAGQueryOptions` accepts `limit`, `system_prompt`, `conferences`, `years`,
+`sessions`, `available_conferences`, and `paper_priorities`. Passing these as
+keyword arguments to `query`/`query_stream` is still supported for
+convenience.
+
 ## MCP Clustering Tools Integration
 
-**Coming in v0.3.0**: RAGManager now integrates with MCP clustering tools, allowing the LLM to automatically analyze conference topics, trends, and developments.
+`RAGManager` integrates with MCP tools, allowing the LLM to automatically analyze conference topics, trends, and developments.
 
 ### What Are MCP Tools?
 
@@ -98,6 +111,9 @@ MCP (Model Context Protocol) tools are specialized functions that the LLM can ca
 7. **summarize_interesting_papers** - Summarize the papers the user marked as interesting
 8. **recommend_related_papers** - Suggest related papers based on the user's interesting papers
 9. **suggest_authors_to_meet** - Suggest authors to meet based on the user's interesting papers
+10. **suggest_search_terms_from_orcid** - Suggest search terms from a public ORCID record
+
+The full parameter reference lives in the [MCP Server guide](../mcp_server.md).
 
 ### How It Works
 
@@ -106,7 +122,7 @@ When MCP tools are enabled (default), the LLM automatically decides when to use 
 ```python
 from abstracts_explorer.embeddings import EmbeddingsManager
 from abstracts_explorer.db import DatabaseManager
-from abstracts_explorer.rag import RAGManager
+from abstracts_explorer.rag import RAGManager, RAGQueryOptions
 
 # Initialize components
 em = EmbeddingsManager()
@@ -131,12 +147,15 @@ print(response)
 # The LLM calls search_papers(topic_keywords="reinforcement learning")
 
 # Summarize interesting papers and recommend related work.
-# The web UI forwards these ratings automatically; API callers can pass them directly.
+# The web UI forwards these ratings automatically; API callers can pass them
+# through RAGQueryOptions.
 response = chat.query(
     "Summarize my interesting papers for ICLR 2026 and suggest related work",
-    conferences=["ICLR"],
-    years=[2026],
-    paper_priorities={"paper-uid": {"priority": 5, "searchTerm": "llms"}},
+    options=RAGQueryOptions(
+        conferences=["ICLR"],
+        years=[2026],
+        paper_priorities={"paper-uid": {"priority": 5, "searchTerm": "llms"}},
+    ),
 )
 print(response)
 # The LLM calls summarize_interesting_papers, recommend_related_papers, and suggest_authors_to_meet
@@ -425,9 +444,9 @@ except Exception as e:
 
 Factors affecting response time:
 
-- Number of papers retrieved (limit)
+- Number of papers retrieved (`limit`)
 - LLM model size and speed
-- Token generation length (max_tokens)
+- Token generation length (`CHAT_MAX_TOKENS`)
 - Network latency to LLM backend
 
 ### Memory Usage
@@ -439,14 +458,16 @@ Factors affecting response time:
 ### Optimization Tips
 
 ```python
+from abstracts_explorer.rag import RAGQueryOptions
+
 # Faster responses
-chat.query(query, limit=3, max_tokens=500)
+chat.query("Your question", options=RAGQueryOptions(limit=3))
 
 # More comprehensive but slower
-chat.query(query, limit=10, max_tokens=2000)
+chat.query("Your question", options=RAGQueryOptions(limit=10))
 
 # Balance quality and speed
-chat.query(query, limit=5, max_tokens=1000)
+chat.query("Your question", options=RAGQueryOptions(limit=5))
 ```
 
 ## Best Practices
