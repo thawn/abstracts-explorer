@@ -49,20 +49,46 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  build-and-push:
+  # Decide up front whether this run may push images and therefore build every
+  # architecture. Fork PRs cannot push, so they only build a single native
+  # amd64 image for validation. Job-level `if` cannot read the `env` context, so
+  # compute the flag once here and expose it as a job output.
+  setup:
+    name: Determine publish mode
     runs-on: ubuntu-latest
-    env:
-      PUSH_IMAGE: >-
-        ${{ github.event_name != 'pull_request' ||
-        github.event.pull_request.head.repo.full_name == github.repository ||
-        contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
-        github.event.pull_request.author_association) }}
+    outputs:
+      push: ${{ steps.detect.outputs.push }}
+    steps:
+      - name: Detect push permission
+        id: detect
+        env:
+          PUSH: ${{ github.event_name != 'pull_request' ||
+            github.event.pull_request.head.repo.full_name == github.repository ||
+            contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
+            github.event.pull_request.author_association) }}
+        run: echo "push=${PUSH}" >> "${GITHUB_OUTPUT}"
+
+  # Build each architecture on a native runner so no QEMU emulation is needed.
+  # Each job pushes its image by digest and shares the digest via an artifact;
+  # the merge job later stitches them into one multi-arch manifest list.
+  build:
+    name: Build (${{ matrix.arch }})
+    needs: setup
+    if: needs.setup.outputs.push == 'true' || matrix.arch == 'amd64'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     permissions:
       contents: read
       packages: write
       id-token: write
       attestations: write
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -73,7 +99,89 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to GitHub Container Registry
-        if: env.PUSH_IMAGE == 'true'
+        if: needs.setup.outputs.push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY_GHCR }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub
+        if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/')
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY_DOCKERHUB }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Extract labels for Docker
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: |
+            ${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME }}
+            ${{ startsWith(github.ref, 'refs/tags/') && format('{0}/{1}', env.REGISTRY_DOCKERHUB, env.IMAGE_NAME) || '' }}
+          labels: |
+            org.opencontainers.image.title=Abstracts Explorer
+            org.opencontainers.image.description=LLM-based semantic search for conference papers
+            org.opencontainers.image.vendor=thawn
+
+      - name: Build image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # Provenance/SBOM are only generated for releases; scanning every
+          # branch/PR build is a significant share of the build time.
+          provenance: ${{ startsWith(github.ref, 'refs/tags/') }}
+          sbom: ${{ startsWith(github.ref, 'refs/tags/') }}
+          cache-from: type=gha,scope=abstracts-explorer-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=abstracts-explorer-${{ matrix.arch }}
+          outputs: >-
+            ${{ needs.setup.outputs.push == 'true'
+            && format('type=image,name={0}/{1},push-by-digest=true,name-canonical=true,push=true', env.REGISTRY_GHCR, env.IMAGE_NAME)
+            || 'type=cacheonly' }}
+
+      - name: Export digest
+        if: needs.setup.outputs.push == 'true'
+        run: |
+          mkdir -p "${RUNNER_TEMP}/digests"
+          digest="${{ steps.build.outputs.digest }}"
+          touch "${RUNNER_TEMP}/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        if: needs.setup.outputs.push == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Combine the per-architecture digests into a single multi-arch manifest
+  # list tagged with all the release/branch/PR tags.
+  merge:
+    name: Merge manifest
+    needs: [setup, build]
+    if: needs.setup.outputs.push == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.merge.outputs.digest }}
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY_GHCR }}
@@ -118,24 +226,56 @@ jobs:
             org.opencontainers.image.description=LLM-based semantic search for conference papers
             org.opencontainers.image.vendor=thawn
 
-      - name: Build and push Docker image
-        id: build
-        uses: docker/build-push-action@v6
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Create manifest list and push
+        id: merge
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          sources=()
+          for digest in *; do
+            sources+=("${REGISTRY_GHCR}/${IMAGE_NAME}@sha256:${digest}")
+          done
+          docker buildx imagetools create \
+            --metadata-file "${RUNNER_TEMP}/metadata.json" \
+            $(jq -r '.tags | map("-t " + .) | join(" ")' <<< "${DOCKER_METADATA_OUTPUT_JSON}") \
+            "${sources[@]}"
+          echo "digest=$(jq -r '."containerimage.digest"' "${RUNNER_TEMP}/metadata.json")" >> "${GITHUB_OUTPUT}"
+
+  # Build the thin profiling layer on top of the freshly merged multi-arch image.
+  profiling:
+    name: Build profiling image
+    needs: [setup, merge]
+    if: needs.setup.outputs.push == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
         with:
-          context: .
-          file: ./Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: ${{ env.PUSH_IMAGE == 'true' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          provenance: true
-          sbom: true
+          registry: ${{ env.REGISTRY_GHCR }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub
+        if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/')
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY_DOCKERHUB }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Extract metadata (tags, labels) for profiling image
         id: meta-profiling
-        if: env.PUSH_IMAGE == 'true'
         uses: docker/metadata-action@v5
         with:
           images: |
@@ -159,27 +299,35 @@ jobs:
             org.opencontainers.image.vendor=thawn
 
       - name: Build and push profiling image
-        id: build-profiling
-        if: env.PUSH_IMAGE == 'true'
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile.profiling
           platforms: linux/amd64,linux/arm64
           push: true
-          # Layer on the exact image built and pushed in this run (by digest),
-          # never a stale published tag such as :latest.
+          # Layer on the exact multi-arch image digest merged in this run, never
+          # a stale published tag such as :latest.
           build-args: |
-            BASE_IMAGE=${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
+            BASE_IMAGE=${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.digest }}
           tags: ${{ steps.meta-profiling.outputs.tags }}
           labels: ${{ steps.meta-profiling.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=abstracts-explorer-profiling
+          cache-to: type=gha,mode=max,scope=abstracts-explorer-profiling
 
+  attest:
+    name: Attest build provenance
+    needs: [setup, merge]
+    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
       - name: Generate artifact attestation
-        if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/')
         uses: actions/attest-build-provenance@v1
         with:
           subject-name: ${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ needs.merge.outputs.digest }}
           push-to-registry: true

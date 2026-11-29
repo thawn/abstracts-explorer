@@ -105,12 +105,20 @@ Images are built for:
 - `linux/amd64` (x86_64)
 - `linux/arm64` (ARM64/Apple Silicon)
 
+Each architecture is built on a **native** runner (`ubuntu-latest` for amd64,
+`ubuntu-24.04-arm` for arm64) instead of emulating arm64 with QEMU. The per-arch
+images are pushed by digest, then a `merge` job stitches them into a single
+multi-arch manifest list with all the release/branch/PR tags. Fork pull requests
+cannot push images, so they only build a single native `amd64` image for
+validation.
+
 ## Build Features
 
 - **Multi-stage build** - Optimized image size
-- **Layer caching** - Faster subsequent builds via GitHub Actions cache
-- **SBOM generation** - Software Bill of Materials
-- **Provenance attestation** - Build provenance for releases
+- **Native multi-arch builds** - arm64 built on native runners, no QEMU emulation
+- **Layer caching** - Per-architecture GitHub Actions cache scopes
+- **SBOM generation** - Software Bill of Materials (release tags only)
+- **Provenance attestation** - Build provenance for releases (release tags only)
 - **Security scanning** - Via GitHub Security tab
 
 ## Using Published Images
