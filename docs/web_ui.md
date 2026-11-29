@@ -112,6 +112,41 @@ A personal reading list of papers you have starred.
 - **Donate Data** — optionally share your anonymized ratings to help improve
   the service.
 
+**Local storage and JSON format:**
+
+Ratings are stored in the browser under the `localStorage` key
+`paperPriorities`. The value is an object keyed by paper UID:
+
+```json
+{
+  "paper-uid": {
+    "priority": 5,
+    "searchTerm": "transformers"
+  }
+}
+```
+
+`priority` is an integer from 1 to 5 and `searchTerm` is always a string
+(`"Unknown"` when no search term was active). Removing a rating deletes its
+entry.
+
+The **Save JSON** file wraps that mapping in a versioned envelope:
+
+```json
+{
+  "version": "1.0",
+  "exportDate": "2026-01-01T12:00:00.000Z",
+  "sortOrder": "search-rating-poster",
+  "paperPriorities": {
+    "paper-uid": { "priority": 5, "searchTerm": "transformers" }
+  },
+  "paperCount": 1
+}
+```
+
+API requests use the snake_case field name `paper_priorities`; the
+`paperPriorities` spelling is only used for browser storage and the JSON file.
+
 ## Conference Statistics
 
 ![Conference Statistics tab](images/web-ui-statistics.png)

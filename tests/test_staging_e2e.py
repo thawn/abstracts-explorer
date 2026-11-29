@@ -51,7 +51,7 @@ from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError, ex
 from abstracts_explorer.config import get_config
 from abstracts_explorer.orcid import OrcidError, fetch_orcid_record
 from tests.conftest import get_env_test_path
-from tests.helpers import is_loopback_url, requires_lm_studio, sse_final_payload
+from tests.helpers import assert_error_envelope, is_loopback_url, requires_lm_studio, sse_final_payload
 
 # CSS selectors used for chart detection in the chat area
 _CSS_PLOTLY_RENDERED = "#chat-messages .js-plotly-plot"
@@ -1708,3 +1708,64 @@ class TestFullPipelineLive:
         assert search.returncode == 0, search.stdout + search.stderr
         assert "Found" in search.stdout
         assert "No results found" not in search.stdout
+
+
+# ---------------------------------------------------------------------------
+# 8. API contract smoke test
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.staging
+@pytest.mark.slow
+class TestApiContractLive:
+    """Fast live checks for the stable web API error envelope."""
+
+    def test_api_error_envelope_smoke(self, staging_url):
+        """Cheap invalid requests must all return a non-2xx error envelope."""
+        checks = [
+            (
+                "get",
+                "/api/does-not-exist",
+                {},
+                404,
+                "not_found",
+            ),
+            (
+                "get",
+                "/api/chat",
+                {},
+                405,
+                "method_not_allowed",
+            ),
+            (
+                "post",
+                "/api/search",
+                {"json": {"query": "   "}},
+                400,
+                "bad_request",
+            ),
+            (
+                "post",
+                "/api/search",
+                {"json": {"query": "test", "years": [1800]}},
+                400,
+                "bad_request",
+            ),
+            (
+                "post",
+                "/api/topic-evolution",
+                {"json": {}},
+                400,
+                "bad_request",
+            ),
+        ]
+
+        for method, path, kwargs, expected_status, expected_code in checks:
+            response = getattr(_requests, method)(f"{staging_url}{path}", timeout=10, **kwargs)
+            assert response.status_code == expected_status
+            data = assert_error_envelope(response)
+            assert data["code"] == expected_code
+
+        stats = _requests.get(f"{staging_url}/api/stats", timeout=10)
+        assert stats.status_code == 200
+        assert isinstance(stats.json(), dict)

@@ -642,7 +642,14 @@ export function handleJSONFileLoad(event: Event): void {
                 if (paperPriorities[paperId]) {
                     updatedCount++;
                 } else {
-                    paperPriorities[paperId] = data as PaperPriority;
+                    const rating = data as PaperPriority;
+                    paperPriorities[paperId] = {
+                        priority: rating.priority,
+                        searchTerm:
+                            typeof rating.searchTerm === 'string' && rating.searchTerm
+                                ? rating.searchTerm
+                                : 'Unknown'
+                    };
                     newCount++;
                 }
             }

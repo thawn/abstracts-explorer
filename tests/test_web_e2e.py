@@ -2940,3 +2940,94 @@ class TestMobileUIE2E:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "-m", "e2e"])
+
+
+class TestStabilizationContractsE2E:
+    """Browser-level contracts for API errors and interesting-papers storage."""
+
+    def test_search_api_error_envelope_is_surfaced(self, web_server, page: Page):
+        """The built UI displays a structured API error without crashing."""
+        base_url, _ = web_server
+        page.goto(base_url)
+
+        def fulfill_rate_limit(route):
+            route.fulfill(
+                status=429,
+                content_type="application/json",
+                body=json.dumps({"error": "Rate limited", "code": "rate_limited"}),
+            )
+
+        page.route("**/api/search", fulfill_rate_limit)
+
+        search_input = page.locator("#search-input")
+        expect(search_input).to_be_attached()
+        search_input.fill("attention")
+        search_input.press("Enter")
+
+        expect(page.locator("#search-results")).to_contain_text("Rate limited")
+
+    def test_interesting_papers_local_storage_format(self, web_server, page: Page):
+        """Star ratings persist in the canonical localStorage format."""
+        base_url, _ = web_server
+        page.goto(base_url)
+
+        search_input = page.locator("#search-input")
+        expect(search_input).to_be_attached()
+        search_input.fill("attention")
+        search_input.press("Enter")
+
+        expect(page.locator(".paper-star").first).to_be_attached()
+        page.locator(".paper-star").nth(4).click()
+
+        stored = page.evaluate("() => JSON.parse(localStorage.getItem('paperPriorities'))")
+        assert stored, "Expected a rating to be stored"
+        paper_id, rating = next(iter(stored.items()))
+        assert set(rating) == {"priority", "searchTerm"}
+        assert rating["priority"] == 5
+        assert isinstance(rating["priority"], int)
+        assert isinstance(rating["searchTerm"], str)
+        assert rating["searchTerm"] == "attention"
+
+        page.reload()
+        expect(page.locator("#search-input")).to_be_attached()
+        reloaded = page.evaluate("() => JSON.parse(localStorage.getItem('paperPriorities'))")
+        assert reloaded[paper_id] == rating
+
+        page.locator("#tab-interesting").click()
+        expect(page.locator("#interesting-tab")).to_be_visible()
+        expect(page.locator("#interesting-papers-list")).to_contain_text("Attention")
+
+    def test_interesting_papers_json_export_format(self, web_server, page: Page):
+        """The JSON export button emits the canonical export envelope."""
+        base_url, _ = web_server
+        page.goto(base_url)
+
+        search_input = page.locator("#search-input")
+        expect(search_input).to_be_attached()
+        search_input.fill("attention")
+        search_input.press("Enter")
+
+        expect(page.locator(".paper-star").first).to_be_attached()
+        page.locator(".paper-star").nth(2).click()
+
+        page.locator("#tab-interesting").click()
+        expect(page.locator("#interesting-tab")).to_be_visible()
+
+        save_json = page.locator("xpath=//button[contains(., 'Save JSON')]").first
+        expect(save_json).to_be_visible()
+
+        with page.expect_download() as download_info:
+            save_json.click()
+
+        download = download_info.value
+        path = download.path()
+        assert path is not None
+        exported = json.loads(Path(path).read_text(encoding="utf-8"))
+
+        assert set(exported) == {"version", "exportDate", "sortOrder", "paperPriorities", "paperCount"}
+        assert exported["version"] == "1.0"
+        assert exported["paperCount"] == len(exported["paperPriorities"])
+        for rating in exported["paperPriorities"].values():
+            assert set(rating) == {"priority", "searchTerm"}
+            assert isinstance(rating["priority"], int)
+            assert isinstance(rating["searchTerm"], str)
