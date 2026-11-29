@@ -60,8 +60,10 @@ def _block_live_orcid_requests(request, monkeypatch):
     import os
 
     if request.node.get_closest_marker("staging") is not None:
+        yield
         return
     if os.environ.get("ALLOW_LIVE_ORCID") == "1":
+        yield
         return
 
     import requests
