@@ -2942,6 +2942,8 @@ if __name__ == "__main__":
     pytest.main([__file__, "-v", "-m", "e2e"])
 
 
+@pytest.mark.e2e
+@pytest.mark.slow
 class TestStabilizationContractsE2E:
     """Browser-level contracts for API errors and interesting-papers storage."""
 
