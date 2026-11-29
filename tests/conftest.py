@@ -5,7 +5,12 @@ This module contains common fixtures used across multiple test files to reduce
 code duplication and ensure consistency in test setup.
 """
 
+import os
+from collections.abc import Generator, Iterator
+from typing import Any, Optional
+
 import pytest
+import requests
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -13,6 +18,166 @@ from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.embeddings import EmbeddingsManager
 from abstracts_explorer.plugin import LightweightPaper
 from abstracts_explorer.config import get_config
+
+CONFIG_ENV_KEYS: tuple[str, ...] = (
+    "DATA_DIR",
+    "READ_ONLY",
+    "CHAT_MODEL",
+    "CHAT_TEMPERATURE",
+    "CHAT_MAX_TOKENS",
+    "CLUSTER_LABEL_MODEL",
+    "EMBEDDING_MODEL",
+    "EMBEDDING_MAX_INPUT_TOKENS",
+    "LLM_BACKEND_URL",
+    "LLM_BACKEND_AUTH_TOKEN",
+    "PAPER_DB",
+    "POSTGRES_USER",
+    "POSTGRES_HOST",
+    "POSTGRES_PORT",
+    "POSTGRES_DB",
+    "ABSTRACTS_DB_PASSWORD",
+    "EMBEDDING_DB",
+    "MIN_FREE_DISK_MB",
+    "COLLECTION_NAME",
+    "MAX_CONTEXT_PAPERS",
+    "METADATA_CACHE_TTL",
+    "ENABLE_QUERY_REWRITING",
+    "QUERY_SIMILARITY_THRESHOLD",
+    "DEFAULT_CONFERENCE",
+    "DEFAULT_YEAR",
+    "LOG_LEVEL",
+    "PROXY_X_FOR",
+    "PROXY_X_PROTO",
+    "PROXY_X_HOST",
+    "PROXY_X_PREFIX",
+    "IMPRINT_LINK",
+    "REQUESTS_PER_MINUTE",
+    "WEB_RATE_LIMIT_PER_MINUTE",
+    "WEB_UI_THREADS",
+    "RAG_MAX_PARALLEL_TOOLS",
+    "RAG_REQUEST_LIMIT",
+    "RAG_QUERY_TIMEOUT",
+    "CHAT_HISTORY_TTL",
+    "LLM_CONNECT_TIMEOUT",
+    "LLM_REQUEST_TIMEOUT",
+    "GITHUB_TOKEN",
+    "REGISTRY_REPOSITORY",
+    "OPENREVIEW_EMAIL",
+    "OPENREVIEW_PASSWORD",
+    "OPENREVIEW_TOKEN",
+    "GUARD_ENABLED",
+    "GUARD_BACKEND_URL",
+    "GUARD_API_KEY",
+    "GUARD_MODEL",
+    "GUARD_TIMEOUT",
+    "GUARD_TOPIC_THRESHOLD",
+    "GUARD_JAILBREAK_THRESHOLD",
+    "GUARD_MAX_CHARS",
+    "GUARD_REFUSAL_MESSAGE",
+)
+
+_session_config_env: dict[str, Optional[str]] = {}
+_nonfunction_env_stack: list[tuple[Any, dict[str, Optional[str]]]] = []
+
+
+def _snapshot_config_env() -> dict[str, Optional[str]]:
+    """
+    Capture the current values of all tracked configuration environment variables.
+
+    Returns
+    -------
+    dict
+        Mapping of configuration variable names to their current values.
+    """
+    return {key: os.environ.get(key) for key in CONFIG_ENV_KEYS}
+
+
+def _desired_config_env() -> dict[str, Optional[str]]:
+    """
+    Return the configuration environment that should be active for the current test.
+
+    Non-function fixtures (module, class, session) contribute snapshots to a stack.
+    The most recent entries win because lower-scoped fixtures are set up later.
+
+    Returns
+    -------
+    dict
+        Mapping of configuration variable names to the values that should be active.
+    """
+    if _nonfunction_env_stack:
+        return dict(_nonfunction_env_stack[-1][1])
+    return dict(_session_config_env)
+
+
+def _apply_config_env() -> None:
+    """
+    Restore tracked environment variables and reload the configuration singleton.
+
+    Tracked variables are reset to the desired scope snapshot (see
+    :func:`_desired_config_env`). The config is reloaded so later consumers such as
+    ``DatabaseManager`` do not keep using a database leaked by a previous test.
+    """
+    desired = _desired_config_env()
+    for key, value in desired.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+    env_path = get_env_test_path()
+    get_config(reload=True, env_path=env_path if env_path.exists() else None)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _config_env_baseline() -> Iterator[None]:
+    """Capture the baseline configuration environment before any test mutates it."""
+    _session_config_env.clear()
+    _session_config_env.update(_snapshot_config_env())
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _restore_config_env() -> Iterator[None]:
+    """Revert function-level configuration environment mutations after each test."""
+    yield
+    _apply_config_env()
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_fixture_setup(fixturedef: Any, request: Any) -> Generator[None, Any, Any]:
+    """
+    Record configuration environment state after non-function fixtures are set up.
+
+    Function-scoped fixtures and test bodies are reverted by
+    ``_restore_config_env``; higher-scoped fixtures are preserved until they are
+    finalized so module-level database and web-server fixtures keep working.
+
+    Parameters
+    ----------
+    fixturedef : Any
+        Fixture definition being set up.
+    request : Any
+        Pytest fixture request.
+    """
+    outcome = yield
+    if outcome.excinfo is None and fixturedef.scope != "function":
+        _nonfunction_env_stack.append((fixturedef, _snapshot_config_env()))
+
+
+def pytest_fixture_post_finalizer(fixturedef: Any, request: Any) -> None:
+    """
+    Drop a finalized non-function fixture's environment snapshot and reset the scope.
+
+    Parameters
+    ----------
+    fixturedef : Any
+        Fixture definition that was finalized.
+    request : Any
+        Pytest fixture request.
+    """
+    before = len(_nonfunction_env_stack)
+    _nonfunction_env_stack[:] = [entry for entry in _nonfunction_env_stack if entry[0] is not fixturedef]
+    if len(_nonfunction_env_stack) != before:
+        _apply_config_env()
 
 
 @pytest.fixture(autouse=True)
@@ -157,6 +322,21 @@ def pytest_addoption(parser):
         help="Base URL of the staging deployment to run staging e2e tests against (e.g. http://localhost:5000)",
     )
     parser.addoption(
+        "--staging-ca-bundle",
+        action="store",
+        default=None,
+        help=(
+            "Path to a CA bundle used to verify the staging deployment's TLS certificate. "
+            "Falls back to STAGING_CA_BUNDLE, REQUESTS_CA_BUNDLE, or CURL_CA_BUNDLE."
+        ),
+    )
+    parser.addoption(
+        "--staging-insecure",
+        action="store_true",
+        default=False,
+        help="Disable TLS certificate verification for staging HTTP requests and Playwright.",
+    )
+    parser.addoption(
         "--server-url",
         action="store",
         default=None,
@@ -168,6 +348,59 @@ def pytest_addoption(parser):
         default=None,
         help="MCP tool to target with stress-test prompts (default: search_papers)",
     )
+
+
+def _staging_tests_selected(config: pytest.Config) -> bool:
+    """
+    Return whether this run can execute staging tests.
+
+    Parameters
+    ----------
+    config : pytest.Config
+        Active pytest configuration.
+
+    Returns
+    -------
+    bool
+        ``True`` when a staging URL is configured, the marker expression can
+        select ``staging``, or the staging test module is requested explicitly.
+    """
+    import os
+
+    if config.getoption("--staging-url", default=None) or os.environ.get("STAGING_URL"):
+        return True
+
+    markexpr = (config.getoption("markexpr", default="") or "").replace(" ", "")
+    if "staging" in markexpr and "notstaging" not in markexpr:
+        return True
+
+    return any("test_staging_e2e" in str(arg) for arg in (config.args or []))
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config: pytest.Config) -> None:
+    """
+    Force staging test runs to execute serially.
+
+    Staging tests mutate a shared live deployment (chat reset, ratings) and
+    therefore must not run in parallel. This hook disables xdist whenever a
+    staging selection is detected, even though parallelism is the global
+    default.
+
+    Parameters
+    ----------
+    config : pytest.Config
+        Active pytest configuration.
+    """
+    if not hasattr(config.option, "numprocesses"):
+        return
+    if not _staging_tests_selected(config):
+        return
+
+    config.option.numprocesses = 0
+    config.option.dist = "no"
+    if hasattr(config.option, "tx"):
+        config.option.tx = []
 
 
 def pytest_runtest_setup(item: pytest.Item) -> None:
@@ -239,6 +472,89 @@ def staging_url(request):
     return url.rstrip("/")
 
 
+def _resolve_staging_verify(request: pytest.FixtureRequest) -> bool | str:
+    """
+    Resolve the TLS verification policy for staging HTTP requests.
+
+    Parameters
+    ----------
+    request : pytest.FixtureRequest
+        Pytest request object (provides access to CLI options).
+
+    Returns
+    -------
+    bool or str
+        ``False`` to disable verification, a path to a CA bundle, or ``True``
+        to use the default trust store.
+    """
+    import os
+
+    insecure = request.config.getoption("--staging-insecure") or os.environ.get("STAGING_INSECURE", "")
+    if insecure and str(insecure).lower() not in {"0", "false", "no", ""}:
+        return False
+
+    return (
+        request.config.getoption("--staging-ca-bundle")
+        or os.environ.get("STAGING_CA_BUNDLE")
+        or os.environ.get("REQUESTS_CA_BUNDLE")
+        or os.environ.get("CURL_CA_BUNDLE")
+        or True
+    )
+
+
+@pytest.fixture(scope="session")
+def staging_verify(request):
+    """
+    Resolve TLS verification settings for staging HTTP requests.
+
+    Verification is disabled when ``--staging-insecure`` is passed or
+    ``STAGING_INSECURE`` is truthy.  Otherwise a custom CA bundle is taken
+    from ``--staging-ca-bundle``, ``STAGING_CA_BUNDLE``,
+    ``REQUESTS_CA_BUNDLE``, or ``CURL_CA_BUNDLE``.  When no bundle is
+    configured, standard certificate verification remains enabled.
+
+    Parameters
+    ----------
+    request : FixtureRequest
+        Pytest request object (provides access to CLI options).
+
+    Returns
+    -------
+    bool or str
+        ``False`` to disable verification, a path to a CA bundle, or ``True``
+        to use the default trust store.
+    """
+    return _resolve_staging_verify(request)
+
+
+@pytest.fixture(scope="session")
+def staging_session(staging_verify):
+    """
+    Provide a shared ``requests`` session for staging deployment calls.
+
+    The session applies the verification policy from ``staging_verify`` so all
+    staging HTTP calls use the same CA bundle or insecure mode.
+
+    Parameters
+    ----------
+    staging_verify : bool or str
+        Verification policy resolved by the ``staging_verify`` fixture.
+
+    Yields
+    ------
+    requests.Session
+        Session preconfigured with the staging verification policy.
+    """
+    session = requests.Session()
+    session.verify = staging_verify
+    if staging_verify is False:
+        import urllib3
+
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    yield session
+    session.close()
+
+
 @pytest.fixture(scope="session")
 def server_url(request):
     """
@@ -291,14 +607,24 @@ def stress_mcp_tool(request):
 
 
 @pytest.fixture(scope="module")
-def staging_page(browser):
+def staging_page(browser, staging_verify):
     """
     Create a module-scoped Playwright page for staging e2e tests.
 
     A single browser context and page are shared across all tests in a module
     to avoid the overhead of launching a new browser for every test.  The
     fixture relies on the session-scoped ``browser`` fixture provided by
-    ``pytest-playwright``.
+    ``pytest-playwright``.  When staging verification is disabled, the browser
+    context ignores HTTPS certificate errors as well.  Custom CA bundles are
+    not injected into Chromium; the browser uses the operating system trust
+    store instead.
+
+    Parameters
+    ----------
+    browser : playwright.sync_api.Browser
+        Session-scoped Playwright browser provided by ``pytest-playwright``.
+    staging_verify : bool or str
+        Verification policy resolved by the ``staging_verify`` fixture.
 
     Yields
     ------
@@ -306,7 +632,7 @@ def staging_page(browser):
         A page using a fresh browser context.  The context is closed after the
         module finishes.
     """
-    context = browser.new_context()
+    context = browser.new_context(ignore_https_errors=staging_verify is False)
     page = context.new_page()
     yield page
     context.close()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import json
 import os
 import subprocess
 import sys
@@ -28,16 +29,66 @@ def _run_python(code: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.parametrize(
-    "module_name",
-    ["abstracts_explorer.database", "abstracts_explorer.export_utils", "abstracts_explorer.mcp_server"],
-)
-def test_legacy_facade_modules_are_removed(module_name):
-    """Legacy facade modules must not be importable."""
-    result = _run_python(f"import {module_name}")
+_IMPORT_REPORT_CODE = """
+import importlib
+import json
+import sys
 
-    assert result.returncode != 0
-    assert "ModuleNotFoundError" in result.stderr
+report = {}
+
+import abstracts_explorer
+
+report["top_level_clustering"] = "abstracts_explorer.clustering" in sys.modules
+report["top_level_embeddings"] = "abstracts_explorer.embeddings" in sys.modules
+
+import abstracts_explorer.plugins
+
+report["plugin_modules"] = [
+    name
+    for name in sys.modules
+    if name.startswith("abstracts_explorer.plugins.") and name.endswith("_downloader")
+]
+
+import abstracts_explorer.mcp
+
+report["mcp_tools_before"] = [
+    name for name in sys.modules if name.startswith("abstracts_explorer.mcp.tools.")
+]
+abstracts_explorer.mcp.get_conference_topics
+report["mcp_topics_loaded"] = "abstracts_explorer.mcp.tools.topics" in sys.modules
+
+legacy = {}
+for name in (
+    "abstracts_explorer.database",
+    "abstracts_explorer.export_utils",
+    "abstracts_explorer.mcp_server",
+):
+    try:
+        importlib.import_module(name)
+    except ModuleNotFoundError:
+        legacy[name] = "missing"
+    else:
+        legacy[name] = "importable"
+report["legacy"] = legacy
+
+print(json.dumps(report))
+"""
+
+
+@pytest.fixture(scope="module")
+def import_report():
+    """Observe import laziness in a single fresh interpreter."""
+    result = _run_python(_IMPORT_REPORT_CODE)
+
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_legacy_facade_modules_are_removed(import_report):
+    """Legacy facade modules must not be importable."""
+    importable = [name for name, status in import_report["legacy"].items() if status != "missing"]
+
+    assert not importable, f"legacy facades still importable: {importable}"
 
 
 def test_canonical_import_paths_work():
@@ -154,40 +205,20 @@ def test_find_papers_is_authoritative_lookup():
     assert callable(DatabaseManager.find_papers)
 
 
-def test_top_level_import_is_lazy():
+def test_top_level_import_is_lazy(import_report):
     """Importing the package must not eagerly import heavy submodules."""
-    result = _run_python(
-        "import sys\n"
-        "import abstracts_explorer\n"
-        "assert 'abstracts_explorer.clustering' not in sys.modules, 'clustering imported eagerly'\n"
-        "assert 'abstracts_explorer.embeddings' not in sys.modules, 'embeddings imported eagerly'\n"
-    )
-
-    assert result.returncode == 0, result.stderr
+    assert not import_report["top_level_clustering"], "clustering imported eagerly"
+    assert not import_report["top_level_embeddings"], "embeddings imported eagerly"
 
 
-def test_mcp_tool_modules_load_lazily():
+def test_mcp_tool_modules_load_lazily(import_report):
     """Importing the MCP package must not eagerly import individual tools."""
-    result = _run_python(
-        "import sys\n"
-        "import abstracts_explorer.mcp\n"
-        "loaded = [name for name in sys.modules if name.startswith('abstracts_explorer.mcp.tools.')]\n"
-        "assert not loaded, f'tool modules imported eagerly: {loaded}'\n"
-        "abstracts_explorer.mcp.get_conference_topics\n"
-        "assert 'abstracts_explorer.mcp.tools.topics' in sys.modules\n"
-    )
-
-    assert result.returncode == 0, result.stderr
+    assert not import_report[
+        "mcp_tools_before"
+    ], f"tool modules imported eagerly: {import_report['mcp_tools_before']}"
+    assert import_report["mcp_topics_loaded"], "accessing a tool did not import its module"
 
 
-def test_plugin_modules_load_lazily():
+def test_plugin_modules_load_lazily(import_report):
     """Importing the plugin package must not eagerly import built-in plugins."""
-    result = _run_python(
-        "import sys\n"
-        "import abstracts_explorer.plugins\n"
-        "loaded = [name for name in sys.modules if name.startswith('abstracts_explorer.plugins.') "
-        "and name.endswith('_downloader')]\n"
-        "assert not loaded, f'plugins imported eagerly: {loaded}'\n"
-    )
-
-    assert result.returncode == 0, result.stderr
+    assert not import_report["plugin_modules"], f"plugins imported eagerly: {import_report['plugin_modules']}"

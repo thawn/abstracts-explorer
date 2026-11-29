@@ -165,6 +165,70 @@ After the script finishes, you only need to:
      cp /path/to/key.pem  ~/abstracts-explorer/certs/
      ```
 
+     `cert.pem` **must contain the full chain** — your server certificate followed
+     by every intermediate certificate.  A leaf-only file makes non-browser
+     clients (Python `requests`, `curl`, monitoring) fail with
+     `unable to get local issuer certificate`, even though browsers may hide the
+     problem by fetching the intermediate via AIA.
+
+     ```bash
+     # concatenate leaf + intermediate(s) into the served chain
+     cat /path/to/leaf.pem /path/to/intermediate.pem > ~/abstracts-explorer/certs/cert.pem
+     cp /path/to/key.pem ~/abstracts-explorer/certs/
+
+     # verify the deployed chain (look for a chain depth > 0 and "Verify return code: 0")
+     openssl s_client -connect abstracts.example.com:443 \
+       -servername abstracts.example.com -showcerts
+     ```
+
+     **Extracting from a PKCS#12 bundle (.p12/.pfx):** do **not** use
+     `openssl pkcs12 -clcerts` — it extracts only the leaf certificate and
+     discards the intermediates. Export all certificates instead:
+
+     ```bash
+     # All certificates (leaf + intermediates) in one chain file
+     openssl pkcs12 -legacy -in /path/to/bundle.p12 -nokeys \
+       -out ~/abstracts-explorer/certs/cert.pem
+
+     # Unencrypted private key (works for RSA and EC keys)
+     openssl pkcs12 -legacy -in /path/to/bundle.p12 -nocerts -noenc \
+       -out ~/abstracts-explorer/certs/key.pem
+     chmod 600 ~/abstracts-explorer/certs/key.pem
+
+     # chain count should be >= 2; the first certificate must be the server cert
+     grep -c 'BEGIN CERTIFICATE' ~/abstracts-explorer/certs/cert.pem
+     openssl crl2pkcs7 -nocrl -certfile ~/abstracts-explorer/certs/cert.pem \
+       | openssl pkcs7 -print_certs -noout
+     ```
+
+     Use `-nodes` instead of `-noenc` on older OpenSSL/LibreSSL. The bundled
+     helper [`scripts/extract-pkcs12-certs.sh`](https://github.com/thawn/abstracts-explorer/blob/main/scripts/extract-pkcs12-certs.sh)
+     automates the extraction, checks the key matches the leaf certificate, and
+     validates the assembled chain:
+
+     ```bash
+     ./scripts/extract-pkcs12-certs.sh /path/to/bundle.p12 ~/abstracts-explorer/certs
+     ```
+
+     If the helper reports `cert.pem still contains only the leaf certificate`,
+     the `.p12` itself has no intermediate. Supply one or let the helper fetch it
+     from the leaf's `CA Issuers` (AIA) URI:
+
+     ```bash
+     # With an intermediate you already have (PEM or DER)
+     ./scripts/extract-pkcs12-certs.sh /path/to/bundle.p12 ~/abstracts-explorer/certs \
+       --intermediate /path/to/intermediate.pem
+
+     # Or fetch the missing intermediate from the leaf's AIA URI
+     ./scripts/extract-pkcs12-certs.sh /path/to/bundle.p12 ~/abstracts-explorer/certs \
+       --fetch-intermediate
+     ```
+
+     Fetching is opt-in because it uses the network and the AIA URI may be plain
+     HTTP; the helper validates that the downloaded certificate signs the leaf
+     before replacing `cert.pem`. For the staging certificate the intermediate is
+     `GEANT TLS RSA 1` (AIA: `http://crt.harica.gr/HARICA-GEANT-TLS-R1.cer`).
+
 4. **Start all services:**
 
    ```bash
@@ -395,6 +459,27 @@ the recovery path: push before a risky change, and pull to restore afterwards.
 podman exec abstracts-explorer abstracts-explorer db downgrade base --yes
 podman exec abstracts-explorer abstracts-explorer registry pull --conference neurips --year 2025
 ```
+
+#### Startup and health checks
+
+The application applies migrations and warms up the database and ChromaDB
+before it starts listening, so startup can take several minutes on a large
+deployment. The container health checks are sized for this:
+
+- The `abstracts-explorer` unit uses `Notify=healthy`, so systemd only marks the
+  service started once the container is healthy. The nginx and Caddy units
+  depend on that, so they do not route traffic before the app is ready.
+- Startup health checks use an infinite retry count (`HealthStartupRetries=0`)
+  and `TimeoutStartSec=0`. Podman never restarts the container and systemd never
+  kills the unit while a migration is still running. The startup grace period is
+  300 seconds; Compose and the image use the same budget.
+- `/health` only runs a cheap `SELECT 1` on a direct connection. It never
+  applies or joins a schema migration, so probing an unhealthy or migrating
+  database cannot interfere with Alembic.
+
+To shorten startup, set `WARMUP_EMBEDDINGS=0` (skips loading the ChromaDB HNSW
+index) or `AUTO_MIGRATE=false` (verify the schema instead of upgrading it). See
+[Configuration](configuration.md#embedding-database) for details.
 
 ## Available Images
 

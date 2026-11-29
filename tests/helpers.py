@@ -583,6 +583,7 @@ def requires_lm_studio(func):
     """
     func = pytest.mark.slow(func)
     func = pytest.mark.requires_lm_studio(func)
+    func = pytest.mark.xdist_group("llm")(func)
     return func
 
 

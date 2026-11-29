@@ -261,6 +261,21 @@ class TestDatabaseManager:
             database_module.reset_schema_cache()
             db_manager.close()
 
+    def test_ping_does_not_run_schema_migrations(self, db_manager):
+        """A connectivity ping must not trigger schema creation or Alembic migrations."""
+        from abstracts_explorer import db as database_module
+        import abstracts_explorer.db.migrations as migrations_module
+
+        database_module.reset_schema_cache()
+        try:
+            with patch.object(migrations_module, "run_migrations") as run_migrations:
+                assert db_manager.ping() is True
+
+            run_migrations.assert_not_called()
+        finally:
+            database_module.reset_schema_cache()
+            db_manager.close()
+
     def test_create_tables_force_bypasses_schema_cache(self, db_manager, monkeypatch):
         """force=True re-runs the schema check even when the URL is cached."""
         from abstracts_explorer import db as database_module

@@ -115,8 +115,8 @@ services:
       interval: 5m
       timeout: 15s
       retries: 3
-      start_period: 30s
-      start_interval: 30s
+      start_period: 300s
+      start_interval: 10s
 
   # Ollaya decision-model server used by the optional chat input guard.
   # CPU only, internal network only. Pull the model once after first start:

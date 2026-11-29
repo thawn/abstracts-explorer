@@ -50,6 +50,7 @@ dev = [
     "pytest>=7.4.0",
     "pytest-cov>=4.1.0",
     "pytest-mock>=3.11.0",
+    "pytest-xdist>=3.8.0",
     "black>=26.3.1",
     "ruff>=0.15.16",
     "mypy>=1.10.0",
@@ -113,7 +114,11 @@ markers = [
 ]
 addopts = [
     "--verbose",
-    "-m not slow and not stress",
+    "-n",
+    "auto",
+    "--dist",
+    "loadgroup",
+    "-m not slow and not e2e and not stress",
 ]
 
 [tool.coverage.run]

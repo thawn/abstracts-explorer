@@ -102,6 +102,7 @@ _MCP_TOOL_PROMPTS: dict[str, list[str]] = {
 
 pytestmark = [
     pytest.mark.stress,
+    pytest.mark.xdist_group("stress"),
     pytest.mark.skipif(
         "not (config.getoption('--server-url') or os.environ.get('SERVER_URL'))",
         reason="Server URL not provided. Use --server-url or set SERVER_URL env var.",

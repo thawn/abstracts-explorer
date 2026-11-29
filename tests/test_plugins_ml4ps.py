@@ -1508,10 +1508,12 @@ class TestML4PSEndToEnd:
 class TestML4PSRegression:
     """Regression tests to ensure compatibility."""
 
-    @pytest.mark.slow
+    @patch.object(ML4PSDownloaderPlugin, "_fetch_abstracts_for_papers")
     @patch.object(ML4PSDownloaderPlugin, "_scrape_papers")
-    def test_output_schema_matches_lightweight_format(self, mock_scrape, ml4ps_plugin, sample_scraped_papers):
-        """Test that output schema matches the lightweight format."""
+    def test_output_schema_matches_lightweight_format(
+        self, mock_scrape, mock_fetch_abstracts, ml4ps_plugin, sample_scraped_papers
+    ):
+        """Test that output schema matches the lightweight format without network access."""
         mock_scrape.return_value = sample_scraped_papers
 
         result = ml4ps_plugin.download(year=2025)

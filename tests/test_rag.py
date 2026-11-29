@@ -350,7 +350,7 @@ class TestRAGManagerInstructions:
         assert "2024" in instructions
         assert "2025" in instructions
 
-    def test_query_with_conference_context(self, mock_embeddings_manager, mock_database, mock_search_papers):
+    def test_query_with_conference_context(self, mock_embeddings_manager, mock_database, mock_all_tools):
         """Test that query passes conference context to instructions."""
         chat = RAGManager(mock_embeddings_manager, mock_database)
 
@@ -379,7 +379,7 @@ class TestRAGManagerInstructions:
         assert deps.sessions == ["Oral Session 1"]
 
     def test_query_system_prompt_overrides_conference_context(
-        self, mock_embeddings_manager, mock_database, mock_search_papers
+        self, mock_embeddings_manager, mock_database, mock_all_tools
     ):
         """Test that explicit system_prompt overrides conference context instructions."""
         chat = RAGManager(mock_embeddings_manager, mock_database)

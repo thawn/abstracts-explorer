@@ -137,6 +137,11 @@ for SQLite) so concurrent processes cannot race.
   set to `false`, the application only verifies the schema revision and refuses
   to start if the database is behind.
 
+The web server's `/health` endpoint only issues a `SELECT 1` on a direct
+connection; it never applies or joins a migration. Container startup health
+checks are configured to tolerate long migrations without restarting the
+container (see [Docker: Startup and health checks](docker.md#startup-and-health-checks)).
+
 Fresh databases are created from the current models and stamped at the head
 revision. Existing databases from before Alembic was introduced are assumed to
 match the baseline schema and are stamped at head on first start; bring any

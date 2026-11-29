@@ -39,19 +39,26 @@ Secret=ollaya-api-key,type=env,target=GUARD_API_KEY
 # See https://abstracts-explorer.readthedocs.io/en/latest/docker.html
 # Secret=github-token,type=env,target=GITHUB_TOKEN
 
+# Wait for the application to become healthy before systemd reports the unit
+# as started, so dependent reverse proxies do not route traffic too early.
+Notify=healthy
+
 HealthCmd=curl -sf http://localhost:5000/health
 HealthInterval=5m
 HealthTimeout=15s
 HealthRetries=3
-HealthStartPeriod=30s
+HealthStartPeriod=300s
 HealthStartupCmd=curl -sf http://localhost:5000/health
-HealthStartupInterval=30s
+HealthStartupInterval=10s
+HealthStartupTimeout=15s
 HealthStartupRetries=0
 HealthStartupSuccess=1
 
 [Service]
 Restart=on-failure
-TimeoutStartSec=120
+# Infinite start timeout: startup migrations can be slow, and
+# HealthStartupRetries=0 means Podman never restarts during startup.
+TimeoutStartSec=0
 
 [Install]
 WantedBy=default.target

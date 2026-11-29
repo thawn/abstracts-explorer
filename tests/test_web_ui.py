@@ -65,6 +65,15 @@ def client(app):
     return app.test_client()
 
 
+@pytest.fixture(autouse=True)
+def _ensure_flask_secret_key():
+    """Give the test app a secret key so session-backed endpoints work in any order."""
+    previous = flask_app.secret_key
+    flask_app.secret_key = "test-secret-key"
+    yield
+    flask_app.secret_key = previous
+
+
 # Note: Flask app fixtures (app, client) are kept in this file as they're specific
 # to web testing and not shared with other test modules.
 
@@ -559,6 +568,16 @@ class TestConferenceURLRoute:
         assert response.status_code == 200
         mock_db.ping.assert_called_once()
         mock_db.get_paper_count.assert_not_called()
+
+    def test_health_does_not_run_schema_migrations_when_ready(self, client, test_db):
+        """Health probes must not trigger Alembic migrations once the schema is ready."""
+        import abstracts_explorer.db.migrations as migrations_module
+
+        with patch.object(migrations_module, "run_migrations") as run_migrations:
+            response = client.get("/health")
+
+        assert response.status_code == 200
+        run_migrations.assert_not_called()
 
     def test_conference_url_does_not_conflict_with_health(self, client):
         """Test that /health still works."""
@@ -1912,6 +1931,16 @@ class TestWebUIRunServer:
 class TestPortConflictDetection:
     """Test detection of an already-bound web UI port."""
 
+    @pytest.fixture(autouse=True)
+    def _stub_server_preparation(self):
+        """Keep run_server tests from touching the real database or Chroma store."""
+        with (
+            patch("abstracts_explorer.web_ui.app.warm_up"),
+            patch("abstracts_explorer.web_ui.app._ensure_secret_key"),
+            patch("abstracts_explorer.web_ui.app.init_profiling"),
+        ):
+            yield
+
     def test_port_in_use_returns_true_for_bound_port(self):
         """A listening socket on the probe host is detected as in use."""
         import socket
@@ -2028,6 +2057,16 @@ class TestConferencePluginMapping:
 
 class TestServerInitialization:
     """Test server initialization with production and development modes."""
+
+    @pytest.fixture(autouse=True)
+    def _stub_server_preparation(self):
+        """Keep run_server tests from touching the real database or Chroma store."""
+        with (
+            patch("abstracts_explorer.web_ui.app.warm_up"),
+            patch("abstracts_explorer.web_ui.app._ensure_secret_key"),
+            patch("abstracts_explorer.web_ui.app.init_profiling"),
+        ):
+            yield
 
     def test_run_server_with_waitress_available(self, tmp_path):
         """Test that run_server uses Waitress by default when available."""

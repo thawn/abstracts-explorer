@@ -421,7 +421,15 @@ class SessionMixin:
             If the connectivity check fails.
         """
         try:
-            self.session.execute(text("SELECT 1"))
+            # Use a direct engine connection instead of the lazy ``session``
+            # property: ``session`` calls ``create_tables()``, which runs
+            # Alembic migrations. Health checks must never trigger schema
+            # upgrades, so this probe stays read-only and schema-agnostic.
+            if self.engine is None:
+                self.connect()
+            assert self.engine is not None
+            with self.engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
             return True
         except Exception as e:
             raise self._db_error("Database connectivity check failed", e)

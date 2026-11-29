@@ -3135,6 +3135,8 @@ class TestCLICommands:
         """Download shows error and suggests --ignore-embedding-model-mismatch for single conference mismatch."""
         from abstracts_explorer.cli import registry_download_command
 
+        set_test_db(tmp_path / "empty.db")
+
         args = argparse.Namespace(
             repository="ghcr.io/thawn/abstracts-data",
             token="test-token",
@@ -3161,6 +3163,8 @@ class TestCLICommands:
     def test_download_ignore_embedding_model_mismatch_proceeds(self, tmp_path, capsys):
         """Download proceeds when --ignore-embedding-model-mismatch is set and models differ."""
         from abstracts_explorer.cli import registry_download_command
+
+        set_test_db(tmp_path / "empty.db")
 
         args = argparse.Namespace(
             repository="ghcr.io/thawn/abstracts-data",
@@ -3201,6 +3205,8 @@ class TestCLICommands:
         """When --ignore-embedding-model-mismatch is set, the flag is passed to client.download()."""
         from abstracts_explorer.cli import registry_download_command
 
+        set_test_db(tmp_path / "empty.db")
+
         args = argparse.Namespace(
             repository="ghcr.io/thawn/abstracts-data",
             token="test-token",
@@ -3231,6 +3237,8 @@ class TestCLICommands:
     def test_download_ignore_mismatch_flag_default_false(self, tmp_path, capsys):
         """When --ignore-embedding-model-mismatch is not set, false is passed to client.download()."""
         from abstracts_explorer.cli import registry_download_command
+
+        set_test_db(tmp_path / "empty.db")
 
         args = argparse.Namespace(
             repository="ghcr.io/thawn/abstracts-data",
