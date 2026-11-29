@@ -170,6 +170,59 @@ def pytest_addoption(parser):
     )
 
 
+def _staging_tests_selected(config: pytest.Config) -> bool:
+    """
+    Return whether this run can execute staging tests.
+
+    Parameters
+    ----------
+    config : pytest.Config
+        Active pytest configuration.
+
+    Returns
+    -------
+    bool
+        ``True`` when a staging URL is configured, the marker expression can
+        select ``staging``, or the staging test module is requested explicitly.
+    """
+    import os
+
+    if config.getoption("--staging-url", default=None) or os.environ.get("STAGING_URL"):
+        return True
+
+    markexpr = (config.getoption("markexpr", default="") or "").replace(" ", "")
+    if "staging" in markexpr and "notstaging" not in markexpr:
+        return True
+
+    return any("test_staging_e2e" in str(arg) for arg in (config.args or []))
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config: pytest.Config) -> None:
+    """
+    Force staging test runs to execute serially.
+
+    Staging tests mutate a shared live deployment (chat reset, ratings) and
+    therefore must not run in parallel. This hook disables xdist whenever a
+    staging selection is detected, even though parallelism is the global
+    default.
+
+    Parameters
+    ----------
+    config : pytest.Config
+        Active pytest configuration.
+    """
+    if not hasattr(config.option, "numprocesses"):
+        return
+    if not _staging_tests_selected(config):
+        return
+
+    config.option.numprocesses = 0
+    config.option.dist = "no"
+    if hasattr(config.option, "tx"):
+        config.option.tx = []
+
+
 def pytest_runtest_setup(item: pytest.Item) -> None:
     """
     Skip tests marked ``requires_lm_studio`` when the backend is unavailable.

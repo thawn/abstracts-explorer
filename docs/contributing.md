@@ -307,7 +307,8 @@ uv run pytest -m "e2e and not requires_lm_studio and not staging"
 # LLM integration suite (single process to respect the per-process rate limiter)
 uv run pytest -m "requires_lm_studio and not staging" -n0
 
-# Staging suite (run manually against a live deployment)
+# Staging suite (run manually against a live deployment).
+# Staging selections automatically run serially, even though -n auto is the default.
 uv run pytest tests/test_staging_e2e.py -m staging --staging-url http://localhost:5000
 ```
 
