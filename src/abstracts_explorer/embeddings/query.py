@@ -3,6 +3,7 @@ Similarity queries against the ChromaDB collection.
 """
 
 import logging
+import math
 import threading
 from itertools import takewhile
 from typing import Any, Optional
@@ -14,6 +15,10 @@ from abstracts_explorer.profiling import profile_span
 logger = logging.getLogger(__name__)
 
 PaperMatch = tuple[str, float]
+
+# Extra Chroma candidates requested per match limit so distance-threshold
+# filtering can still return up to ``limit`` matches.
+CANDIDATE_OVERFETCH = 1.5
 
 
 def _collection_count(collection: Any) -> int:
@@ -224,8 +229,9 @@ class QueryMixin:
         ids : list of str, optional
             Restrict the query to these paper UIDs.
         limit : int, optional
-            Maximum number of matches to return.  When omitted, all matches
-            within the threshold are returned.
+            Maximum number of matches to return.  When set, extra candidates
+            are requested from Chroma so distance filtering can still fill the
+            limit.  When omitted, all matches within the threshold are returned.
 
         Returns
         -------
@@ -241,9 +247,10 @@ class QueryMixin:
             return []
 
         # ChromaDB has no distance-threshold parameter: it returns the nearest
-        # neighbors first. Request exactly `limit` candidates and accept that
-        # distance filtering may return fewer than `limit` matches.
+        # neighbors first. Over-fetch candidates so distance filtering can still
+        # return up to `limit` matches.
+        request_limit = None if limit is None else math.ceil(limit * CANDIDATE_OVERFETCH)
         with translate_errors("Failed to query papers within distance"):
-            result = self._query_embeddings(query, ids=ids, limit=limit)
+            result = self._query_embeddings(query, ids=ids, limit=request_limit)
             matches = list(takewhile(lambda pair: pair[1] <= distance_threshold, result))
             return matches[:limit] if limit is not None else matches

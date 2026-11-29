@@ -5,6 +5,7 @@ Keyword and semantic search methods.
 from __future__ import annotations
 
 import logging
+import math
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, TypedDict
 
 from abstracts_explorer.db.errors import DatabaseError
@@ -15,6 +16,10 @@ if TYPE_CHECKING:
     from abstracts_explorer.embeddings.query import QueryEmbedding
 
 PaperMatch = tuple[str, float]
+
+# Extra semantic matches hydrated per result limit so grouping duplicate
+# presentations can still fill the requested number of papers.
+RESULT_OVERFETCH = 1.5
 
 
 class _SearchFilterKwargs(TypedDict, total=False):
@@ -369,8 +374,9 @@ class SearchMixin(PapersMixin):
         Returns
         -------
         list of dict
-            Matching papers.  Semantic searches return at most ``limit``
-            results and hydrate only the top matches.
+            Matching papers.  Semantic searches hydrate a small buffer of
+            matches so grouping duplicate presentations can still fill up to
+            ``limit`` results.
 
         Raises
         ------
@@ -417,13 +423,15 @@ class SearchMixin(PapersMixin):
             from abstracts_explorer.embeddings.query import QueryEmbedding
 
             query_embedding = QueryEmbedding(remaining_query, em)
+            candidate_limit = math.ceil(limit * RESULT_OVERFETCH) if limit else limit
             matches = self.find_paper_ids_within_distance(
                 query_embedding,
                 distance_threshold,
-                limit=limit,
+                limit=candidate_limit,
                 **filters,
             )
-            return self.group_papers_by_content(self.get_result_details(matches, slice(0, limit)))
+            grouped = self.group_papers_by_content(self.get_result_details(matches))
+            return grouped[:limit] if limit else grouped
         finally:
             if owns_manager:
                 em.close()

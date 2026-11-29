@@ -1855,23 +1855,23 @@ class TestDistanceHelpers:
         assert result == [("paper-a", 0.1), ("paper-b", 0.2)]
         assert manager._collection.query.call_args.kwargs["include"] == ["distances"]
 
-    def test_query_ids_within_distance_requests_exact_limit(self):
-        """Chroma is queried for exactly limit candidates; threshold filtering may return fewer."""
+    def test_query_ids_within_distance_overfetches_candidates(self):
+        """Chroma is over-fetched so threshold filtering can still fill the limit."""
         manager = self._make_manager()
         manager._collection.count.return_value = 100
         manager._collection.query.return_value = {
-            "ids": [["paper-a", "paper-b"]],
-            "distances": [[0.1, 0.9]],
+            "ids": [["paper-a", "paper-b", "paper-c", "paper-d", "paper-e", "paper-f"]],
+            "distances": [[0.1, 0.2, 0.3, 0.4, 0.5, 0.9]],
         }
 
         result = manager.query_ids_within_distance(
             QueryEmbedding("query", manager),
-            distance_threshold=0.5,
-            limit=2,
+            distance_threshold=0.6,
+            limit=4,
         )
 
-        assert result == [("paper-a", 0.1)]
-        assert manager._collection.query.call_args.kwargs["n_results"] == 2
+        assert result == [("paper-a", 0.1), ("paper-b", 0.2), ("paper-c", 0.3), ("paper-d", 0.4)]
+        assert manager._collection.query.call_args.kwargs["n_results"] == 6
 
     def test_query_ids_within_distance_reuses_query_embedding(self):
         manager = self._make_manager()

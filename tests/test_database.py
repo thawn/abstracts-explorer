@@ -1046,8 +1046,8 @@ class TestSearchPapersFieldFilters:
         assert results[0]["title"] == "Attention is All You Need"
         assert isinstance(results[0]["authors"], list)
 
-    def test_search_semantic_uses_bounded_path(self, db_with_papers):
-        """Semantic search returns a list and queries Chroma with the result limit."""
+    def test_search_semantic_overfetches_before_limiting(self, db_with_papers):
+        """Semantic search fetches a buffer of matches to backfill the result limit."""
         uid = db_with_papers.get_paper({"title": "Attention is All You Need"})[0]["uid"]
         em = Mock()
         em.query_ids_within_distance.return_value = [(uid, 0.2)]
@@ -1061,7 +1061,51 @@ class TestSearchPapersFieldFilters:
 
         assert [paper["uid"] for paper in papers] == [uid]
         em.query_ids_within_distance.assert_called_once()
-        assert em.query_ids_within_distance.call_args.kwargs["limit"] == 5
+        assert em.query_ids_within_distance.call_args.kwargs["limit"] == 8
+
+    def test_search_semantic_groups_duplicates_and_backfills_limit(self, connected_db):
+        """Duplicate presentations collapse while extra matches fill the limit."""
+        uid_a = connected_db.add_paper(
+            LightweightPaper(
+                title="Shared Abstract",
+                authors=["Author A"],
+                abstract="The same abstract presented twice.",
+                session="Oral",
+                poster_position="O1",
+                year=2025,
+                conference="NeurIPS",
+                original_id="oral",
+            )
+        )
+        uid_b = connected_db.add_paper(
+            LightweightPaper(
+                title="Shared Abstract",
+                authors=["Author A"],
+                abstract="The same abstract presented twice.",
+                session="Poster",
+                poster_position="P1",
+                year=2025,
+                conference="NeurIPS",
+                original_id="poster",
+            )
+        )
+        uid_c = connected_db.add_paper(
+            LightweightPaper(
+                title="Distinct Paper",
+                authors=["Author B"],
+                abstract="A different abstract.",
+                session="Poster",
+                poster_position="P2",
+                year=2025,
+                conference="NeurIPS",
+            )
+        )
+        em = Mock()
+        em.query_ids_within_distance.return_value = [(uid_a, 0.05), (uid_b, 0.06), (uid_c, 0.2)]
+
+        papers = connected_db.search("shared", limit=2, use_embeddings=True, embeddings_manager=em)
+
+        assert [paper["uid"] for paper in papers] == [uid_a, uid_c]
 
     def test_search_papers_keyword_with_total_field_only(self, db_with_papers):
         """Field-filter-only semantic searches skip the embedding query."""
