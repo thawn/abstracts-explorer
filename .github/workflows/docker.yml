@@ -244,7 +244,13 @@ jobs:
             --metadata-file "${RUNNER_TEMP}/metadata.json" \
             $(jq -r '.tags | map("-t " + .) | join(" ")' <<< "${DOCKER_METADATA_OUTPUT_JSON}") \
             "${sources[@]}"
-          echo "digest=$(jq -r '."containerimage.digest"' "${RUNNER_TEMP}/metadata.json")" >> "${GITHUB_OUTPUT}"
+          digest=$(jq -r '."containerimage.descriptor".digest' "${RUNNER_TEMP}/metadata.json")
+          if [[ -z "${digest}" || "${digest}" == "null" ]]; then
+            echo "::error::Could not read merged manifest digest from metadata file"
+            cat "${RUNNER_TEMP}/metadata.json"
+            exit 1
+          fi
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
 
   # Build the thin profiling layer on top of the freshly merged multi-arch image.
   profiling:
