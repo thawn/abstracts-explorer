@@ -51,7 +51,7 @@ def _warm_up_embeddings(config: object) -> None:
         dimension = None
         peeked = collection.peek(limit=1)
         embeddings = peeked.get("embeddings") if isinstance(peeked, dict) else None
-        if embeddings:
+        if embeddings is not None and len(embeddings) > 0:
             dimension = len(embeddings[0])
         if dimension is None:
             metadata = getattr(collection, "metadata", None) or {}
