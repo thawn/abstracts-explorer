@@ -7,12 +7,14 @@ to reduce code duplication and ensure consistency.
 
 import copy
 import functools
+import ipaddress
 import json
 import socket
 import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import pytest
 
@@ -493,6 +495,29 @@ def check_lm_studio_available():
         # internally, so network errors surface as httpx2/openai exceptions
         # rather than requests exceptions.
         _lm_studio_available_cache = False
+        return False
+
+
+def is_loopback_url(url: str) -> bool:
+    """
+    Return whether *url* points at a loopback host.
+
+    Parameters
+    ----------
+    url : str
+        URL to inspect.
+
+    Returns
+    -------
+    bool
+        ``True`` for ``localhost``, IPv4 loopback addresses, and ``::1``.
+    """
+    host = (urlparse(url).hostname or "").rstrip(".")
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
         return False
 
 

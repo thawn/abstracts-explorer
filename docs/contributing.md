@@ -275,7 +275,7 @@ uv run pytest tests/test_stress.py -m stress --server-url http://localhost:5000 
 uv run pytest -m ""
 ```
 
-**Note about slow tests:** Tests requiring LM Studio are marked as `slow` and skipped by default. This allows for faster development cycles. To run slow tests, you need:
+**Note about slow tests:** Tests requiring LM Studio are marked as `slow` and skipped by default. This allows for faster development cycles. The live full-pipeline test is additionally marked `staging` and runs only against a loopback staging URL. To run slow tests, you need:
 
 - LM Studio running at the configured URL (default: <http://localhost:1234>)
 - A chat model loaded in LM Studio

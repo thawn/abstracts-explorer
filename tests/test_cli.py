@@ -26,6 +26,7 @@ from abstracts_explorer.cli import (
     create_embeddings_command,
     _download_single,
 )
+from abstracts_explorer.cli.parsers import build_parser
 from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.plugin import LightweightPaper, get_failed_downloads_path
 from tests.conftest import set_test_db
@@ -3685,6 +3686,47 @@ class TestWebUICommand:
         assert "Invalid configuration" in captured.err
 
 
+class TestMCPCommand:
+    """Test cases for the serve mcp command."""
+
+    def test_mcp_forwards_options_to_run_server(self, capsys):
+        """serve mcp forwards host, port, and transport to run_mcp_server."""
+        from abstracts_explorer.cli import mcp_server_command
+
+        args = argparse.Namespace(host="0.0.0.0", port=8080, transport="stdio")
+
+        with patch("abstracts_explorer.cli.servers.run_mcp_server") as mock_run:
+            exit_code = mcp_server_command(args)
+
+        assert exit_code == 0
+        mock_run.assert_called_once_with(host="0.0.0.0", port=8080, transport="stdio")
+        assert "MCP Server" in capsys.readouterr().out
+
+    def test_mcp_keyboard_interrupt(self, capsys):
+        """serve mcp handles Ctrl+C gracefully."""
+        from abstracts_explorer.cli import mcp_server_command
+
+        args = argparse.Namespace(host="127.0.0.1", port=8000, transport="streamable-http")
+
+        with patch("abstracts_explorer.cli.servers.run_mcp_server", side_effect=KeyboardInterrupt()):
+            exit_code = mcp_server_command(args)
+
+        assert exit_code == 0
+        assert "Server stopped" in capsys.readouterr().out
+
+    def test_mcp_unexpected_error(self, capsys):
+        """serve mcp reports unexpected errors with a non-zero exit code."""
+        from abstracts_explorer.cli import mcp_server_command
+
+        args = argparse.Namespace(host="127.0.0.1", port=8000, transport="streamable-http")
+
+        with patch("abstracts_explorer.cli.servers.run_mcp_server", side_effect=RuntimeError("boom")):
+            exit_code = mcp_server_command(args)
+
+        assert exit_code == 1
+        assert "Error starting MCP server" in capsys.readouterr().err
+
+
 class TestMainDispatch:
     """Test main() command dispatch."""
 
@@ -3713,6 +3755,16 @@ class TestMainDispatch:
 
         assert exit_code == 0
         mock_web.assert_called_once()
+
+    def test_main_mcp_command(self):
+        """Test main() dispatches the serve mcp command."""
+        with patch.object(sys, "argv", ["abstracts-explorer", "serve", "mcp"]):
+            with patch("abstracts_explorer.cli.main.mcp_server_command") as mock_mcp:
+                mock_mcp.return_value = 0
+                exit_code = main()
+
+        assert exit_code == 0
+        mock_mcp.assert_called_once()
 
     def test_main_version_flag(self, capsys):
         """Test --version flag prints version and exits with code 0."""
@@ -5230,3 +5282,47 @@ class TestRestructuredCommandTree:
         args = self._parse(["clustering", "run", "-c", "NeurIPS", "--year", "2024"])
         assert args.conference == "NeurIPS"
         assert args.year == 2024
+
+
+def _iter_leaf_commands(parser: argparse.ArgumentParser):
+    """Yield ``(command_path, handler_name)`` for every leaf command parser."""
+    handler = parser._defaults.get("_handler")
+    if handler is not None:
+        path = tuple(parser._defaults.get("_command_path") or ())
+        yield path, handler
+        return
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for choice in action.choices.values():
+                yield from _iter_leaf_commands(choice)
+
+
+_LEAF_COMMANDS = list(_iter_leaf_commands(build_parser(Config())[0]))
+_LEAF_COMMAND_IDS = [" ".join(path) for path, _ in _LEAF_COMMANDS]
+
+_REQUIRED_COMMAND_ARGS = {
+    ("data", "delete"): ["-c", "NeurIPS", "--year", "2025"],
+    ("papers", "search"): ["test query"],
+    ("registry", "update-conference-image"): ["-c", "neurips"],
+}
+
+
+class TestAllCommandDispatch:
+    """Ensure every leaf command is wired through ``main()``."""
+
+    @pytest.mark.parametrize(("path", "handler"), _LEAF_COMMANDS, ids=_LEAF_COMMAND_IDS)
+    def test_leaf_command_dispatches(self, path, handler):
+        """Every leaf command parses and dispatches to its handler."""
+        argv = ["abstracts-explorer", *path, *_REQUIRED_COMMAND_ARGS.get(path, [])]
+
+        with patch.object(sys, "argv", argv):
+            with patch(f"abstracts_explorer.cli.main.{handler}", return_value=7) as mock_handler:
+                exit_code = main()
+
+        assert exit_code == 7
+        mock_handler.assert_called_once()
+
+    def test_every_leaf_command_has_unique_handler(self):
+        """The command tree should not bind two paths to the same handler."""
+        handlers = [handler for _, handler in _LEAF_COMMANDS]
+        assert len(handlers) == len(set(handlers))

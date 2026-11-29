@@ -182,6 +182,19 @@ automatically with the chat request.
 | **Keyboard navigation** | Core interactive elements (search input, tabs) are reachable via keyboard. |
 | **Responsive layout** | The page renders without horizontal overflow at a narrow viewport width (e.g. 768 px). |
 
+### 7. Full pipeline (local staging only)
+
+| Test | What it verifies |
+| --- | --- |
+| **Full pipeline from a real download** | The real CLI runs `pipeline run` for ML4PS 2025, creates embeddings and a clustering cache, then returns papers from `papers search`. |
+
+```{note}
+This test performs real network downloads and real embedding/LLM calls. It is
+skipped unless the staging URL is a loopback address (`localhost`, `127.0.0.0/8`,
+or `::1`), so it never runs against a shared staging deployment. It uses a
+temporary database and embedding store and does not modify the staging server.
+```
+
 ```{note}
 Staging and production deployments must be writable. The staging suite includes
 `TestStagingWriteMode::test_staging_deployment_is_writable`, which fails with

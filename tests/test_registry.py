@@ -4478,3 +4478,33 @@ class TestRegistryOnlyTagsCommand(_SummaryClientMixin):
 
         assert result == 1
         assert "conference is required" in capsys.readouterr().err
+
+
+def test_main_dispatch_registry_update_conference_image():
+    """Main dispatches to registry update-conference-image."""
+
+    from abstracts_explorer.cli import main
+
+    with patch(
+        "sys.argv",
+        [
+            "abstracts-explorer",
+            "registry",
+            "update-conference-image",
+            "-c",
+            "neurips",
+            "-r",
+            "ghcr.io/o/r",
+            "--token",
+            "tok",
+        ],
+    ):
+        with patch(
+            "abstracts_explorer.cli.main.registry_update_conference_image_command",
+            return_value=0,
+        ) as mock_cmd:
+            result = main()
+
+    assert result == 0
+    mock_cmd.assert_called_once()
+    assert mock_cmd.call_args.args[0].conference == "neurips"

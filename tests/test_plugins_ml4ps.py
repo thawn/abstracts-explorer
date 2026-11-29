@@ -21,15 +21,6 @@ from abstracts_explorer.plugins import (
 pytestmark = pytest.mark.usefixtures("mock_current_year_probe")
 
 
-def _check_ml4ps_website_available() -> bool:
-    """Return True if the ML4PS website is reachable."""
-    try:
-        response = requests.head("https://ml4physicalsciences.github.io/2025/", timeout=5)
-        return response.status_code < 400
-    except (requests.RequestException, OSError):
-        return False
-
-
 # ============================================================================
 # Fixtures
 # ============================================================================
@@ -1507,35 +1498,6 @@ class TestML4PSEndToEnd:
         plugin = get_plugin("ml4ps")
         assert plugin is not None
         assert isinstance(plugin, ML4PSDownloaderPlugin)
-
-    @pytest.mark.slow
-    @pytest.mark.skipif(
-        not _check_ml4ps_website_available(),
-        reason="ML4PS website not accessible",
-    )
-    def test_download_real_data(self, tmp_path):
-        """Test downloading real data from ML4PS website."""
-        plugin = ML4PSDownloaderPlugin()
-        output_file = tmp_path / "ml4ps_real.json"
-
-        result = plugin.download(
-            year=2025,
-            output_path=str(output_file),
-            max_workers=10,
-        )
-
-        # Result is now a list of LightweightPaper objects
-        assert isinstance(result, list)
-        assert len(result) > 0
-        assert output_file.exists()
-
-        # Verify schema - papers are LightweightPaper objects
-        first_paper = result[0]
-        assert hasattr(first_paper, "title")
-        assert hasattr(first_paper, "authors")
-        assert hasattr(first_paper, "session")
-        assert hasattr(first_paper, "year")
-        assert hasattr(first_paper, "conference")
 
 
 # ============================================================================

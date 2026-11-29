@@ -36,7 +36,12 @@ Notes
   and are included in the captured output shown on test failure.
 """
 
+import os
+import sqlite3
+import subprocess
+import sys
 import time
+from pathlib import Path
 from warnings import warn
 
 import pytest
@@ -46,7 +51,7 @@ from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError, ex
 from abstracts_explorer.config import get_config
 from abstracts_explorer.orcid import OrcidError, fetch_orcid_record
 from tests.conftest import get_env_test_path
-from tests.helpers import sse_final_payload
+from tests.helpers import is_loopback_url, requires_lm_studio, sse_final_payload
 
 # CSS selectors used for chart detection in the chat area
 _CSS_PLOTLY_RENDERED = "#chat-messages .js-plotly-plot"
@@ -1571,3 +1576,135 @@ class TestParallelChatRequests:
             f"Expected {num_requests} HTTP 200 responses, got {success_count}. "
             f"Non-200 status codes likely indicate threading issues."
         )
+
+
+# ---------------------------------------------------------------------------
+# 7. Full pipeline (local staging only)
+# ---------------------------------------------------------------------------
+
+
+def _ml4ps_website_available() -> bool:
+    """Return True if the ML4PS website is reachable."""
+    try:
+        response = _requests.head("https://ml4physicalsciences.github.io/2025/", timeout=5)
+        return response.status_code < 400
+    except (_requests.RequestException, OSError):
+        return False
+
+
+@pytest.mark.staging
+@pytest.mark.slow
+class TestFullPipelineLive:
+    """Run the real download -> embeddings -> clustering -> search pipeline."""
+
+    @requires_lm_studio
+    def test_full_pipeline_from_real_download(self, staging_url, tmp_path):
+        """
+        Exercise the full CLI pipeline against real services.
+
+        This test is deliberately limited to local staging deployments because
+        it downloads real conference data and makes real embedding/LLM calls.
+        The staging database is not modified: all state lives in *tmp_path*.
+
+        Parameters
+        ----------
+        staging_url : str
+            Base URL of the staging deployment.
+        tmp_path : Path
+            Temporary directory for the isolated database and embedding store.
+        """
+        if not is_loopback_url(staging_url):
+            pytest.skip("Full live pipeline tests only run against a loopback staging URL")
+        if not _ml4ps_website_available():
+            pytest.skip("ML4PS website not accessible")
+
+        from tests.conftest import get_env_test_path
+
+        config = get_config(reload=True, env_path=get_env_test_path())
+        data_dir = tmp_path / "data"
+        data_dir.mkdir()
+        paper_db = tmp_path / "papers.db"
+        embedding_db = tmp_path / "chroma"
+        collection = "staging_pipeline"
+
+        env = os.environ.copy()
+        env.update(
+            {
+                "DATA_DIR": str(data_dir),
+                "PAPER_DB": str(paper_db),
+                "EMBEDDING_DB": str(embedding_db),
+                "COLLECTION_NAME": collection,
+                "EMBEDDING_MODEL": config.embedding_model,
+                "CHAT_MODEL": config.chat_model,
+                "LLM_BACKEND_URL": config.llm_backend_url,
+                "READ_ONLY": "0",
+                "PYTHONPATH": str(Path(__file__).resolve().parent.parent / "src")
+                + os.pathsep
+                + env.get("PYTHONPATH", ""),
+            }
+        )
+        if config.llm_backend_auth_token:
+            env["LLM_BACKEND_AUTH_TOKEN"] = config.llm_backend_auth_token
+
+        root = Path(__file__).resolve().parent.parent
+        pipeline = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "abstracts_explorer.cli.main",
+                "pipeline",
+                "run",
+                "-c",
+                "ml4ps",
+                "--year",
+                "2025",
+                "--collection",
+                collection,
+                "--embedding-model",
+                config.embedding_model,
+                "--embedding-backend-url",
+                config.llm_backend_url,
+            ],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=1800,
+        )
+        assert pipeline.returncode == 0, pipeline.stdout + pipeline.stderr
+        assert "Pipeline completed successfully" in pipeline.stdout
+
+        with sqlite3.connect(paper_db) as connection:
+            paper_count = connection.execute("SELECT COUNT(*) FROM papers").fetchone()[0]
+            cache_count = connection.execute("SELECT COUNT(*) FROM clustering_cache").fetchone()[0]
+        assert paper_count > 0, "The live download should store real papers"
+        assert cache_count > 0, "Clustering cache should be populated"
+
+        search = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "abstracts_explorer.cli.main",
+                "papers",
+                "search",
+                "machine learning for physical sciences",
+                "--collection",
+                collection,
+                "--embedding-model",
+                config.embedding_model,
+                "--embedding-backend-url",
+                config.llm_backend_url,
+                "--distance-threshold",
+                "2.0",
+                "--limit",
+                "5",
+            ],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert search.returncode == 0, search.stdout + search.stderr
+        assert "Found" in search.stdout
+        assert "No results found" not in search.stdout

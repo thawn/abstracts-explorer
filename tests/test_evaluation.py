@@ -1264,3 +1264,176 @@ class TestCLIEvalResultsClear:
         assert exit_code == 0
         captured = capsys.readouterr()
         assert "No evaluation results found" in captured.out
+
+
+# ---------------------------------------------------------------------------
+#  Tests: eval verify CLI sub-command
+# ---------------------------------------------------------------------------
+
+
+class TestCLIEvalVerify:
+    """Tests for interactive Q/A pair verification."""
+
+    def test_eval_verify_no_pairs(self, eval_db, capsys):
+        """eval verify with no stored pairs prints a friendly message."""
+        with patch.object(sys, "argv", ["abstracts-explorer", "eval", "verify"]):
+            exit_code = main()
+
+        assert exit_code == 0
+        assert "No Q/A pairs found" in capsys.readouterr().out
+
+    def test_eval_verify_all_already_verified(self, eval_db_with_pairs, capsys):
+        """eval verify reports when every pair is already verified."""
+        for pair in eval_db_with_pairs.get_eval_qa_pairs():
+            eval_db_with_pairs.update_eval_qa_pair(pair["id"], verified=1)
+
+        with (
+            patch.object(sys, "argv", ["abstracts-explorer", "eval", "verify"]),
+            patch("builtins.input", side_effect=AssertionError("should not prompt")),
+        ):
+            exit_code = main()
+
+        assert exit_code == 0
+        assert "All pairs have been verified" in capsys.readouterr().out
+
+    def test_eval_verify_accepts_pair(self, eval_db_with_pairs, capsys):
+        """Pressing 'a' marks the sampled pair as verified."""
+        with (
+            patch.object(sys, "argv", ["abstracts-explorer", "eval", "verify", "--sample", "1"]),
+            patch("builtins.input", return_value="a"),
+        ):
+            exit_code = main()
+
+        assert exit_code == 0
+        assert "1 accepted" in capsys.readouterr().out
+        verified = [p for p in eval_db_with_pairs.get_eval_qa_pairs() if p["verified"] == 1]
+        assert len(verified) == 1
+
+    def test_eval_verify_rejects_pair(self, eval_db_with_pairs, capsys):
+        """Pressing 'r' marks the sampled pair as rejected."""
+        with (
+            patch.object(sys, "argv", ["abstracts-explorer", "eval", "verify", "--sample", "1"]),
+            patch("builtins.input", return_value="r"),
+        ):
+            exit_code = main()
+
+        assert exit_code == 0
+        assert "1 rejected" in capsys.readouterr().out
+        rejected = [p for p in eval_db_with_pairs.get_eval_qa_pairs(include_rejected=True) if p["verified"] == -1]
+        assert len(rejected) == 1
+
+    def test_eval_verify_edits_query(self, eval_db_with_pairs, capsys):
+        """Pressing 'e' updates the query and marks the pair verified."""
+        with (
+            patch.object(sys, "argv", ["abstracts-explorer", "eval", "verify", "--sample", "1"]),
+            patch("builtins.input", side_effect=["e", "Rewritten query"]),
+        ):
+            exit_code = main()
+
+        assert exit_code == 0
+        assert "1 edited" in capsys.readouterr().out
+        queries = {p["query"] for p in eval_db_with_pairs.get_eval_qa_pairs()}
+        assert "Rewritten query" in queries
+
+    def test_eval_verify_edits_answer(self, eval_db_with_pairs, capsys):
+        """Pressing 'E' updates the expected answer and renders help."""
+        with (
+            patch.object(sys, "argv", ["abstracts-explorer", "eval", "verify", "--sample", "1"]),
+            patch("builtins.input", side_effect=["h", "E", "Rewritten answer"]),
+        ):
+            exit_code = main()
+
+        assert exit_code == 0
+        captured = capsys.readouterr()
+        assert "1 edited" in captured.out
+        assert "accept" in captured.out
+        answers = {p["expected_answer"] for p in eval_db_with_pairs.get_eval_qa_pairs()}
+        assert "Rewritten answer" in answers
+
+    def test_eval_verify_quit_and_eof(self, eval_db_with_pairs, capsys):
+        """Pressing 'q' stops after the current summary and EOF is handled."""
+        with (
+            patch.object(sys, "argv", ["abstracts-explorer", "eval", "verify", "--all"]),
+            patch("builtins.input", side_effect=["q"]),
+        ):
+            exit_code = main()
+        assert exit_code == 0
+        assert "0 accepted" in capsys.readouterr().out
+
+        with (
+            patch.object(sys, "argv", ["abstracts-explorer", "eval", "verify", "--sample", "1"]),
+            patch("builtins.input", side_effect=EOFError),
+        ):
+            exit_code = main()
+        assert exit_code == 0
+        assert "Verification stopped" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+#  Tests: eval run CLI sub-command
+# ---------------------------------------------------------------------------
+
+
+class TestCLIEvalRun:
+    """Tests for the eval run command."""
+
+    def _args(self):
+        return ["abstracts-explorer", "eval", "run", "--collection", "test"]
+
+    def test_eval_run_no_pairs(self, eval_db, capsys):
+        """eval run fails when no verified pairs exist."""
+        mock_em = Mock()
+        mock_em.test_api_connection.return_value = True
+
+        with (
+            patch.object(sys, "argv", self._args()),
+            patch("abstracts_explorer.cli.evaluation.EmbeddingsManager", return_value=mock_em),
+        ):
+            exit_code = main()
+
+        assert exit_code == 1
+        assert "No Q/A pairs found" in capsys.readouterr().err
+
+    def test_eval_run_backend_unavailable(self, eval_db, capsys):
+        """eval run fails cleanly when the embedding backend is unreachable."""
+        mock_em = Mock()
+        mock_em.test_api_connection.return_value = False
+
+        with (
+            patch.object(sys, "argv", self._args()),
+            patch("abstracts_explorer.cli.evaluation.EmbeddingsManager", return_value=mock_em),
+        ):
+            exit_code = main()
+
+        assert exit_code == 1
+        mock_em.test_api_connection.assert_called_once_with(verbose=True)
+
+    def test_eval_run_success_forwards_options(self, verified_eval_db, capsys):
+        """eval run forwards limit/include-unverified flags and prints the summary."""
+        mock_em = Mock()
+        mock_em.test_api_connection.return_value = True
+        mock_evaluator = Mock()
+        mock_evaluator.run_evaluation.return_value = "run-123"
+        mock_evaluator.format_run_summary.return_value = "summary for run-123"
+
+        argv = [
+            "abstracts-explorer",
+            "eval",
+            "run",
+            "--collection",
+            "test",
+            "--limit",
+            "2",
+            "--include-unverified",
+        ]
+
+        with (
+            patch.object(sys, "argv", argv),
+            patch("abstracts_explorer.cli.evaluation.EmbeddingsManager", return_value=mock_em),
+            patch("abstracts_explorer.cli.evaluation.EvaluationManager", return_value=mock_evaluator),
+        ):
+            exit_code = main()
+
+        assert exit_code == 0
+        mock_evaluator.run_evaluation.assert_called_once_with(verified_only=False, limit=2)
+        assert "summary for run-123" in capsys.readouterr().out

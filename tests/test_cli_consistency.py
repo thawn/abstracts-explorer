@@ -114,3 +114,19 @@ class TestConsistencyCommand:
         assert consistency_cli.consistency_check_command(_args(fix=True, json=True)) == 0
         payload = json.loads(capsys.readouterr().out)
         assert payload["fix_embeddings_deleted"] == 2
+
+
+def test_data_check_dispatches_through_main():
+    """The noun-group command tree dispatches ``data check`` to its handler."""
+    import sys
+    from unittest.mock import patch
+
+    from abstracts_explorer.cli import main
+
+    with patch.object(sys, "argv", ["abstracts-explorer", "data", "check", "--json"]):
+        with patch("abstracts_explorer.cli.main.consistency_check_command", return_value=3) as mock_cmd:
+            exit_code = main()
+
+    assert exit_code == 3
+    mock_cmd.assert_called_once()
+    assert mock_cmd.call_args.args[0].json is True
