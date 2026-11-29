@@ -114,6 +114,10 @@ markers = [
 ]
 addopts = [
     "--verbose",
+    "-n",
+    "auto",
+    "--dist",
+    "loadgroup",
     "-m not slow and not e2e and not stress",
 ]
 

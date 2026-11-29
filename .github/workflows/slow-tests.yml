@@ -42,11 +42,11 @@ on:
     workflow_dispatch:
 
 jobs:
-    slow-tests:
+    slow-e2e:
         runs-on: ubuntu-latest
         permissions:
             contents: read
-        
+
         steps:
             - uses: actions/checkout@v6
               with:
@@ -76,13 +76,53 @@ jobs:
             - name: Build web UI bundle
               run: npm run build:js
 
+            - name: Cache Playwright browsers
+              uses: actions/cache@v4
+              with:
+                  path: ~/.cache/ms-playwright
+                  key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+                  restore-keys: |
+                      playwright-${{ runner.os }}-
 
             - name: Install Playwright Chromium for E2E tests
               run: uv run playwright install --with-deps chromium
 
-            - name: Run slow tests
+            - name: Run slow browser E2E tests
               env:
                   # Pass the Blablador token as an environment variable for the tests
                   LLM_BACKEND_AUTH_TOKEN: ${{ secrets.BLABLADOR_TOKEN }}
               run: |
-                  uv run pytest tests/ -v --cov=abstracts_explorer --cov-report=xml --cov-report=term-missing -m "slow"
+                  uv run pytest tests/test_web_e2e.py -v --cov=abstracts_explorer --cov-report=xml --cov-report=term-missing -m "e2e and slow"
+
+    slow-integration:
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+
+        steps:
+            - uses: actions/checkout@v6
+              with:
+                  fetch-depth: 0 # Needed for hatch-vcs to determine version
+
+            - name: Install uv
+              uses: astral-sh/setup-uv@cec208311dfd045dd5311c1add060b2062131d57
+              with:
+                  version: "latest"
+                  enable-cache: true
+
+            - name: Set up Python
+              uses: actions/setup-python@v6
+              with:
+                  python-version: "3.12"
+
+            - name: Setup environment
+              run: |
+                  chmod +x .github/scripts/setup-ci.sh
+                  .github/scripts/setup-ci.sh --skip-node
+
+            - name: Run slow integration tests
+              env:
+                  # Pass the Blablador token as an environment variable for the tests
+                  LLM_BACKEND_AUTH_TOKEN: ${{ secrets.BLABLADOR_TOKEN }}
+              run: |
+                  uv run pytest tests/ -v --cov=abstracts_explorer --cov-report=xml --cov-report=term-missing -m "slow and not e2e and not staging and not stress"

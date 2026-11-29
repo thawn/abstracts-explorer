@@ -53,6 +53,10 @@ from abstracts_explorer.orcid import OrcidError, fetch_orcid_record
 from tests.conftest import get_env_test_path
 from tests.helpers import assert_error_envelope, is_loopback_url, requires_lm_studio, sse_final_payload
 
+# Staging tests mutate shared deployment state (chat reset, ratings) and must not be
+# spread across xdist workers.
+pytestmark = pytest.mark.xdist_group("staging")
+
 # CSS selectors used for chart detection in the chat area
 _CSS_PLOTLY_RENDERED = "#chat-messages .js-plotly-plot"
 _CSS_CHAT_PLOT_CONTAINER = "div[id^='chat-plot-']"

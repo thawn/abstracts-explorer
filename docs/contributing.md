@@ -241,11 +241,11 @@ def search_papers(
 #### Running Python Tests
 
 ```bash
-# Run all tests (excludes slow, e2e, and stress tests by default)
+# Run all tests (parallel by default; excludes slow, e2e, and stress tests)
 uv run pytest
 
-# Run in parallel with pytest-xdist (faster wall-clock time)
-uv run pytest -n auto
+# Force serial execution (debugging, single-worker machines)
+uv run pytest -n0
 
 # Run with coverage
 uv run pytest --cov=src/abstracts_explorer
@@ -289,6 +289,11 @@ marked `staging` and runs only against a loopback staging URL. To run slow tests
 - LM Studio running at the configured URL (default: <http://localhost:1234>)
 - A chat model loaded in LM Studio
 - Use `pytest -m slow` to run only slow tests
+
+Tests run in parallel by default via pytest-xdist (`-n auto --dist loadgroup`).
+`staging`, `stress`, and `requires_lm_studio` tests are grouped onto single workers so
+parallel runs do not mutate shared live-service state or overload the LLM backend. Use
+`pytest -n0` when you need fully serial output.
 
 **Local test configuration overrides:** The test suite reads backend settings from the
 tracked `.env.tests` file. To use a local backend or a personal token without editing

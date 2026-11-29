@@ -79,9 +79,12 @@ them with `--no-verify` unless explicitly asked.
 - Mock external services (APIs, LLM backends, DBs). Tests must skip gracefully when optional services are unavailable.
 - Default selection excludes `slow`, `e2e`, and `stress`; run those explicitly with
   `uv run pytest -m e2e` / `-m slow` / `-m stress`.
+- Tests run in parallel by default (`-n auto --dist loadgroup` via pytest-xdist).
+  Use `uv run pytest -n0` to force serial execution. `staging`, `stress`, and
+  `requires_lm_studio` tests are pinned to single workers with `xdist_group`.
 - Commands:
   - `uv run pytest`
-  - `uv run pytest -n auto` (parallel via pytest-xdist)
+  - `uv run pytest -n0` (serial)
   - `uv run pytest --cov=src/abstracts_explorer`
   - `uv run pytest tests/test_database.py::test_add_paper`
   - `npm run typecheck` (tsc --noEmit)
