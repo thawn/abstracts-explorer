@@ -181,6 +181,54 @@ After the script finishes, you only need to:
        -servername abstracts.example.com -showcerts
      ```
 
+     **Extracting from a PKCS#12 bundle (.p12/.pfx):** do **not** use
+     `openssl pkcs12 -clcerts` — it extracts only the leaf certificate and
+     discards the intermediates. Export all certificates instead:
+
+     ```bash
+     # All certificates (leaf + intermediates) in one chain file
+     openssl pkcs12 -legacy -in /path/to/bundle.p12 -nokeys \
+       -out ~/abstracts-explorer/certs/cert.pem
+
+     # Unencrypted private key (works for RSA and EC keys)
+     openssl pkcs12 -legacy -in /path/to/bundle.p12 -nocerts -noenc \
+       -out ~/abstracts-explorer/certs/key.pem
+     chmod 600 ~/abstracts-explorer/certs/key.pem
+
+     # chain count should be >= 2; the first certificate must be the server cert
+     grep -c 'BEGIN CERTIFICATE' ~/abstracts-explorer/certs/cert.pem
+     openssl crl2pkcs7 -nocrl -certfile ~/abstracts-explorer/certs/cert.pem \
+       | openssl pkcs7 -print_certs -noout
+     ```
+
+     Use `-nodes` instead of `-noenc` on older OpenSSL/LibreSSL. The bundled
+     helper [`scripts/extract-pkcs12-certs.sh`](https://github.com/thawn/abstracts-explorer/blob/main/scripts/extract-pkcs12-certs.sh)
+     automates the extraction, checks the key matches the leaf certificate, and
+     validates the assembled chain:
+
+     ```bash
+     ./scripts/extract-pkcs12-certs.sh /path/to/bundle.p12 ~/abstracts-explorer/certs
+     ```
+
+     If the helper reports `cert.pem still contains only the leaf certificate`,
+     the `.p12` itself has no intermediate. Supply one or let the helper fetch it
+     from the leaf's `CA Issuers` (AIA) URI:
+
+     ```bash
+     # With an intermediate you already have (PEM or DER)
+     ./scripts/extract-pkcs12-certs.sh /path/to/bundle.p12 ~/abstracts-explorer/certs \
+       --intermediate /path/to/intermediate.pem
+
+     # Or fetch the missing intermediate from the leaf's AIA URI
+     ./scripts/extract-pkcs12-certs.sh /path/to/bundle.p12 ~/abstracts-explorer/certs \
+       --fetch-intermediate
+     ```
+
+     Fetching is opt-in because it uses the network and the AIA URI may be plain
+     HTTP; the helper validates that the downloaded certificate signs the leaf
+     before replacing `cert.pem`. For the staging certificate the intermediate is
+     `GEANT TLS RSA 1` (AIA: `http://crt.harica.gr/HARICA-GEANT-TLS-R1.cer`).
+
 4. **Start all services:**
 
    ```bash

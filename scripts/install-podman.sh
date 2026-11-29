@@ -298,9 +298,10 @@ echo ""
 info "Configuration files are in $DEPLOY_DIR"
 
 if [ "$VARIANT" = "nginx" ]; then
-    warn "Place your SSL certificate and key in:"
-    echo "  $DEPLOY_DIR/certs/cert.pem"
+    warn "Place the full certificate chain and private key in:"
+    echo "  $DEPLOY_DIR/certs/cert.pem   (leaf + intermediates)"
     echo "  $DEPLOY_DIR/certs/key.pem"
+    echo "  PKCS#12 bundle? Use scripts/extract-pkcs12-certs.sh (--fetch-intermediate if it has no chain)."
     echo ""
 elif [ "$VARIANT" = "caddy" ]; then
     warn "Edit the Caddyfile to set your domain and email:"
@@ -346,9 +347,13 @@ EOF
 if [ "$VARIANT" = "nginx" ]; then
     cat <<EOF
 
-  3. Place your SSL certificate and key:
-       cp /path/to/cert.pem $DEPLOY_DIR/certs/
+  3. Place the full SSL certificate chain and key:
+       cp /path/to/cert.pem $DEPLOY_DIR/certs/   # leaf + intermediates
        cp /path/to/key.pem  $DEPLOY_DIR/certs/
+     For PKCS#12 bundles, extract the full chain instead of using -clcerts:
+       openssl pkcs12 -legacy -in bundle.p12 -nokeys -out $DEPLOY_DIR/certs/cert.pem
+       openssl pkcs12 -legacy -in bundle.p12 -nocerts -noenc -out $DEPLOY_DIR/certs/key.pem
+       chmod 600 $DEPLOY_DIR/certs/key.pem
 EOF
 elif [ "$VARIANT" = "caddy" ]; then
     cat <<EOF
