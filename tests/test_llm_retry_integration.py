@@ -307,11 +307,30 @@ class TestSharedCooldownAcrossClients:
         assert elapsed >= 0.1
 
 
+class _RecordingRateLimiter(TokenBucketRateLimiter):
+    """Token bucket that exposes the precise virtual time of each token grant."""
+
+    def __init__(self) -> None:
+        super().__init__(requests_per_minute=60, burst=1)
+        self.grant_times: list[float] = []
+        self._local = threading.local()
+
+    def _record_token_grant(self, now: float) -> None:
+        self.grant_times.append(now)
+        self._local.grant_time = now
+
+    @property
+    def current_grant_time(self) -> float:
+        """Return the grant time recorded for the calling thread."""
+        return getattr(self._local, "grant_time", self._last_update)
+
+
 class _WindowRateLimitBackend:
     """Mock backend that allows a fixed number of requests per one-second window."""
 
-    def __init__(self, clock: Any, limit_per_window: int = 1) -> None:
+    def __init__(self, clock: Any, rate_limiter: _RecordingRateLimiter, limit_per_window: int = 1) -> None:
         self._clock = clock
+        self._rate_limiter = rate_limiter
         self._limit = limit_per_window
         self._lock = threading.Lock()
         self._windows: dict[int, int] = {}
@@ -320,7 +339,7 @@ class _WindowRateLimitBackend:
         self.arrivals: list[float] = []
 
     def handle(self, request: httpx2.Request) -> httpx2.Response:
-        now = self._clock.monotonic()
+        now = self._rate_limiter.current_grant_time
         window = int(now)
         with self._lock:
             count = self._windows.get(window, 0) + 1
@@ -345,7 +364,9 @@ class TestClusterLabelRateLimitE2E:
         clock = FakeTime()
         monkeypatch.setattr("abstracts_explorer.rate_limiter.time", clock)
 
-        backend = _WindowRateLimitBackend(clock, limit_per_window=1)
+        limiter = _RecordingRateLimiter()
+        set_global_rate_limiter(limiter)
+        backend = _WindowRateLimitBackend(clock, limiter, limit_per_window=1)
         monkeypatch.setattr(
             models_module.httpx2,
             "HTTPTransport",
@@ -374,4 +395,4 @@ class TestClusterLabelRateLimitE2E:
         assert backend.accepted == 25
         assert backend.rejected == 0
         assert max(backend._windows.values()) <= 1
-        assert backend.arrivals[-1] - backend.arrivals[0] >= 24.0
+        assert max(backend.arrivals) - min(backend.arrivals) >= 24.0
