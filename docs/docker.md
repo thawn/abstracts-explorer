@@ -529,12 +529,19 @@ Registry storage accumulates old `sha-*` and closed `pr-*` images. Clean them
 with [`scripts/prune_deployment_images.py`](https://github.com/thawn/abstracts-explorer/blob/main/scripts/prune_deployment_images.py):
 
 ```bash
-# Read-only plan (default)
-uv run python scripts/prune_deployment_images.py --dry-run --output plan.json
+# Read-only plan, written to prune-plan.json
+uv run python scripts/prune_deployment_images.py --dry-run
 
 # Delete the planned versions
 uv run python scripts/prune_deployment_images.py --yes
+
+# Quiet run (no tqdm progress bars)
+uv run python scripts/prune_deployment_images.py --dry-run --no-progress
 ```
+
+Progress is shown with `tqdm`; the full plan and result are written as JSON to
+`prune-plan.json` (override with `--output`). The broken-tag scan runs in
+parallel (`--max-workers`, default 16).
 
 Set `GH_TOKEN`/`GITHUB_TOKEN` or pass `--token`. A classic PAT needs
 `read:packages` and `delete:packages`; a fine-grained token needs Packages
@@ -553,15 +560,21 @@ cleanup would break the tagged images. The script therefore:
 - defers recent sha-only versions, skips digests referenced by kept indexes,
   and re-verifies tags immediately before deletion.
 
-Deletions are capped per run (`--max-deletions`, default 500) and stop
-cleanly on API rate limits; rerun to continue. Use `--report-broken` to list
-tagged indexes whose children are already missing.
+Deletions are capped per run (`--max-deletions`, default 500). Transient API
+errors (`500/502/503/504`) are retried with backoff; if a delete still fails,
+the run stops cleanly and `prune-plan.json` records `deleted`, `missing`,
+`remaining`, and `failed_version_id`. Rerun to continue. Use `--report-broken`
+to list tagged indexes whose children are already missing.
 
-CI rollout is staged: `.github/workflows/cleanup-images.yml` starts as a
-manual, always-dry-run workflow that uploads the plan as an artifact. Real
-manual runs and the automatic PR-close trigger are enabled only after the plan
-has been verified. The first automatic runs remove existing `sha-*`/closed-PR
-images; protected tags are never touched.
+CI runs `.github/workflows/cleanup-images.yml`: a manual dispatch workflow
+with a `dry_run` input that defaults to `true`, and an automatic
+`pull_request_target: closed` trigger gated by the
+`CLEANUP_IMAGES_ENABLED` repository variable. Manual and automatic runs upload
+the plan as an artifact; manual runs delete only when `dry_run=false`.
+Automatic runs pass `--yes`, never check out pull-request code, and require
+the workflow file to be on the default branch. Keep `max_deletions` modest
+(default 500) to avoid the `GITHUB_TOKEN` hourly rate limit and rerun to
+continue. Protected tags are never touched.
 
 Broken old releases are repaired with the manual
 `.github/workflows/repair-release.yml` workflow, which rebuilds a specific git
