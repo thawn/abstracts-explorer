@@ -64,6 +64,9 @@ _PROFILING_SUFFIX = "-profiling"
 _DEFAULT_SCAN_WORKERS = 16
 _RETRY_ATTEMPTS = 3
 _RETRY_BACKOFF_SECONDS = 1.0
+_DELETE_RETRY_ATTEMPTS = 4
+_DELETE_RETRY_BACKOFF_SECONDS = 2.0
+_TRANSIENT_STATUSES = frozenset({500, 502, 503, 504})
 _SCAN_PROGRESS_INTERVAL = 100
 
 
@@ -356,6 +359,43 @@ def list_package_versions(
     raise RuntimeError(f"Package '{owner}/{package}' was not found")
 
 
+def _retry_delay(response: Optional[requests.Response], attempt: int, backoff_seconds: float) -> float:
+    retry_after = response.headers.get("Retry-After") if response is not None else None
+    if retry_after:
+        try:
+            return min(float(retry_after), 60.0)
+        except ValueError:
+            pass
+    return backoff_seconds * (2**attempt)
+
+
+def _request_with_retries(
+    session: requests.Session,
+    method: str,
+    url: str,
+    headers: dict[str, str],
+    attempts: int,
+    backoff_seconds: float,
+    timeout: int = 30,
+) -> requests.Response:
+    """Send a request, retrying transient server errors with backoff."""
+    caller = getattr(session, method.lower())
+    for attempt in range(attempts):
+        last_attempt = attempt == attempts - 1
+        try:
+            response = caller(url, headers=headers, timeout=timeout)
+        except requests.RequestException:
+            if last_attempt:
+                raise
+            time.sleep(backoff_seconds * (2**attempt))
+            continue
+        if response.status_code in _TRANSIENT_STATUSES and not last_attempt:
+            time.sleep(_retry_delay(response, attempt, backoff_seconds))
+            continue
+        return response
+    raise RuntimeError("unreachable retry loop")
+
+
 def _delete_version(
     session: requests.Session,
     owner: str,
@@ -367,7 +407,14 @@ def _delete_version(
     headers = _github_headers(token)
     for endpoint in ("users", "orgs"):
         url = f"{_GITHUB_API}/{endpoint}/{owner}/packages/container/{encoded}/versions/{version_id}"
-        response = session.delete(url, headers=headers, timeout=30)
+        response = _request_with_retries(
+            session,
+            "DELETE",
+            url,
+            headers,
+            attempts=_DELETE_RETRY_ATTEMPTS,
+            backoff_seconds=_DELETE_RETRY_BACKOFF_SECONDS,
+        )
         if response.status_code == 404 and endpoint == "users":
             continue
         if response.status_code in (200, 204):
@@ -405,18 +452,32 @@ def _get_manifest(
     repository: str,
     reference: str,
     pull_token: str,
+    raise_on_error: bool = False,
 ) -> Optional[dict[str, Any]]:
     url = f"https://{registry}/v2/{repository}/manifests/{reference}"
     headers = {"Authorization": f"Bearer {pull_token}", "Accept": _REGISTRY_ACCEPT}
     try:
-        response = session.get(url, headers=headers, timeout=30)
+        response = _request_with_retries(
+            session,
+            "GET",
+            url,
+            headers,
+            attempts=_RETRY_ATTEMPTS,
+            backoff_seconds=_RETRY_BACKOFF_SECONDS,
+        )
     except requests.RequestException:
+        if raise_on_error:
+            raise
         return None
     if response.status_code != 200:
+        if raise_on_error:
+            response.raise_for_status()
         return None
     try:
         return response.json()
     except ValueError:
+        if raise_on_error:
+            raise requests.HTTPError(f"Invalid manifest JSON for {reference}")
         return None
 
 
@@ -452,8 +513,13 @@ def collect_reachable_child_digests(
     Returns
     -------
     set of str
-        Digests referenced by kept indexes. Failures are ignored because the
-        tag policy is the primary protection.
+        Digests referenced by kept indexes.
+
+    Raises
+    ------
+    requests.RequestException
+        If a kept index cannot be fetched after retries. Callers must abort
+        deletion because the child guard could not be verified.
     """
     try:
         pull_token = _registry_pull_token(session, registry, repository, token, owner)
@@ -470,7 +536,7 @@ def collect_reachable_child_digests(
         mininterval=1.0,
     ) as progress:
         for digest in sorted(digests):
-            manifest = _get_manifest(session, registry, repository, digest, pull_token)
+            manifest = _get_manifest(session, registry, repository, digest, pull_token, raise_on_error=True)
             if manifest:
                 for child in manifest.get("manifests", []) or []:
                     child_digest = child.get("digest")
@@ -664,7 +730,11 @@ def _plan_payload(
     deleted: Optional[int] = None,
     missing: Optional[int] = None,
     stopped_reason: Optional[str] = None,
+    failed_version_id: Optional[int] = None,
 ) -> dict[str, Any]:
+    remaining_after_run = None
+    if deleted is not None:
+        remaining_after_run = max(0, len(plan.to_delete) - deleted - (missing or 0))
     broken_payload = [
         {
             **entry,
@@ -691,7 +761,9 @@ def _plan_payload(
         "result": {
             "deleted": deleted,
             "missing": missing,
+            "remaining": remaining_after_run,
             "stopped_reason": stopped_reason,
+            "failed_version_id": failed_version_id,
         },
         "to_delete": [asdict(entry) for entry in plan.to_delete],
         "kept": [asdict(entry) for entry in plan.kept],
@@ -707,6 +779,7 @@ def _print_summary(
     deleted: Optional[int] = None,
     missing: Optional[int] = None,
     stopped_reason: Optional[str] = None,
+    remaining_after_run: Optional[int] = None,
 ) -> None:
     remaining = f" (remaining beyond cap: {plan.remaining})" if plan.remaining else ""
     print(f"Plan written to {output_path}")
@@ -720,6 +793,8 @@ def _print_summary(
     if deleted is not None:
         print(f"  deleted: {deleted}")
         print(f"  already gone: {missing}")
+        if remaining_after_run is not None:
+            print(f"  remaining after run: {remaining_after_run}")
     if stopped_reason:
         print(f"  stopped: {stopped_reason}")
 
@@ -855,15 +930,24 @@ def run(args: argparse.Namespace, session: requests.Session, now: Optional[datet
         plan = build_plan(fresh_versions, open_prs, reference_now, args.min_age_minutes, args.max_deletions)
 
     if not args.dry_run and plan.to_delete:
-        reachable = collect_reachable_child_digests(
-            session,
-            args.registry,
-            repository,
-            {entry.digest for entry in plan.kept},
-            args.token,
-            args.owner,
-            show_progress=show_progress,
-        )
+        try:
+            reachable = collect_reachable_child_digests(
+                session,
+                args.registry,
+                repository,
+                {entry.digest for entry in plan.kept},
+                args.token,
+                args.owner,
+                show_progress=show_progress,
+            )
+        except requests.RequestException as exc:
+            message = f"could not verify kept images before deletion: {exc}"
+            print(f"Error: {message}", file=sys.stderr)
+            _write_output(
+                output_path,
+                _plan_payload(args, plan, open_prs, total_versions, broken, stopped_reason=message),
+            )
+            return 1
         guarded = [entry for entry in plan.to_delete if entry.digest not in reachable]
         if len(guarded) != len(plan.to_delete):
             print(
@@ -882,6 +966,7 @@ def run(args: argparse.Namespace, session: requests.Session, now: Optional[datet
     deleted = 0
     missing = 0
     stopped_reason: Optional[str] = None
+    failed_version_id: Optional[int] = None
     with tqdm(
         total=len(plan.to_delete),
         desc="Deleting versions",
@@ -894,6 +979,7 @@ def run(args: argparse.Namespace, session: requests.Session, now: Optional[datet
                 result = _delete_version(session, args.owner, args.package, args.token, entry.version_id)
             except (RateLimitError, requests.RequestException) as exc:
                 stopped_reason = str(exc)
+                failed_version_id = entry.version_id
                 break
             if result == "deleted":
                 deleted += 1
@@ -913,12 +999,26 @@ def run(args: argparse.Namespace, session: requests.Session, now: Optional[datet
             deleted=deleted,
             missing=missing,
             stopped_reason=stopped_reason,
+            failed_version_id=failed_version_id,
         ),
     )
-    _print_summary(plan, total_versions, open_prs, output_path, deleted, missing, stopped_reason)
+    remaining_after_run = len(plan.to_delete) - deleted - missing
+    _print_summary(
+        plan,
+        total_versions,
+        open_prs,
+        output_path,
+        deleted,
+        missing,
+        stopped_reason,
+        remaining_after_run=remaining_after_run,
+    )
     if stopped_reason:
         print(f"Stopped early: {stopped_reason}", file=sys.stderr)
-        print(f"Deleted {deleted} version(s) before stopping; rerun later to continue.", file=sys.stderr)
+        print(
+            f"Deleted {deleted} version(s); {remaining_after_run} remaining. Rerun later to continue.",
+            file=sys.stderr,
+        )
     return 0
 
 

@@ -560,9 +560,11 @@ cleanup would break the tagged images. The script therefore:
 - defers recent sha-only versions, skips digests referenced by kept indexes,
   and re-verifies tags immediately before deletion.
 
-Deletions are capped per run (`--max-deletions`, default 500) and stop
-cleanly on API rate limits; rerun to continue. Use `--report-broken` to list
-tagged indexes whose children are already missing.
+Deletions are capped per run (`--max-deletions`, default 500). Transient API
+errors (`500/502/503/504`) are retried with backoff; if a delete still fails,
+the run stops cleanly and `prune-plan.json` records `deleted`, `missing`,
+`remaining`, and `failed_version_id`. Rerun to continue. Use `--report-broken`
+to list tagged indexes whose children are already missing.
 
 CI rollout is staged: `.github/workflows/cleanup-images.yml` is a manual
 dispatch workflow with a `dry_run` input that defaults to `true` and uploads

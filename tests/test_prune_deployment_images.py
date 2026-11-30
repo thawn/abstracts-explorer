@@ -11,6 +11,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 
 _SCRIPT_PATH = Path(__file__).parent.parent / "scripts" / "prune_deployment_images.py"
 _spec = importlib.util.spec_from_file_location("prune_deployment_images", _SCRIPT_PATH)
@@ -153,7 +154,7 @@ class _FakeResponse:
 
     def raise_for_status(self) -> None:
         if self.status_code >= 400:
-            raise RuntimeError(f"HTTP {self.status_code}")
+            raise requests.HTTPError(f"HTTP {self.status_code}")
 
 
 class TestFetchOpenPrNumbers:
@@ -216,6 +217,69 @@ class TestManifestExists:
 
         session.head.return_value = _FakeResponse(status=200)
         assert _module._manifest_exists(session, "ghcr.io", "o/r", "sha256:x", "pull-token") is True
+
+
+class TestDeleteVersion:
+    def test_retries_transient_errors_then_succeeds(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(_module, "_DELETE_RETRY_BACKOFF_SECONDS", 0)
+        session = MagicMock()
+        session.delete.side_effect = [
+            _FakeResponse(status=502),
+            _FakeResponse(status=503),
+            _FakeResponse(status=204),
+        ]
+
+        assert _module._delete_version(session, "thawn", "abstracts-explorer", "t", 1) == "deleted"
+        assert session.delete.call_count == 3
+
+    def test_persistent_transient_error_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(_module, "_DELETE_RETRY_BACKOFF_SECONDS", 0)
+        session = MagicMock()
+        session.delete.return_value = _FakeResponse(status=502)
+
+        with pytest.raises(requests.HTTPError):
+            _module._delete_version(session, "thawn", "abstracts-explorer", "t", 1)
+
+        assert session.delete.call_count == _module._DELETE_RETRY_ATTEMPTS
+
+    def test_rate_limit_is_not_retried(self) -> None:
+        session = MagicMock()
+        session.delete.return_value = _FakeResponse(status=403)
+
+        with pytest.raises(_module.RateLimitError):
+            _module._delete_version(session, "thawn", "abstracts-explorer", "t", 1)
+
+        assert session.delete.call_count == 1
+
+    def test_falls_back_to_org_endpoint(self) -> None:
+        session = MagicMock()
+        session.delete.side_effect = [_FakeResponse(status=404), _FakeResponse(status=204)]
+
+        assert _module._delete_version(session, "thawn", "abstracts-explorer", "t", 1) == "deleted"
+
+
+class TestGetManifestRetries:
+    def test_retries_transient_errors(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(_module, "_RETRY_BACKOFF_SECONDS", 0)
+        session = MagicMock()
+        session.get.side_effect = [
+            _FakeResponse(status=502),
+            _FakeResponse({"mediaType": "application/vnd.oci.image.index.v1+json"}),
+        ]
+
+        manifest = _module._get_manifest(session, "ghcr.io", "o/r", "sha256:x", "token")
+
+        assert manifest == {"mediaType": "application/vnd.oci.image.index.v1+json"}
+        assert session.get.call_count == 2
+
+    def test_persistent_transient_error_can_be_raised(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(_module, "_RETRY_BACKOFF_SECONDS", 0)
+        session = MagicMock()
+        session.get.return_value = _FakeResponse(status=502)
+
+        assert _module._get_manifest(session, "ghcr.io", "o/r", "sha256:x", "token") is None
+        with pytest.raises(requests.HTTPError):
+            _module._get_manifest(session, "ghcr.io", "o/r", "sha256:x", "token", raise_on_error=True)
 
 
 class TestFindBrokenTags:
@@ -321,7 +385,64 @@ class TestRun:
         assert code == 0
         delete.assert_called_once()
         payload = json.loads(output.read_text(encoding="utf-8"))
-        assert payload["result"] == {"deleted": 1, "missing": 0, "stopped_reason": None}
+        assert payload["result"] == {
+            "deleted": 1,
+            "missing": 0,
+            "remaining": 0,
+            "stopped_reason": None,
+            "failed_version_id": None,
+        }
+
+    def test_persistent_delete_failure_reports_remaining(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        versions = [
+            _version(1, "sha256:1", ["sha-aaaaaa"], created=OLD),
+            _version(2, "sha256:2", ["sha-bbbbbb"], created=OLD),
+        ]
+        monkeypatch.setattr(_module, "list_package_versions", lambda *a, **k: versions)
+        monkeypatch.setattr(_module, "fetch_open_pr_numbers", lambda *a, **k: set())
+        monkeypatch.setattr(_module, "collect_reachable_child_digests", lambda *a, **k: set())
+        monkeypatch.setattr(
+            _module,
+            "_delete_version",
+            MagicMock(side_effect=requests.HTTPError("502 Bad Gateway")),
+        )
+
+        output = tmp_path / "plan.json"
+        args = parse_args(["--token", "x", "--yes", "--no-progress", "--output", str(output)])
+        code = run(args, session=MagicMock(), now=NOW)
+
+        assert code == 0
+        result = json.loads(output.read_text(encoding="utf-8"))["result"]
+        assert result["deleted"] == 0
+        assert result["missing"] == 0
+        assert result["remaining"] == 2
+        assert result["failed_version_id"] == 1
+        assert "502" in result["stopped_reason"]
+
+    def test_aborts_before_deleting_when_child_guard_fails(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        versions = [_version(1, "sha256:1", ["sha-aaaaaa"], created=OLD)]
+        monkeypatch.setattr(_module, "list_package_versions", lambda *a, **k: versions)
+        monkeypatch.setattr(_module, "fetch_open_pr_numbers", lambda *a, **k: set())
+        monkeypatch.setattr(
+            _module,
+            "collect_reachable_child_digests",
+            MagicMock(side_effect=requests.HTTPError("registry 502")),
+        )
+        delete = MagicMock()
+        monkeypatch.setattr(_module, "_delete_version", delete)
+
+        output = tmp_path / "plan.json"
+        args = parse_args(["--token", "x", "--yes", "--no-progress", "--output", str(output)])
+        code = run(args, session=MagicMock(), now=NOW)
+
+        assert code == 1
+        delete.assert_not_called()
+        result = json.loads(output.read_text(encoding="utf-8"))["result"]
+        assert "could not verify kept images" in result["stopped_reason"]
 
     def test_aborts_when_open_pr_lookup_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
         versions = [_version(1, "sha256:1", ["pr-10"], created=OLD)]
