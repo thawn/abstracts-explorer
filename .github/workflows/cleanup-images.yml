@@ -1,0 +1,67 @@
+name: Clean up deployment images
+
+# Phase 1 rollout: manual dispatch only, always dry-run. This workflow has
+# read-only package permissions and never passes --yes, so it cannot delete
+# anything. Real runs and the automatic PR-close trigger are enabled in later
+# phases after the plan has been verified.
+
+on:
+  workflow_dispatch:
+    inputs:
+      min_age_minutes:
+        description: "Minimum age for sha-only versions without a closed-PR tag"
+        type: string
+        default: "60"
+      max_deletions:
+        description: "Maximum versions to include in the plan, oldest first"
+        type: string
+        default: "500"
+
+permissions:
+  contents: read
+  packages: read
+  pull-requests: read
+
+concurrency:
+  group: deployment-image-cleanup
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Build cleanup plan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@cec208311dfd045dd5311c1add060b2062131d57
+        with:
+          version: "latest"
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Build dry-run cleanup plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MIN_AGE_MINUTES: ${{ inputs.min_age_minutes }}
+          MAX_DELETIONS: ${{ inputs.max_deletions }}
+        run: |
+          uv run --no-project --with requests python scripts/prune_deployment_images.py \
+            --dry-run \
+            --report-broken \
+            --min-age-minutes "${MIN_AGE_MINUTES}" \
+            --max-deletions "${MAX_DELETIONS}" \
+            --output prune-plan.json
+
+      - name: Upload cleanup plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: prune-plan
+          path: prune-plan.json
+          retention-days: 14
+          if-no-files-found: error

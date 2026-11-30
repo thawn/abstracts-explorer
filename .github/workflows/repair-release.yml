@@ -1,0 +1,200 @@
+name: Repair release images
+
+# Phase 1 rollout: manual dispatch only, build-only by default. This workflow
+# rebuilds an old git release tag and pushes explicit container tags only. It
+# never publishes "latest" or the major alias, so repairing an old release
+# cannot move the current stable pointers. Set dry_run=false to publish.
+
+on:
+  workflow_dispatch:
+    inputs:
+      git_tag:
+        description: "Git tag to rebuild (e.g. v0.4.5)"
+        required: true
+        type: string
+      container_tags:
+        description: "Comma-separated container tags to publish (e.g. 0.4.5,0.4)"
+        required: true
+        type: string
+      dry_run:
+        description: "Build both architectures without pushing"
+        type: boolean
+        default: true
+      push_dockerhub:
+        description: "Also push to Docker Hub"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: repair-release
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate repair request
+    runs-on: ubuntu-latest
+    outputs:
+      git_tag: ${{ steps.check.outputs.git_tag }}
+      container_tags: ${{ steps.check.outputs.container_tags }}
+      dry_run: ${{ steps.check.outputs.dry_run }}
+      push_dockerhub: ${{ steps.check.outputs.push_dockerhub }}
+    steps:
+      - name: Validate tags
+        id: check
+        env:
+          GIT_TAG: ${{ inputs.git_tag }}
+          CONTAINER_TAGS: ${{ inputs.container_tags }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          PUSH_DOCKERHUB: ${{ inputs.push_dockerhub }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import sys
+
+          git_tag = os.environ["GIT_TAG"].strip()
+          tags = [t.strip() for t in os.environ["CONTAINER_TAGS"].split(",") if t.strip()]
+
+          if not re.fullmatch(r"v\d+\.\d+\.\d+(?:[-.][0-9A-Za-z]+)*", git_tag):
+              sys.exit(f"Invalid git_tag: {git_tag!r}")
+          if not tags:
+              sys.exit("container_tags must not be empty")
+          for tag in tags:
+              if tag in ("latest", "main", "develop", "0"):
+                  sys.exit(f"Refusing to publish protected tag {tag!r}; pass explicit release tags only")
+              if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", tag):
+                  sys.exit(f"Invalid container tag: {tag!r}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+              handle.write(f"git_tag={git_tag}\n")
+              handle.write(f"container_tags={','.join(tags)}\n")
+              handle.write(f"dry_run={os.environ['DRY_RUN']}\n")
+              handle.write(f"push_dockerhub={os.environ['PUSH_DOCKERHUB']}\n")
+          PY
+
+  build:
+    name: Build (${{ matrix.arch }})
+    needs: validate
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.git_tag }}
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: needs.validate.outputs.dry_run != 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub
+        if: needs.validate.outputs.dry_run != 'true' && needs.validate.outputs.push_dockerhub == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          provenance: ${{ needs.validate.outputs.dry_run != 'true' }}
+          sbom: ${{ needs.validate.outputs.dry_run != 'true' }}
+          cache-from: type=gha,scope=repair-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=repair-${{ matrix.arch }}
+          outputs: >-
+            ${{ needs.validate.outputs.dry_run == 'true'
+            && 'type=cacheonly'
+            || format('type=image,name=ghcr.io/{0},push-by-digest=true,name-canonical=true,push=true', github.repository) }}
+
+      - name: Export digest
+        if: needs.validate.outputs.dry_run != 'true'
+        run: |
+          mkdir -p "${RUNNER_TEMP}/digests"
+          digest="${{ steps.build.outputs.digest }}"
+          touch "${RUNNER_TEMP}/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        if: needs.validate.outputs.dry_run != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: repair-digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Publish repaired tags
+    needs: [validate, build]
+    if: needs.validate.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: repair-digests-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub
+        if: needs.validate.outputs.push_dockerhub == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Create manifest list and push explicit tags
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          CONTAINER_TAGS: ${{ needs.validate.outputs.container_tags }}
+          PUSH_DOCKERHUB: ${{ needs.validate.outputs.push_dockerhub }}
+        run: |
+          sources=()
+          for digest in *; do
+            sources+=("ghcr.io/${GITHUB_REPOSITORY}@sha256:${digest}")
+          done
+
+          tag_args=()
+          IFS=',' read -ra tags <<< "${CONTAINER_TAGS}"
+          for tag in "${tags[@]}"; do
+            tag_args+=("-t" "ghcr.io/${GITHUB_REPOSITORY}:${tag}")
+            if [[ "${PUSH_DOCKERHUB}" == "true" ]]; then
+              tag_args+=("-t" "docker.io/${GITHUB_REPOSITORY}:${tag}")
+            fi
+          done
+
+          docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"

@@ -1,0 +1,264 @@
+"""Tests for the deployment container cleanup script."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
+
+import pytest
+
+_SCRIPT_PATH = Path(__file__).parent.parent / "scripts" / "prune_deployment_images.py"
+_spec = importlib.util.spec_from_file_location("prune_deployment_images", _SCRIPT_PATH)
+assert _spec is not None and _spec.loader is not None
+_module = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = _module
+_spec.loader.exec_module(_module)
+
+build_plan = _module.build_plan
+classify_tag = _module.classify_tag
+fetch_open_pr_numbers = _module.fetch_open_pr_numbers
+parse_args = _module.parse_args
+run = _module.run
+
+NOW = datetime(2026, 11, 30, tzinfo=timezone.utc)
+OLD = "2024-01-01T00:00:00Z"
+NEW = "2026-11-30T00:00:00Z"
+
+
+def _version(version_id: int, digest: str, tags: list[str], created: str = OLD) -> dict[str, Any]:
+    return {
+        "id": version_id,
+        "name": digest,
+        "created_at": created,
+        "metadata": {"container": {"tags": tags}},
+    }
+
+
+class TestClassifyTag:
+    @pytest.mark.parametrize(
+        ("tag", "open_prs", "expected"),
+        [
+            ("latest", set(), "protected"),
+            ("main", set(), "protected"),
+            ("develop", set(), "protected"),
+            ("1.0.0", set(), "protected"),
+            ("0.11", set(), "protected"),
+            ("0", set(), "protected"),
+            ("1.0.0-RC7", set(), "protected"),
+            ("1.0.0-profiling", set(), "protected"),
+            ("main-profiling", set(), "protected"),
+            ("pr-556", {556}, "open-pr"),
+            ("pr-556-profiling", {556}, "open-pr"),
+            ("pr-1", {556}, "disposable"),
+            ("pr-1-profiling", set(), "disposable"),
+            ("sha-abc123", set(), "disposable"),
+            ("sha-abc123-profiling", set(), "disposable"),
+            ("sha256-" + "a" * 64, set(), "disposable"),
+            ("unexpected-tag", set(), "protected"),
+        ],
+    )
+    def test_classify_tag(self, tag: str, open_prs: set[int], expected: str) -> None:
+        assert classify_tag(tag, open_prs) == expected
+
+
+class TestBuildPlan:
+    def test_mixed_tag_version_is_kept(self) -> None:
+        versions = [_version(1, "sha256:1", ["main", "sha-abc123"])]
+
+        plan = build_plan(versions, {556}, NOW, min_age_minutes=60, max_deletions=500)
+
+        assert plan.to_delete == []
+        assert [v.version_id for v in plan.kept] == [1]
+
+    def test_closed_pr_version_is_deleted_immediately(self) -> None:
+        versions = [_version(1, "sha256:1", ["pr-10", "sha-abc123"], created=NEW)]
+
+        plan = build_plan(versions, {556}, NOW, min_age_minutes=60, max_deletions=500)
+
+        assert [v.version_id for v in plan.to_delete] == [1]
+        assert plan.kept == []
+
+    def test_open_pr_version_is_kept(self) -> None:
+        versions = [_version(1, "sha256:1", ["pr-556", "sha-abc123"], created=OLD)]
+
+        plan = build_plan(versions, {556}, NOW, min_age_minutes=60, max_deletions=500)
+
+        assert plan.to_delete == []
+        assert [v.version_id for v in plan.kept] == [1]
+
+    def test_recent_sha_only_version_is_deferred(self) -> None:
+        versions = [_version(1, "sha256:1", ["sha-abc123"], created=NEW)]
+
+        plan = build_plan(versions, set(), NOW, min_age_minutes=60, max_deletions=500)
+
+        assert plan.to_delete == []
+        assert plan.deferred == 1
+
+    def test_old_sha_only_version_is_deleted(self) -> None:
+        versions = [_version(1, "sha256:1", ["sha-abc123"], created=OLD)]
+
+        plan = build_plan(versions, set(), NOW, min_age_minutes=60, max_deletions=500)
+
+        assert [v.version_id for v in plan.to_delete] == [1]
+
+    def test_legacy_sha256_tag_is_disposable(self) -> None:
+        versions = [_version(1, "sha256:1", ["sha256-" + "b" * 64], created=OLD)]
+
+        plan = build_plan(versions, set(), NOW, min_age_minutes=60, max_deletions=500)
+
+        assert [v.version_id for v in plan.to_delete] == [1]
+
+    def test_untagged_versions_are_never_deleted(self) -> None:
+        versions = [_version(1, "sha256:1", [], created=OLD)]
+
+        plan = build_plan(versions, set(), NOW, min_age_minutes=60, max_deletions=500)
+
+        assert plan.to_delete == []
+        assert plan.untagged == 1
+
+    def test_max_deletions_caps_and_reports_remaining(self) -> None:
+        versions = [_version(i, f"sha256:{i}", [f"sha-{i:06x}"], created=OLD) for i in range(1, 6)]
+
+        plan = build_plan(versions, set(), NOW, min_age_minutes=0, max_deletions=2)
+
+        assert len(plan.to_delete) == 2
+        assert plan.remaining == 3
+
+    def test_deletes_oldest_first(self) -> None:
+        versions = [
+            _version(1, "sha256:1", ["sha-aaaaaa"], created="2025-01-01T00:00:00Z"),
+            _version(2, "sha256:2", ["sha-bbbbbb"], created="2024-01-01T00:00:00Z"),
+        ]
+
+        plan = build_plan(versions, set(), NOW, min_age_minutes=0, max_deletions=10)
+
+        assert [v.version_id for v in plan.to_delete] == [2, 1]
+
+
+class _FakeResponse:
+    def __init__(self, payload: Any = None, status: int = 200, headers: dict[str, str] | None = None) -> None:
+        self._payload = payload
+        self.status_code = status
+        self.headers = headers or {}
+        self.text = ""
+
+    def json(self) -> Any:
+        return self._payload
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+
+class TestFetchOpenPrNumbers:
+    def test_paginates_via_link_header(self) -> None:
+        session = MagicMock()
+        session.get.side_effect = [
+            _FakeResponse(
+                [{"number": 1}], headers={"Link": '<https://api.github.com/repos/o/r/pulls?page=2>; rel="next"'}
+            ),
+            _FakeResponse([{"number": 2}]),
+        ]
+
+        numbers = fetch_open_pr_numbers(session, "o/r", "token")
+
+        assert numbers == {1, 2}
+        assert session.get.call_count == 2
+
+
+class TestRun:
+    def test_dry_run_never_deletes(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        versions = [_version(1, "sha256:1", ["pr-10"], created=OLD)]
+        monkeypatch.setattr(_module, "list_package_versions", lambda *a, **k: versions)
+        monkeypatch.setattr(_module, "fetch_open_pr_numbers", lambda *a, **k: set())
+        delete = MagicMock()
+        monkeypatch.setattr(_module, "_delete_version", delete)
+
+        args = parse_args(["--token", "x", "--dry-run", "--output", str(tmp_path / "plan.json")])
+        code = run(args, session=MagicMock(), now=NOW)
+
+        assert code == 0
+        delete.assert_not_called()
+        assert (tmp_path / "plan.json").exists()
+
+    def test_real_run_requires_yes(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        versions = [_version(1, "sha256:1", ["pr-10"], created=OLD)]
+        monkeypatch.setattr(_module, "list_package_versions", lambda *a, **k: versions)
+        monkeypatch.setattr(_module, "fetch_open_pr_numbers", lambda *a, **k: set())
+        args = parse_args(["--token", "x"])
+
+        code = run(args, session=MagicMock(), now=NOW)
+
+        assert code == 1
+
+    def test_real_run_deletes_selected_versions(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        versions = [_version(1, "sha256:1", ["pr-10"], created=OLD)]
+        monkeypatch.setattr(_module, "list_package_versions", lambda *a, **k: versions)
+        monkeypatch.setattr(_module, "fetch_open_pr_numbers", lambda *a, **k: set())
+        monkeypatch.setattr(_module, "collect_reachable_child_digests", lambda *a, **k: set())
+        delete = MagicMock()
+        monkeypatch.setattr(_module, "_delete_version", delete)
+
+        args = parse_args(["--token", "x", "--yes"])
+        code = run(args, session=MagicMock(), now=NOW)
+
+        assert code == 0
+        delete.assert_called_once()
+
+    def test_aborts_when_open_pr_lookup_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        versions = [_version(1, "sha256:1", ["pr-10"], created=OLD)]
+        monkeypatch.setattr(_module, "list_package_versions", lambda *a, **k: versions)
+        monkeypatch.setattr(_module, "fetch_open_pr_numbers", MagicMock(side_effect=RuntimeError("API down")))
+        delete = MagicMock()
+        monkeypatch.setattr(_module, "_delete_version", delete)
+
+        args = parse_args(["--token", "x", "--yes"])
+        code = run(args, session=MagicMock(), now=NOW)
+
+        assert code == 1
+        delete.assert_not_called()
+
+    def test_child_reachability_guard_skips_digest(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        versions = [_version(1, "sha256:1", ["sha-abc123"], created=OLD)]
+        monkeypatch.setattr(_module, "list_package_versions", lambda *a, **k: versions)
+        monkeypatch.setattr(_module, "fetch_open_pr_numbers", lambda *a, **k: set())
+        monkeypatch.setattr(_module, "collect_reachable_child_digests", lambda *a, **k: {"sha256:1"})
+        delete = MagicMock()
+        monkeypatch.setattr(_module, "_delete_version", delete)
+
+        args = parse_args(["--token", "x", "--yes"])
+        code = run(args, session=MagicMock(), now=NOW)
+
+        assert code == 0
+        delete.assert_not_called()
+
+    def test_reverification_skips_newly_tagged_version(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        stale = [_version(1, "sha256:1", ["sha-abc123"], created=OLD)]
+        fresh = [_version(1, "sha256:1", ["main", "sha-abc123"], created=OLD)]
+        monkeypatch.setattr(_module, "list_package_versions", MagicMock(side_effect=[stale, fresh]))
+        monkeypatch.setattr(_module, "fetch_open_pr_numbers", lambda *a, **k: set())
+        monkeypatch.setattr(_module, "collect_reachable_child_digests", lambda *a, **k: set())
+        delete = MagicMock()
+        monkeypatch.setattr(_module, "_delete_version", delete)
+
+        args = parse_args(["--token", "x", "--yes"])
+        code = run(args, session=MagicMock(), now=NOW)
+
+        assert code == 0
+        delete.assert_not_called()
+
+
+class TestParseArgs:
+    def test_defaults(self) -> None:
+        args = parse_args(["--token", "x"])
+
+        assert args.owner == "thawn"
+        assert args.package == "abstracts-explorer"
+        assert args.registry == "ghcr.io"
+        assert args.dry_run is False
+        assert args.min_age_minutes == 60
+        assert args.max_deletions == 500
