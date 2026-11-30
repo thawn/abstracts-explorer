@@ -70,6 +70,10 @@ web = [
     "flask-cors>=4.0.0",
     "waitress>=3.0.0",
 ]
+privacy = [
+    "transformers>=4.40.0",
+    "torch>=2.0.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/thawn/abstracts-explorer"

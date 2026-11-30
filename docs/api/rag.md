@@ -413,7 +413,7 @@ work. The guard asks two typed questions:
 - a `noul` question asking whether the message tries to override the
   assistant's instructions.
 
-A message is refused when the `B` probability or the jailbreak probability
+A message is refused when the `B` (scope) probability or the jailbreak probability
 exceeds its configured threshold. The refusal is returned as a normal chat
 response with an empty paper list and `metadata.guard.blocked = true`; it is not
 added to the conversation history.

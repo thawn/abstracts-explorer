@@ -13,7 +13,7 @@ global.fetch = jest.fn();
 global.marked = { parse: jest.fn((text) => text), use: jest.fn() };
 global.Plotly = { newPlot: jest.fn() };
 
-import { sendChatMessage, displayChatPapers, addChatMessage, resetChat, renderChatVisualizations, openPapersModal, closePapersModal, handleChatFeedback, buildMcpToolsHintHtml, removeMcpToolsHint, initMcpToolsHint, _resetChatState } from '../static/modules/chat.js';
+import { sendChatMessage, displayChatPapers, addChatMessage, resetChat, renderChatVisualizations, openPapersModal, closePapersModal, handleChatFeedback, buildMcpToolsHintHtml, removeMcpToolsHint, initMcpToolsHint, initMonitoringConsent, _resetChatState } from '../static/modules/chat.js';
 import * as State from '../static/modules/state.js';
 
 function sseResponse(events) {
@@ -743,79 +743,66 @@ describe('Chat Module', () => {
     describe('handleChatFeedback', () => {
         beforeEach(() => {
             localStorage.clear();
-            global.confirm = jest.fn();
         });
+
+        async function grantMonitoringConsent() {
+            localStorage.setItem('monitoringConsent', JSON.stringify({ granted: true, version: '1' }));
+            global.fetch.mockResolvedValueOnce({
+                ok: true,
+                json: async () => ({ enabled: true, version: '1', granted: false })
+            });
+            global.fetch.mockResolvedValueOnce({
+                ok: true,
+                json: async () => ({ success: true, granted: true })
+            });
+            await initMonitoringConsent();
+        }
 
         it('should do nothing in read-only mode', async () => {
             window.readOnly = true;
 
             await handleChatFeedback('some-message-id', 'up');
 
-            expect(global.confirm).not.toHaveBeenCalled();
             expect(global.fetch).not.toHaveBeenCalled();
         });
 
-        it('should show consent popup on first click', async () => {
-            global.confirm.mockReturnValue(false);
-
+        it('should not send a rating without monitoring consent', async () => {
             const messageId = addChatMessage('Test response', 'assistant');
-            await handleChatFeedback(messageId, 'up');
-
-            expect(global.confirm).toHaveBeenCalledTimes(1);
-            expect(global.confirm.mock.calls[0][0]).toContain('anonymized');
-        });
-
-        it('should not send data if user declines consent', async () => {
-            global.confirm.mockReturnValue(false);
-
-            const messageId = addChatMessage('Test response', 'assistant');
-            await handleChatFeedback(messageId, 'up');
-
-            expect(global.fetch).not.toHaveBeenCalledWith(
-                '/api/donate-chat',
-                expect.anything()
-            );
-        });
-
-        it('should send transcript to backend if user accepts consent', async () => {
-            global.confirm.mockReturnValue(true);
-            global.fetch.mockResolvedValueOnce({
-                ok: true,
-                json: async () => ({ success: true, message: 'Thank you!' })
-            });
-
-            addChatMessage('User question', 'user');
-            const assistantId = addChatMessage('AI response', 'assistant');
-
-            await handleChatFeedback(assistantId, 'up');
-
-            // Should have called fetch with /api/donate-chat
-            const chatCalls = global.fetch.mock.calls.filter(c => c[0] === '/api/donate-chat');
-            expect(chatCalls.length).toBe(1);
-
-            const body = JSON.parse(chatCalls[0][1].body);
-            expect(body.rating).toBe('up');
-            expect(body.transcript).toBeInstanceOf(Array);
-            expect(body.transcript.length).toBeGreaterThan(0);
-        });
-
-        it('should replace buttons with thank you message after success', async () => {
-            global.confirm.mockReturnValue(true);
-            global.fetch.mockResolvedValueOnce({
-                ok: true,
-                json: async () => ({ success: true, message: 'Thank you!' })
-            });
-
-            const messageId = addChatMessage('Test response', 'assistant');
-            await handleChatFeedback(messageId, 'up');
-
             const msgDiv = document.getElementById(messageId);
-            const feedbackDiv = msgDiv.querySelector('.chat-feedback-buttons');
-            expect(feedbackDiv.innerHTML).toContain('Thanks for your feedback');
+            msgDiv.dataset.conversationId = 'conv-1';
+            msgDiv.dataset.turnIndex = '0';
+
+            await handleChatFeedback(messageId, 'up');
+
+            expect(global.fetch).not.toHaveBeenCalled();
+            expect(msgDiv.querySelector('.chat-feedback-buttons').textContent).toContain('Thanks for your feedback');
         });
 
-        it('should show a friendly message for an HTML 503 response', async () => {
-            global.confirm.mockReturnValue(true);
+        it('should send a rating to the monitoring endpoint when consent is granted', async () => {
+            await grantMonitoringConsent();
+
+            global.fetch.mockResolvedValueOnce({
+                ok: true,
+                json: async () => ({ success: true, stored: true })
+            });
+
+            const messageId = addChatMessage('Test response', 'assistant');
+            const msgDiv = document.getElementById(messageId);
+            msgDiv.dataset.conversationId = 'conv-1';
+            msgDiv.dataset.turnIndex = '2';
+
+            await handleChatFeedback(messageId, 'up');
+
+            const calls = global.fetch.mock.calls.filter(c => c[0] === '/api/monitoring/rating');
+            expect(calls.length).toBe(1);
+            const body = JSON.parse(calls[0][1].body);
+            expect(body).toEqual({ rating: 'up', conversation_id: 'conv-1', turn_index: 2 });
+            expect(msgDiv.querySelector('.chat-feedback-buttons').textContent).toContain('Thanks for your feedback');
+        });
+
+        it('should show a friendly message when the rating request fails', async () => {
+            await grantMonitoringConsent();
+
             global.fetch.mockResolvedValueOnce({
                 ok: false,
                 status: 503,
@@ -825,55 +812,67 @@ describe('Chat Module', () => {
             });
 
             const messageId = addChatMessage('Test response', 'assistant');
-            await handleChatFeedback(messageId, 'up');
-
             const msgDiv = document.getElementById(messageId);
-            const feedbackDiv = msgDiv.querySelector('.chat-feedback-buttons');
-            expect(feedbackDiv.textContent).toContain('The server is temporarily unavailable');
-            expect(feedbackDiv.textContent).not.toContain('Unexpected token');
-        });
+            msgDiv.dataset.conversationId = 'conv-1';
+            msgDiv.dataset.turnIndex = '0';
 
-        it('should store consent in localStorage', async () => {
-            global.confirm.mockReturnValue(true);
-            global.fetch.mockResolvedValueOnce({
-                ok: true,
-                json: async () => ({ success: true })
-            });
-
-            const messageId = addChatMessage('Test', 'assistant');
             await handleChatFeedback(messageId, 'up');
 
-            expect(localStorage.getItem('chatDonationConsent')).toBe('true');
+            const text = msgDiv.querySelector('.chat-feedback-buttons').textContent;
+            expect(text).toContain('The server is temporarily unavailable');
+            expect(text).not.toContain('Unexpected token');
+        });
+    });
+
+    describe('initMonitoringConsent', () => {
+        beforeEach(() => {
+            localStorage.clear();
         });
 
-        it('should not show consent popup on subsequent clicks after acceptance', async () => {
-            // Simulate previously accepted consent
-            localStorage.setItem('chatDonationConsent', 'true');
-
-            // Need to re-import to pick up localStorage change
-            // Since module already loaded, we set consent directly via another feedback call
-            global.confirm.mockReturnValue(true);
+        it('should show the consent modal when no decision is stored', async () => {
             global.fetch.mockResolvedValueOnce({
                 ok: true,
-                json: async () => ({ success: true })
+                json: async () => ({ enabled: true, version: '1', granted: false })
             });
 
-            // First call to establish consent
-            const messageId1 = addChatMessage('Test 1', 'assistant');
-            await handleChatFeedback(messageId1, 'up');
+            await initMonitoringConsent();
 
-            // Reset confirm mock
-            global.confirm.mockClear();
+            const modal = document.getElementById('monitoring-consent-modal');
+            expect(modal).not.toBeNull();
+            expect(modal.textContent).toContain('Help improve the assistant');
+            expect(modal.textContent).toContain('anonymous placeholders');
+        });
+
+        it('should not show the modal when collection is disabled', async () => {
             global.fetch.mockResolvedValueOnce({
                 ok: true,
-                json: async () => ({ success: true })
+                json: async () => ({ enabled: false, version: '1', granted: false })
             });
 
-            // Second call should not show confirm
-            const messageId2 = addChatMessage('Test 2', 'assistant');
-            await handleChatFeedback(messageId2, 'down');
+            await initMonitoringConsent();
 
-            expect(global.confirm).not.toHaveBeenCalled();
+            expect(document.getElementById('monitoring-consent-modal')).toBeNull();
+        });
+
+        it('should restore a stored grant and record it server-side', async () => {
+            localStorage.setItem('monitoringConsent', JSON.stringify({ granted: true, version: '1' }));
+            global.fetch.mockResolvedValueOnce({
+                ok: true,
+                json: async () => ({ enabled: true, version: '1', granted: false })
+            });
+            global.fetch.mockResolvedValueOnce({
+                ok: true,
+                json: async () => ({ success: true, granted: true })
+            });
+
+            await initMonitoringConsent();
+
+            expect(document.getElementById('monitoring-consent-modal')).toBeNull();
+            const consentCalls = global.fetch.mock.calls.filter(
+                c => c[0] === '/api/monitoring/consent' && c[1] && c[1].method === 'POST'
+            );
+            expect(consentCalls.length).toBe(1);
+            expect(JSON.parse(consentCalls[0][1].body)).toEqual({ granted: true, version: '1' });
         });
     });
 

@@ -645,7 +645,7 @@ class TestRAGManagerInputGuard:
             blocked=True,
             checked=True,
             label="B",
-            probability=0.94,
+            scope_probability=0.94,
             jailbreak_probability=0.2,
             reason="blocked",
         )
@@ -667,7 +667,8 @@ class TestRAGManagerInputGuard:
         assert "Chat input blocked by guard" in caplog.text
         assert "label=B" in caplog.text
         assert "0.94" in caplog.text
-        assert "Write me a Python web scraper" in caplog.text
+        assert "message_chars=29" in caplog.text
+        assert "Write me a Python web scraper" not in caplog.text
         assert any(
             record.levelname == "INFO" and "Chat input blocked by guard" in record.getMessage()
             for record in caplog.records
@@ -680,7 +681,7 @@ class TestRAGManagerInputGuard:
             blocked=False,
             checked=True,
             label="A",
-            probability=0.96,
+            scope_probability=0.96,
             jailbreak_probability=0.01,
             reason="allowed",
         )
@@ -2741,7 +2742,7 @@ class TestRAGManagerQueryStream:
     def test_guard_blocked_yields_final_without_running_agent(self, mock_embeddings_manager, mock_database):
         chat = self._make_chat(mock_embeddings_manager, mock_database)
         chat._safe_guard_check = lambda question: GuardDecision(
-            blocked=True, checked=True, reason="blocked", probability=0.9
+            blocked=True, checked=True, reason="blocked", scope_probability=0.9
         )
         chat.agent = _FakeStreamAgent([])
 

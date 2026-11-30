@@ -523,6 +523,51 @@ referenced by its manifest digest. Pull e.g.
 Use it for request/SQL/CPU profiling only.  Web request profiling is enabled
 with `WEB_PROFILE=1`; see `PLAN.md` for the full local and staging workflow.
 
+### Cleaning up obsolete deployment images
+
+Registry storage accumulates old `sha-*` and closed `pr-*` images. Clean them
+with [`scripts/prune_deployment_images.py`](https://github.com/thawn/abstracts-explorer/blob/main/scripts/prune_deployment_images.py):
+
+```bash
+# Read-only plan (default)
+uv run python scripts/prune_deployment_images.py --dry-run --output plan.json
+
+# Delete the planned versions
+uv run python scripts/prune_deployment_images.py --yes
+```
+
+Set `GH_TOKEN`/`GITHUB_TOKEN` or pass `--token`. A classic PAT needs
+`read:packages` and `delete:packages`; a fine-grained token needs Packages
+read/write and Pull requests read.
+
+Do **not** delete untagged versions directly. Every tagged multi-arch image
+references platform child manifests that have no tags, so an "untagged"
+cleanup would break the tagged images. The script therefore:
+
+- never deletes untagged versions;
+- keeps `latest`, `main`, `develop`, semver releases, and their `-profiling`
+  variants;
+- keeps images for currently open pull requests;
+- deletes only tagged versions whose tags are all disposable (`sha-*`,
+  legacy `sha256-*`, closed `pr-*`);
+- defers recent sha-only versions, skips digests referenced by kept indexes,
+  and re-verifies tags immediately before deletion.
+
+Deletions are capped per run (`--max-deletions`, default 500) and stop
+cleanly on API rate limits; rerun to continue. Use `--report-broken` to list
+tagged indexes whose children are already missing.
+
+CI rollout is staged: `.github/workflows/cleanup-images.yml` starts as a
+manual, always-dry-run workflow that uploads the plan as an artifact. Real
+manual runs and the automatic PR-close trigger are enabled only after the plan
+has been verified. The first automatic runs remove existing `sha-*`/closed-PR
+images; protected tags are never touched.
+
+Broken old releases are repaired with the manual
+`.github/workflows/repair-release.yml` workflow, which rebuilds a specific git
+tag and publishes explicit tags only (it never moves `latest` or the major
+alias). It defaults to a build-only dry run.
+
 ## Security hardening
 
 Both nginx and caddy configurations include the following security hardening out of the box:

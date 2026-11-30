@@ -4212,7 +4212,7 @@ class TestCLIChatInteractiveLoop:
                     "response": "I can only help with conference abstracts.",
                     "metadata": {
                         "n_papers": 0,
-                        "guard": {"blocked": True, "label": "B", "probability": 0.94},
+                        "guard": {"blocked": True, "label": "B", "scope_probability": 0.94},
                     },
                     "papers": [],
                 }

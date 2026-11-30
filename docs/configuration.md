@@ -294,8 +294,8 @@ unreachable, slow, or returns an unexpected response, chat proceeds normally.
 - **GUARD_API_KEY**: Bearer token for Ollaya (default: empty). Inject it via the `ollaya-api-key` Podman secret in container deployments.
 - **GUARD_MODEL**: Ollaya model name (default: `laya:multilingual`).
 - **GUARD_TIMEOUT**: Per-check HTTP timeout in seconds (default: `2.0`).
-- **GUARD_TOPIC_THRESHOLD**: Minimum probability for the off-topic/abuse scope choice to block a message (default: `0.8`).
-- **GUARD_JAILBREAK_THRESHOLD**: Minimum probability for the jailbreak yes/no question to block a message (default: `0.8`).
+- **GUARD_TOPIC_THRESHOLD**: Minimum scope probability for the off-topic/abuse choice to block a message (default: `0.8`).
+- **GUARD_JAILBREAK_THRESHOLD**: Minimum jailbreak probability for the jailbreak yes/no question to block a message (default: `0.8`).
 - **GUARD_MAX_CHARS**: Maximum number of characters sent to Ollaya (default: `1500`).
 - **GUARD_REFUSAL_MESSAGE**: Optional custom refusal text. Empty uses the built-in message.
 
@@ -494,3 +494,28 @@ abstracts-explorer papers chat
 - Use `.env.example` as a template without sensitive data
 - Keep authentication tokens secure
 - Use environment variables in production environments
+
+### Monitoring Data Collection (GDPR)
+
+The web UI can capture chat conversations together with the Ollaya guard
+classification and thumbs up/down answer ratings for monitoring. Collection is
+**opt-in**: the chat window asks for consent the first time it opens, stores the
+decision in `localStorage`, and only persists data after the user accepts. All
+stored text is PII-redacted first. See [Monitoring dataset](monitoring.md) for the
+GDPR/DPIA checklist, erasure flow, and review workflow.
+
+- **MONITORING_COLLECTION_ENABLED**: Enable consent-gated capture (default: `false`). Set `true` to turn the feature on.
+- **MONITORING_CONSENT_VERSION**: Consent text version. Bump it to re-prompt all users (default: `1`).
+- **MONITORING_RETENTION_DAYS**: Retention window used by `monitoring purge` (default: `730`).
+- **MONITORING_INCLUDE_UNREVIEWED_DEFAULT**: Default for exports/reviews when no explicit flag is given (default: `true`).
+- **PII_REDACTION_ENABLED**: Redact personal data before storage (default: `true`). Disabling it is not recommended.
+- **PII_REDACTION_MODEL**: Hugging Face token-classification model used for detection (default: `bardsai/eu-pii-anonimization-multilang-v3`). Set empty to use the built-in regex detector only.
+- **PII_REDACTION_STRATEGY**: `surrogate` replaces spans with type-consistent fake values; `tag` replaces them with `[LABEL]` (default: `surrogate`).
+- **PII_REDACTION_DEVICE**: Optional inference device passed to `transformers.pipeline` (default: empty).
+- **GUARD_TELEMETRY_ENABLED**: Store text-free daily guard counters for coverage statistics (default: `false`).
+
+The PII transformer needs the optional `privacy` dependencies
+(`uv sync --extra privacy`, or `uv add "transformers>=4.40" "torch>=2.0"`).
+Without them, the service falls back to regex-only redaction and logs a warning.
+Detection is a safeguard, not a compliance guarantee; keep human review for
+high-sensitivity data.

@@ -9,6 +9,13 @@ import os
 from pathlib import Path
 from typing import Optional, Dict, Any
 
+from abstracts_explorer.monitoring.constants import (
+    DEFAULT_MONITORING_CONSENT_VERSION,
+    DEFAULT_MONITORING_RETENTION_DAYS,
+    DEFAULT_REDACTION_MODEL,
+    DEFAULT_REDACTION_STRATEGY,
+)
+
 
 def load_env_file(env_path: Optional[Path] = None) -> Dict[str, str]:
     """
@@ -193,10 +200,10 @@ class Config:
     guard_timeout : float
         Per-check HTTP timeout in seconds (default: 2.0).
     guard_topic_threshold : float
-        Minimum probability for the abuse/off-topic choice to block a message
+        Minimum scope probability for the abuse/off-topic choice to block a message
         (default: 0.8).
     guard_jailbreak_threshold : float
-        Minimum probability for the jailbreak yes/no question to block a message
+        Minimum jailbreak probability for the jailbreak yes/no question to block a message
         (default: 0.8).
     guard_max_chars : int
         Maximum number of characters sent to Ollaya (default: 1500).
@@ -405,6 +412,25 @@ class Config:
         )
         self.guard_max_chars = max(1, self._get_env_int("GUARD_MAX_CHARS", default=1500))
         self.guard_refusal_message = self._get_env("GUARD_REFUSAL_MESSAGE", default="")
+
+        # GDPR-compliant monitoring data collection
+        self.monitoring_collection_enabled = self._get_env_bool("MONITORING_COLLECTION_ENABLED", default=False)
+        self.monitoring_consent_version = self._get_env(
+            "MONITORING_CONSENT_VERSION", default=DEFAULT_MONITORING_CONSENT_VERSION
+        )
+        self.monitoring_retention_days = max(
+            0, self._get_env_int("MONITORING_RETENTION_DAYS", default=DEFAULT_MONITORING_RETENTION_DAYS)
+        )
+        self.monitoring_include_unreviewed_default = self._get_env_bool(
+            "MONITORING_INCLUDE_UNREVIEWED_DEFAULT", default=True
+        )
+
+        # PII anonymization for stored monitoring text
+        self.pii_redaction_enabled = self._get_env_bool("PII_REDACTION_ENABLED", default=True)
+        self.pii_redaction_model = self._get_env("PII_REDACTION_MODEL", default=DEFAULT_REDACTION_MODEL)
+        self.pii_redaction_strategy = self._get_env("PII_REDACTION_STRATEGY", default=DEFAULT_REDACTION_STRATEGY)
+        self.pii_redaction_device = self._get_env("PII_REDACTION_DEVICE", default="")
+        self.guard_telemetry_enabled = self._get_env_bool("GUARD_TELEMETRY_ENABLED", default=False)
 
         # Web UI Default Filters
         self.default_conference = self._get_env("DEFAULT_CONFERENCE", default="ML4PS")
@@ -620,6 +646,15 @@ class Config:
             "guard_jailbreak_threshold": self.guard_jailbreak_threshold,
             "guard_max_chars": self.guard_max_chars,
             "guard_refusal_message": self.guard_refusal_message,
+            "monitoring_collection_enabled": self.monitoring_collection_enabled,
+            "monitoring_consent_version": self.monitoring_consent_version,
+            "monitoring_retention_days": self.monitoring_retention_days,
+            "monitoring_include_unreviewed_default": self.monitoring_include_unreviewed_default,
+            "pii_redaction_enabled": self.pii_redaction_enabled,
+            "pii_redaction_model": self.pii_redaction_model,
+            "pii_redaction_strategy": self.pii_redaction_strategy,
+            "pii_redaction_device": self.pii_redaction_device,
+            "guard_telemetry_enabled": self.guard_telemetry_enabled,
             "openreview_email": self.openreview_email,
             "openreview_password": "***" if self.openreview_password else "",
             "openreview_token": "***" if self.openreview_token else "",
