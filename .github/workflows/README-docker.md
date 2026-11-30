@@ -65,14 +65,40 @@ This workflow follows container image tagging best practices:
 
 ## Cleanup Policy
 
-The workflow automatically cleans up old container images:
+Obsolete deployment images are cleaned up by the standalone
+[`scripts/prune_deployment_images.py`](../../scripts/prune_deployment_images.py)
+tool. Do **not** use `actions/delete-package-versions` (or any other
+"delete-untagged" cleanup): every tagged multi-arch image references platform
+child manifests that have no tags of their own, so deleting untagged versions
+breaks the tagged images.
 
-1. **Untagged images**: Deleted immediately after new build
-2. **Old images (including SHA tags)**: Deleted after 7 days
-3. **Protected tags**: Never deleted (latest, main, develop, release versions like v*.*.*)
-4. **Minimum kept**: Always keeps at least 10 most recent versions
+The script instead deletes only *tagged* versions whose tags are all
+disposable:
 
-**Note**: SHA tags (`sha-*`) are cleaned up after 7 days since they're primarily for debugging and development. For long-term reproducibility, use release version tags (`v*.*.*`).
+1. **Protected tags**: never deleted — `latest`, `main`, `develop`, semver
+   releases (`X`, `X.Y`, `X.Y.Z`, `X.Y.Z-RC*`), and their `-profiling` variants.
+2. **Open pull requests**: images for currently open PRs are kept.
+3. **Disposable tags**: `sha-*`, legacy `sha256-*`, and `pr-*` images for
+   closed pull requests (including their `-profiling` variants).
+4. **Safety guards**: a version is deleted only when *every* tag on it is
+   disposable; recent sha-only versions are deferred; digests still referenced
+   as children of a kept index are skipped; and tags are re-verified
+   immediately before deletion.
+
+### Rollout
+
+1. **Phase 1 (current)**: `.github/workflows/cleanup-images.yml` is manual
+   (`workflow_dispatch`) only, always runs `--dry-run`, has read-only package
+   permissions, and uploads the plan as an artifact. The repair workflow
+   (`.github/workflows/repair-release.yml`) is also manual and build-only by
+   default.
+2. **Phase 2**: review the dry-run artifact and validate a repair build.
+3. **Phase 3**: enable a real manual run (`--yes`, `packages: write`).
+4. **Phase 4**: enable the automatic `pull_request_target: closed` trigger,
+   gated by the `CLEANUP_IMAGES_ENABLED` repository variable.
+
+For long-term reproducibility, use release version tags (`v*.*.*`); `sha-*`
+tags are primarily for debugging.
 
 ## Required Secrets
 
