@@ -3325,6 +3325,87 @@ class TestCLICommands:
 
         assert result == "neurips-2024_my_model_name_0.4.1"
 
+    def test_find_best_matching_tag_model_mismatch_allowed_resolves(self):
+        """Resolves to a different-model tag with the same conference/year when allowed."""
+        with patch("oras.client.OrasClient"):
+            client = RegistryClient("ghcr.io/thawn/abstracts-data", token="token")
+
+        available = ["agu-2024_alias-qwen3-8b-embeddings_1.0.0rc5"]
+        with patch.object(client._client, "get_tags", return_value=available):
+            result = client._find_best_matching_tag(
+                "agu-2024_qwen3-embedding-8b_1.0.0rc6",
+                allow_embedding_model_mismatch=True,
+            )
+
+        assert result == "agu-2024_alias-qwen3-8b-embeddings_1.0.0rc5"
+
+    def test_find_best_matching_tag_model_mismatch_disallowed_raises(self):
+        """Raises EmbeddingModelMismatchError for a different-model tag when not allowed."""
+        with patch("oras.client.OrasClient"):
+            client = RegistryClient("ghcr.io/thawn/abstracts-data", token="token")
+
+        available = ["agu-2024_alias-qwen3-8b-embeddings_1.0.0rc5"]
+        with patch.object(client._client, "get_tags", return_value=available):
+            with patch.object(
+                client,
+                "_get_manifest_embedding_model",
+                return_value="alias-qwen3-8b-embeddings",
+            ):
+                with pytest.raises(EmbeddingModelMismatchError) as exc_info:
+                    client._find_best_matching_tag("agu-2024_qwen3-embedding-8b_1.0.0rc6")
+
+        assert exc_info.value.local_model == "qwen3-embedding-8b"
+        assert exc_info.value.remote_model == "alias-qwen3-8b-embeddings"
+
+    def test_find_best_matching_tag_model_mismatch_stays_within_year(self):
+        """Does not fall back across years even when the model differs."""
+        with patch("oras.client.OrasClient"):
+            client = RegistryClient("ghcr.io/thawn/abstracts-data", token="token")
+
+        available = ["agu-2025_alias-qwen3-8b-embeddings_1.0.0rc5"]
+        with patch.object(client._client, "get_tags", return_value=available):
+            result = client._find_best_matching_tag(
+                "agu-2024_qwen3-embedding-8b_1.0.0rc6",
+                allow_embedding_model_mismatch=True,
+            )
+
+        assert result == "agu-2024_qwen3-embedding-8b_1.0.0rc6"
+
+    def test_download_ignore_mismatch_resolves_different_model_tag(self, tmp_path):
+        """download() pulls a different-model tag when --ignore-embedding-model-mismatch is set."""
+        set_test_db(tmp_path / "target.db")
+
+        paper_db_path = tmp_path / "papers-2024.db"
+        paper_db_path.touch()
+        embeddings_path = tmp_path / "embeddings-2024.json"
+        embeddings_path.write_text(json.dumps({"ids": [], "documents": [], "metadatas": [], "embeddings": []}))
+        cache_path = _make_clustering_cache_file(tmp_path / "clustering-2024.json")
+        pulled_files = [str(paper_db_path), str(embeddings_path), str(cache_path)]
+
+        available_tags = ["agu-2024_alias-qwen3-8b-embeddings_1.0.0rc5"]
+
+        with patch("oras.client.OrasClient"):
+            client = RegistryClient("ghcr.io/thawn/abstracts-data", token="token")
+
+        mock_pull = MagicMock(return_value=pulled_files)
+        with patch.object(client._client, "get_tags", return_value=available_tags):
+            with patch.object(client, "_get_manifest_embedding_model", return_value=None):
+                with patch.object(client._client, "pull", mock_pull):
+                    with patch.object(
+                        client,
+                        "_import_year",
+                        return_value={"paper_count": 0, "embedding_count": 0, "clustering_cache_count": 0},
+                    ):
+                        client.download(
+                            conference="AGU",
+                            year=2024,
+                            embedding_model="qwen3-embedding-8b",
+                            ignore_embedding_model_mismatch=True,
+                        )
+
+        pull_target = mock_pull.call_args.kwargs.get("target") or mock_pull.call_args.args[0]
+        assert pull_target.endswith("agu-2024_alias-qwen3-8b-embeddings_1.0.0rc5")
+
     def test_download_resolves_version_mismatch_before_pull(self, tmp_path):
         """download() resolves the tag version before pulling when exact tag is not in registry."""
         set_test_db(tmp_path / "target.db")
