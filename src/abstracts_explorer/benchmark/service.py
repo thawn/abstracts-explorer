@@ -157,7 +157,7 @@ def record_guard_telemetry(
             guard_reason=guard.get("reason"),
             guard_blocked=guard.get("blocked"),
             guard_checked=guard.get("checked"),
-            probability=guard.get("probability"),
+            scope_probability=guard.get("scope_probability"),
             jailbreak_probability=guard.get("jailbreak_probability"),
         )
     except Exception as exc:  # pragma: no cover - telemetry must never break chat

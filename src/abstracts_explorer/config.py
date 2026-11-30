@@ -200,10 +200,10 @@ class Config:
     guard_timeout : float
         Per-check HTTP timeout in seconds (default: 2.0).
     guard_topic_threshold : float
-        Minimum probability for the abuse/off-topic choice to block a message
+        Minimum scope probability for the abuse/off-topic choice to block a message
         (default: 0.8).
     guard_jailbreak_threshold : float
-        Minimum probability for the jailbreak yes/no question to block a message
+        Minimum jailbreak probability for the jailbreak yes/no question to block a message
         (default: 0.8).
     guard_max_chars : int
         Maximum number of characters sent to Ollaya (default: 1500).

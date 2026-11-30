@@ -39,7 +39,7 @@ other unstructured identifiers are only caught by the transformer model.
   consent timestamp, review status (`pending`/`approved`/`rejected`).
 - `chat_benchmark_messages`: conversation id, turn index, role, redacted text,
   redaction metadata, guard fields (user turns), rating (assistant turns).
-- `guard_telemetry_daily`: text-free daily counts and probability sums.
+- `guard_telemetry_daily`: text-free daily counts and scope/jailbreak probability sums.
 
 ## Review and export
 

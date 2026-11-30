@@ -76,7 +76,7 @@ def benchmark_stats_command(args: argparse.Namespace) -> int:
                         f"label={bucket['guard_label'] or '-'}  "
                         f"blocked={bucket['guard_blocked']}  "
                         f"count={bucket['count']}  "
-                        f"p={bucket['mean_probability']:.3f}"
+                        f"p={bucket['mean_scope_probability']:.3f}"
                     )
         return 0
     except Exception as e:
@@ -152,7 +152,7 @@ def benchmark_review_command(args: argparse.Namespace) -> int:
                     if message["role"] == "user":
                         print(
                             f"    guard: label={message['guard_label']} blocked={message['guard_blocked']} "
-                            f"p={message['guard_probability']} reason={message['guard_reason']}"
+                            f"p={message['guard_scope_probability']} reason={message['guard_reason']}"
                         )
                     if message["rating"]:
                         print(f"    rating: {message['rating']}")

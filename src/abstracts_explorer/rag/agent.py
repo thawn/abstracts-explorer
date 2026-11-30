@@ -502,10 +502,10 @@ class AgentMixin:
         self._record_guard_telemetry(guard_decision)
         if guard_decision.blocked:
             logger.info(
-                "Chat input blocked by guard: label=%s topic_probability=%s "
+                "Chat input blocked by guard: label=%s scope_probability=%s "
                 "jailbreak_probability=%s model=%s reason=%s message_chars=%d",
                 guard_decision.label,
-                guard_decision.probability,
+                guard_decision.scope_probability,
                 guard_decision.jailbreak_probability,
                 self.model,
                 guard_decision.reason,
@@ -698,7 +698,7 @@ class AgentMixin:
             "blocked": decision.blocked,
             "checked": decision.checked,
             "label": decision.label,
-            "probability": decision.probability,
+            "scope_probability": decision.scope_probability,
             "jailbreak_probability": decision.jailbreak_probability,
             "reason": decision.reason,
         }

@@ -315,7 +315,7 @@ class BenchmarkMixin(SessionMixin):
             Redaction strategy.
         guard : dict, optional
             Guard classification (user turns).  Recognised keys are
-            ``blocked``, ``label``, ``probability``,
+            ``blocked``, ``label``, ``scope_probability``,
             ``jailbreak_probability`` and ``reason``.
         guard_model : str, optional
             Guard model name.
@@ -339,7 +339,7 @@ class BenchmarkMixin(SessionMixin):
                 redaction_strategy=redaction_strategy,
                 guard_model=guard_model,
                 guard_label=guard.get("label"),
-                guard_probability=guard.get("probability"),
+                guard_scope_probability=guard.get("scope_probability"),
                 guard_jailbreak_probability=guard.get("jailbreak_probability"),
                 guard_blocked=guard.get("blocked"),
                 guard_checked=guard.get("checked"),
@@ -540,7 +540,7 @@ class BenchmarkMixin(SessionMixin):
         guard_reason: Optional[str],
         guard_blocked: Optional[bool],
         guard_checked: Optional[bool],
-        probability: Optional[float] = None,
+        scope_probability: Optional[float] = None,
         jailbreak_probability: Optional[float] = None,
     ) -> None:
         """
@@ -564,7 +564,7 @@ class BenchmarkMixin(SessionMixin):
             Whether the message was blocked.
         guard_checked : bool, optional
             Whether the guard ran.
-        probability : float, optional
+        scope_probability : float, optional
             Scope probability.
         jailbreak_probability : float, optional
             Jailbreak probability.
@@ -596,13 +596,15 @@ class BenchmarkMixin(SessionMixin):
                     guard_blocked=blocked_value,
                     guard_checked=checked_value,
                     count=0,
-                    probability_sum=0.0,
+                    scope_probability_sum=0.0,
                     jailbreak_probability_sum=0.0,
                 )
                 self.session.add(row)
             setattr(row, "count", int(getattr(row, "count", 0) or 0) + 1)
             setattr(
-                row, "probability_sum", float(getattr(row, "probability_sum", 0.0) or 0.0) + float(probability or 0.0)
+                row,
+                "scope_probability_sum",
+                float(getattr(row, "scope_probability_sum", 0.0) or 0.0) + float(scope_probability or 0.0),
             )
             setattr(
                 row,
@@ -644,8 +646,8 @@ class BenchmarkMixin(SessionMixin):
                         "guard_blocked": row.guard_blocked,
                         "guard_checked": row.guard_checked,
                         "count": count,
-                        "mean_probability": (
-                            (float(getattr(row, "probability_sum", 0.0) or 0.0) / count) if count else 0.0
+                        "mean_scope_probability": (
+                            (float(getattr(row, "scope_probability_sum", 0.0) or 0.0) / count) if count else 0.0
                         ),
                         "mean_jailbreak_probability": (
                             float(getattr(row, "jailbreak_probability_sum", 0.0) or 0.0) / count if count else 0.0
@@ -685,7 +687,7 @@ def _message_to_dict(row: ChatBenchmarkMessage) -> Dict[str, Any]:
         "redaction_strategy": row.redaction_strategy,
         "guard_model": row.guard_model,
         "guard_label": row.guard_label,
-        "guard_probability": row.guard_probability,
+        "guard_scope_probability": row.guard_scope_probability,
         "guard_jailbreak_probability": row.guard_jailbreak_probability,
         "guard_blocked": row.guard_blocked,
         "guard_checked": row.guard_checked,

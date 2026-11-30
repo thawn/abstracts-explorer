@@ -294,8 +294,8 @@ unreachable, slow, or returns an unexpected response, chat proceeds normally.
 - **GUARD_API_KEY**: Bearer token for Ollaya (default: empty). Inject it via the `ollaya-api-key` Podman secret in container deployments.
 - **GUARD_MODEL**: Ollaya model name (default: `laya:multilingual`).
 - **GUARD_TIMEOUT**: Per-check HTTP timeout in seconds (default: `2.0`).
-- **GUARD_TOPIC_THRESHOLD**: Minimum probability for the off-topic/abuse scope choice to block a message (default: `0.8`).
-- **GUARD_JAILBREAK_THRESHOLD**: Minimum probability for the jailbreak yes/no question to block a message (default: `0.8`).
+- **GUARD_TOPIC_THRESHOLD**: Minimum scope probability for the off-topic/abuse choice to block a message (default: `0.8`).
+- **GUARD_JAILBREAK_THRESHOLD**: Minimum jailbreak probability for the jailbreak yes/no question to block a message (default: `0.8`).
 - **GUARD_MAX_CHARS**: Maximum number of characters sent to Ollaya (default: `1500`).
 - **GUARD_REFUSAL_MESSAGE**: Optional custom refusal text. Empty uses the built-in message.
 

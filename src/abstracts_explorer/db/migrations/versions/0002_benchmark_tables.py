@@ -43,7 +43,7 @@ def upgrade() -> None:
         sa.Column("redaction_strategy", sa.String(length=32), nullable=True),
         sa.Column("guard_model", sa.String(length=255), nullable=True),
         sa.Column("guard_label", sa.String(length=8), nullable=True),
-        sa.Column("guard_probability", sa.Float(), nullable=True),
+        sa.Column("guard_scope_probability", sa.Float(), nullable=True),
         sa.Column("guard_jailbreak_probability", sa.Float(), nullable=True),
         sa.Column("guard_blocked", sa.Boolean(), nullable=True),
         sa.Column("guard_checked", sa.Boolean(), nullable=True),
@@ -80,7 +80,7 @@ def upgrade() -> None:
         sa.Column("guard_blocked", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("guard_checked", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("count", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column("probability_sum", sa.Float(), nullable=False, server_default="0"),
+        sa.Column("scope_probability_sum", sa.Float(), nullable=False, server_default="0"),
         sa.Column("jailbreak_probability_sum", sa.Float(), nullable=False, server_default="0"),
         sa.UniqueConstraint(
             "day",

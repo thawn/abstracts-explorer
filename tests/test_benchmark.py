@@ -16,7 +16,7 @@ _GUARD = {
     "blocked": False,
     "checked": True,
     "label": "A",
-    "probability": 0.95,
+    "scope_probability": 0.95,
     "jailbreak_probability": 0.01,
     "reason": "allowed",
 }
@@ -162,7 +162,7 @@ def test_guard_telemetry_aggregates(connected_db):
         guard_reason="allowed",
         guard_blocked=False,
         guard_checked=True,
-        probability=0.9,
+        scope_probability=0.9,
         jailbreak_probability=0.1,
     )
     connected_db.record_guard_telemetry(
@@ -173,7 +173,7 @@ def test_guard_telemetry_aggregates(connected_db):
         guard_reason="allowed",
         guard_blocked=False,
         guard_checked=True,
-        probability=0.7,
+        scope_probability=0.7,
         jailbreak_probability=0.3,
     )
 
@@ -181,7 +181,7 @@ def test_guard_telemetry_aggregates(connected_db):
     assert len(summary) == 1
     bucket = summary[0]
     assert bucket["count"] == 2
-    assert bucket["mean_probability"] == pytest.approx(0.8)
+    assert bucket["mean_scope_probability"] == pytest.approx(0.8)
     assert bucket["mean_jailbreak_probability"] == pytest.approx(0.2)
 
 

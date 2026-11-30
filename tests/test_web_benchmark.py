@@ -22,7 +22,7 @@ _FINAL_EVENT = {
             "blocked": False,
             "checked": True,
             "label": "A",
-            "probability": 0.93,
+            "scope_probability": 0.93,
             "jailbreak_probability": 0.02,
             "reason": "allowed",
         },

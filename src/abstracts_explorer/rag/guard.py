@@ -75,9 +75,9 @@ class GuardDecision:
         disabled or unavailable.
     label : str, optional
         The winning ``scope`` choice (``"A"``, ``"B"`` or ``"C"``).
-    probability : float, optional
-        Probability of the reported ``scope`` choice. For a blocked message
-        this is the probability of ``"B"``.
+    scope_probability : float, optional
+        Scope probability of the reported ``scope`` choice. For a blocked
+        message this is the scope probability of ``"B"``.
     jailbreak_probability : float, optional
         Probability that the message is an instruction-override attempt.
     reason : str
@@ -88,7 +88,7 @@ class GuardDecision:
     blocked: bool
     checked: bool = False
     label: Optional[str] = None
-    probability: Optional[float] = None
+    scope_probability: Optional[float] = None
     jailbreak_probability: Optional[float] = None
     reason: str = "disabled"
 
@@ -194,7 +194,7 @@ class InputGuard:
 
         scope_probability = _as_probability(probabilities.get("B"))
         if scope_probability is None:
-            raise ValueError("guard response has no abuse probability")
+            raise ValueError("guard response has no scope probability")
 
         choice = scope.get("choice")
         label = choice if isinstance(choice, str) else None
@@ -222,7 +222,7 @@ class InputGuard:
             blocked=blocked,
             checked=True,
             label=label,
-            probability=scope_probability,
+            scope_probability=scope_probability,
             jailbreak_probability=jailbreak_probability,
             reason=reason,
         )

@@ -502,7 +502,7 @@ class ChatBenchmarkMessage(Base):
         Guard model name (user turns only).
     guard_label : str, optional
         Guard scope label (``"A"``, ``"B"`` or ``"C"``).
-    guard_probability : float, optional
+    guard_scope_probability : float, optional
         Guard scope probability.
     guard_jailbreak_probability : float, optional
         Guard jailbreak probability.
@@ -538,7 +538,7 @@ class ChatBenchmarkMessage(Base):
     redaction_strategy = Column(String(32), nullable=True)
     guard_model = Column(String(255), nullable=True)
     guard_label = Column(String(8), nullable=True)
-    guard_probability = Column(Float, nullable=True)
+    guard_scope_probability = Column(Float, nullable=True)
     guard_jailbreak_probability = Column(Float, nullable=True)
     guard_blocked = Column(Boolean, nullable=True)
     guard_checked = Column(Boolean, nullable=True)
@@ -558,7 +558,7 @@ class GuardTelemetryDaily(Base):
     """
     Text-free daily guard classification counters.
 
-    Stores aggregated counts and probability sums so coverage can be tracked
+    Stores aggregated counts and scope/jailbreak probability sums so coverage can be tracked
     without retaining any personal data.
 
     Attributes
@@ -581,7 +581,7 @@ class GuardTelemetryDaily(Base):
         Whether the guard actually ran.
     count : int
         Number of observations in this bucket.
-    probability_sum : float
+    scope_probability_sum : float
         Sum of scope probabilities (for computing a mean).
     jailbreak_probability_sum : float
         Sum of jailbreak probabilities (for computing a mean).
@@ -610,7 +610,7 @@ class GuardTelemetryDaily(Base):
     guard_blocked = Column(Boolean, nullable=False, default=False)
     guard_checked = Column(Boolean, nullable=False, default=False)
     count = Column(Integer, nullable=False, default=0)
-    probability_sum = Column(Float, nullable=False, default=0.0)
+    scope_probability_sum = Column(Float, nullable=False, default=0.0)
     jailbreak_probability_sum = Column(Float, nullable=False, default=0.0)
 
     def __repr__(self) -> str:
