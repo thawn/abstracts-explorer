@@ -863,6 +863,10 @@ def chat():
 
     enforce_client_rate_limit(_client_id())
 
+    services.init_chat_session(reset=reset)
+    if _monitoring_enabled(config) and _monitoring_consent_granted(config):
+        _current_monitoring_conversation_id()
+
     def generate():
         try:
             database = services.get_database()
