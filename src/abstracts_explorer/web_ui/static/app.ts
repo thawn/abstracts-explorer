@@ -10,7 +10,7 @@ import { configureMarkedWithKatex } from './modules/utils/markdown-utils.js';
 import { loadPriorities } from './modules/state.js';
 
 import { searchPapers, openAdvancedSearch, closeAdvancedSearch, applyAdvancedSearch } from './modules/search.js';
-import { sendChatMessage, resetChat, openPapersModal, closePapersModal, handleChatFeedback, initMcpToolsHint } from './modules/chat.js';
+import { sendChatMessage, resetChat, openPapersModal, closePapersModal, handleChatFeedback, initMcpToolsHint, initBenchmarkConsent, showBenchmarkPrivacySettings } from './modules/chat.js';
 import {
     loadInterestingPapers,
     saveInterestingPapersAsMarkdown,
@@ -178,6 +178,7 @@ function attachToWindow(): void {
     window.openPapersModal = openPapersModal;
     window.closePapersModal = closePapersModal;
     window.handleChatFeedback = handleChatFeedback;
+    window.showBenchmarkPrivacySettings = showBenchmarkPrivacySettings;
 
     window.loadInterestingPapers = loadInterestingPapers;
     window.saveInterestingPapersAsMarkdown = saveInterestingPapersAsMarkdown;
@@ -225,4 +226,5 @@ function attachToWindow(): void {
 document.addEventListener('DOMContentLoaded', function () {
     attachToWindow();
     initializeApp();
+    void initBenchmarkConsent();
 });

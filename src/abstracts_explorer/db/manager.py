@@ -2,6 +2,7 @@
 DatabaseManager facade composing the db package mixins.
 """
 
+from abstracts_explorer.db.benchmark import BenchmarkMixin
 from abstracts_explorer.db.catalog import CatalogMixin
 from abstracts_explorer.db.clustering_cache import ClusteringCacheMixin
 from abstracts_explorer.db.donations import DonationsMixin
@@ -16,6 +17,7 @@ class DatabaseManager(
     ClusteringCacheMixin,
     DonationsMixin,
     EvaluationRepoMixin,
+    BenchmarkMixin,
     TransferMixin,
 ):
     """

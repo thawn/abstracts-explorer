@@ -24,6 +24,13 @@ if TYPE_CHECKING:
         add_conference_year_args,
         setup_logging,
     )
+    from abstracts_explorer.cli.benchmark import (
+        benchmark_export_command,
+        benchmark_list_command,
+        benchmark_purge_command,
+        benchmark_review_command,
+        benchmark_stats_command,
+    )
     from abstracts_explorer.cli.clustering import (
         clear_clustering_cache_command,
         cluster_embeddings_command,
@@ -89,6 +96,11 @@ _LAZY_IMPORTS = {
     "_validate_embeddings_db": "abstracts_explorer.cli._common",
     "add_conference_year_args": "abstracts_explorer.cli._common",
     "setup_logging": "abstracts_explorer.cli._common",
+    "benchmark_export_command": "abstracts_explorer.cli.benchmark",
+    "benchmark_list_command": "abstracts_explorer.cli.benchmark",
+    "benchmark_purge_command": "abstracts_explorer.cli.benchmark",
+    "benchmark_review_command": "abstracts_explorer.cli.benchmark",
+    "benchmark_stats_command": "abstracts_explorer.cli.benchmark",
     "clear_clustering_cache_command": "abstracts_explorer.cli.clustering",
     "cluster_embeddings_command": "abstracts_explorer.cli.clustering",
     "pre_generate_clustering_command": "abstracts_explorer.cli.clustering",
@@ -172,6 +184,11 @@ __all__ = [
     "_validate_embeddings_db",
     "__version__",
     "add_conference_year_args",
+    "benchmark_export_command",
+    "benchmark_list_command",
+    "benchmark_purge_command",
+    "benchmark_review_command",
+    "benchmark_stats_command",
     "chat_command",
     "clear_clustering_cache_command",
     "cluster_embeddings_command",

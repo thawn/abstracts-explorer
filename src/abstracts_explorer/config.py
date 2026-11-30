@@ -9,6 +9,13 @@ import os
 from pathlib import Path
 from typing import Optional, Dict, Any
 
+from abstracts_explorer.benchmark.constants import (
+    DEFAULT_BENCHMARK_CONSENT_VERSION,
+    DEFAULT_BENCHMARK_RETENTION_DAYS,
+    DEFAULT_REDACTION_MODEL,
+    DEFAULT_REDACTION_STRATEGY,
+)
+
 
 def load_env_file(env_path: Optional[Path] = None) -> Dict[str, str]:
     """
@@ -406,6 +413,25 @@ class Config:
         self.guard_max_chars = max(1, self._get_env_int("GUARD_MAX_CHARS", default=1500))
         self.guard_refusal_message = self._get_env("GUARD_REFUSAL_MESSAGE", default="")
 
+        # GDPR-compliant benchmark data collection
+        self.benchmark_collection_enabled = self._get_env_bool("BENCHMARK_COLLECTION_ENABLED", default=False)
+        self.benchmark_consent_version = self._get_env(
+            "BENCHMARK_CONSENT_VERSION", default=DEFAULT_BENCHMARK_CONSENT_VERSION
+        )
+        self.benchmark_retention_days = max(
+            0, self._get_env_int("BENCHMARK_RETENTION_DAYS", default=DEFAULT_BENCHMARK_RETENTION_DAYS)
+        )
+        self.benchmark_include_unreviewed_default = self._get_env_bool(
+            "BENCHMARK_INCLUDE_UNREVIEWED_DEFAULT", default=True
+        )
+
+        # PII anonymization for stored benchmark text
+        self.pii_redaction_enabled = self._get_env_bool("PII_REDACTION_ENABLED", default=True)
+        self.pii_redaction_model = self._get_env("PII_REDACTION_MODEL", default=DEFAULT_REDACTION_MODEL)
+        self.pii_redaction_strategy = self._get_env("PII_REDACTION_STRATEGY", default=DEFAULT_REDACTION_STRATEGY)
+        self.pii_redaction_device = self._get_env("PII_REDACTION_DEVICE", default="")
+        self.guard_telemetry_enabled = self._get_env_bool("GUARD_TELEMETRY_ENABLED", default=False)
+
         # Web UI Default Filters
         self.default_conference = self._get_env("DEFAULT_CONFERENCE", default="ML4PS")
         self.default_year = self._get_env_int("DEFAULT_YEAR", default=0)
@@ -620,6 +646,15 @@ class Config:
             "guard_jailbreak_threshold": self.guard_jailbreak_threshold,
             "guard_max_chars": self.guard_max_chars,
             "guard_refusal_message": self.guard_refusal_message,
+            "benchmark_collection_enabled": self.benchmark_collection_enabled,
+            "benchmark_consent_version": self.benchmark_consent_version,
+            "benchmark_retention_days": self.benchmark_retention_days,
+            "benchmark_include_unreviewed_default": self.benchmark_include_unreviewed_default,
+            "pii_redaction_enabled": self.pii_redaction_enabled,
+            "pii_redaction_model": self.pii_redaction_model,
+            "pii_redaction_strategy": self.pii_redaction_strategy,
+            "pii_redaction_device": self.pii_redaction_device,
+            "guard_telemetry_enabled": self.guard_telemetry_enabled,
             "openreview_email": self.openreview_email,
             "openreview_password": "***" if self.openreview_password else "",
             "openreview_token": "***" if self.openreview_token else "",

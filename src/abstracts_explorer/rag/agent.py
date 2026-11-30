@@ -499,16 +499,17 @@ class AgentMixin:
         options: RAGQueryOptions,
     ) -> Tuple[GuardDecision, Optional[RAGToolContext], Dict[str, Any], Optional[Dict[str, Any]]]:
         guard_decision = self._safe_guard_check(question)
+        self._record_guard_telemetry(guard_decision)
         if guard_decision.blocked:
             logger.info(
                 "Chat input blocked by guard: label=%s topic_probability=%s "
-                "jailbreak_probability=%s model=%s reason=%s message=%r",
+                "jailbreak_probability=%s model=%s reason=%s message_chars=%d",
                 guard_decision.label,
                 guard_decision.probability,
                 guard_decision.jailbreak_probability,
                 self.model,
                 guard_decision.reason,
-                question,
+                len(question),
             )
             return guard_decision, None, {}, self._blocked_query_result(guard_decision)
 
@@ -676,11 +677,26 @@ class AgentMixin:
             logger.warning("Chat input guard crashed; continuing without guard (fail-open): %s", exc)
             return GuardDecision(blocked=False, checked=False, reason="guard_unavailable")
 
+    def _record_guard_telemetry(self, decision: GuardDecision) -> None:
+        """Record a text-free aggregate guard observation when enabled."""
+        try:
+            from abstracts_explorer.benchmark.service import record_guard_telemetry
+
+            record_guard_telemetry(
+                self.database,
+                guard=self._guard_metadata(decision),
+                guard_model=get_config().guard_model,
+                source="web",
+            )
+        except Exception as exc:  # pragma: no cover - telemetry must never break chat
+            logger.debug("Failed to record guard telemetry: %s", exc)
+
     @staticmethod
     def _guard_metadata(decision: GuardDecision) -> Dict[str, Any]:
         """Serialize a guard decision for the response metadata."""
         return {
             "blocked": decision.blocked,
+            "checked": decision.checked,
             "label": decision.label,
             "probability": decision.probability,
             "jailbreak_probability": decision.jailbreak_probability,

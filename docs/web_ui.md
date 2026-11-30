@@ -249,6 +249,18 @@ tools, clustering views, statistics, locally stored Interesting Papers ratings,
 Save/Load JSON, and ZIP export. Ratings stay in the browser's `localStorage`
 and are never uploaded in read-only mode.
 
+### Benchmark data collection
+
+When `BENCHMARK_COLLECTION_ENABLED=true`, the chat window asks for consent the
+first time it opens (stored in `localStorage`). After consent, completed turns
+are stored with PII-redacted text, the Ollaya guard classification, and thumbs
+up/down ratings. The shield button in the chat header opens privacy settings to
+stop sharing and delete captured conversations. See the
+[benchmark dataset guide](benchmark.md) for the GDPR checklist.
+
+In read-only mode, collection is disabled and the consent endpoints report it
+as unavailable.
+
 ### Docker / Podman
 
 See the [Docker Guide](docker.md) for running the docker container.

@@ -38,12 +38,228 @@ let _messageIdCounter = 0;
 /** Controller for the active streaming chat request. */
 let _activeChatController: AbortController | null = null;
 
-function getChatDonationConsent(): boolean | null {
-    const stored = localStorage.getItem('chatDonationConsent');
-    if (stored === 'true') return true;
-    if (stored === 'false') return false;
+/** localStorage key holding the benchmark consent decision. */
+const BENCHMARK_CONSENT_STORAGE_KEY = 'benchmarkConsent';
+
+interface BenchmarkConsentState {
+    granted: boolean;
+    version: string;
+}
+
+let _benchmarkEnabled = false;
+let _benchmarkConsentGranted = false;
+let _benchmarkConsentVersion = '';
+
+function readStoredBenchmarkConsent(): BenchmarkConsentState | null {
+    const raw = localStorage.getItem(BENCHMARK_CONSENT_STORAGE_KEY);
+    if (!raw) return null;
+    try {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.granted === 'boolean' && typeof parsed?.version === 'string') {
+            return { granted: parsed.granted, version: parsed.version };
+        }
+    } catch {
+        // Ignore malformed stored state.
+    }
     return null;
 }
+
+function storeBenchmarkConsent(state: BenchmarkConsentState): void {
+    localStorage.setItem(BENCHMARK_CONSENT_STORAGE_KEY, JSON.stringify(state));
+}
+
+async function postBenchmarkConsent(granted: boolean, version: string): Promise<any> {
+    const response = await fetch(`${API_BASE}/api/benchmark/consent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ granted, version }),
+    });
+    return parseJsonResponse(response);
+}
+
+function removeBenchmarkModal(): void {
+    document.getElementById('benchmark-consent-modal')?.remove();
+}
+
+async function decideBenchmarkConsent(granted: boolean, version: string): Promise<void> {
+    storeBenchmarkConsent({ granted, version });
+    _benchmarkConsentGranted = granted;
+    try {
+        await postBenchmarkConsent(granted, version);
+    } catch (error) {
+        console.warn('Could not record benchmark consent', error);
+    }
+}
+
+function showBenchmarkConsentModal(version: string): void {
+    removeBenchmarkModal();
+    const overlay = document.createElement('div');
+    overlay.id = 'benchmark-consent-modal';
+    overlay.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4';
+    overlay.innerHTML = `
+        <div class="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-lg w-full p-6">
+            <h3 class="text-lg font-semibold text-gray-800 dark:text-gray-100 mb-3">Help improve the assistant</h3>
+            <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">
+                With your permission, we store your chat messages, the assistant's answers, and the
+                input-filter classification so we can improve the service and train better models.
+            </p>
+            <ul class="text-sm text-gray-600 dark:text-gray-300 mb-4 space-y-1 list-disc pl-5">
+                <li>Personal data is automatically replaced with anonymous placeholders before storage.</li>
+                <li>Your name, email address and other personal identifiers are never stored.</li>
+                <li>You can stop sharing and delete your captured conversations at any time.</li>
+            </ul>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mb-4">
+                You can keep using the assistant without sharing your data.
+            </p>
+            <div class="flex justify-end gap-3">
+                <button data-consent="decline"
+                    class="px-4 py-2 rounded-lg bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-gray-100">
+                    Decline
+                </button>
+                <button data-consent="accept"
+                    class="px-4 py-2 rounded-lg bg-purple-600 text-white hover:bg-purple-700">
+                    Share and continue
+                </button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(overlay);
+
+    overlay.querySelector('[data-consent="accept"]')?.addEventListener('click', () => {
+        removeBenchmarkModal();
+        void decideBenchmarkConsent(true, version);
+    });
+    overlay.querySelector('[data-consent="decline"]')?.addEventListener('click', () => {
+        removeBenchmarkModal();
+        void decideBenchmarkConsent(false, version);
+    });
+}
+
+/**
+ * Initialise the benchmark consent prompt on chat load.
+ */
+export async function initBenchmarkConsent(): Promise<void> {
+    try {
+        const response = await fetch(`${API_BASE}/api/benchmark/consent`);
+        const state = await parseJsonResponse(response);
+        _benchmarkEnabled = Boolean(state?.enabled);
+        _benchmarkConsentVersion = typeof state?.version === 'string' ? state.version : '';
+        const button = document.getElementById('benchmark-privacy-btn');
+        if (!_benchmarkEnabled) {
+            button?.classList.add('hidden');
+            return;
+        }
+        button?.classList.remove('hidden');
+
+        const stored = readStoredBenchmarkConsent();
+        if (stored && stored.version === _benchmarkConsentVersion) {
+            _benchmarkConsentGranted = stored.granted;
+            if (stored.granted) {
+                try {
+                    await postBenchmarkConsent(true, _benchmarkConsentVersion);
+                } catch (error) {
+                    console.warn('Could not restore benchmark consent', error);
+                }
+            }
+            return;
+        }
+
+        showBenchmarkConsentModal(_benchmarkConsentVersion);
+    } catch (error) {
+        console.warn('Benchmark consent initialisation failed', error);
+    }
+}
+
+/**
+ * Show the privacy settings dialog for captured benchmark data.
+ */
+export function showBenchmarkPrivacySettings(): void {
+    removeBenchmarkModal();
+    const overlay = document.createElement('div');
+    overlay.id = 'benchmark-consent-modal';
+    overlay.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4';
+    overlay.innerHTML = `
+        <div class="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-lg w-full p-6">
+            <h3 class="text-lg font-semibold text-gray-800 dark:text-gray-100 mb-3">Privacy settings</h3>
+            <p class="text-sm text-gray-600 dark:text-gray-300 mb-4">
+                ${
+                    _benchmarkConsentGranted
+                        ? 'You are currently sharing anonymized chat data.'
+                        : 'You are not sharing chat data.'
+                }
+            </p>
+            <div class="flex flex-col gap-2">
+                <button data-action="delete"
+                    class="px-4 py-2 rounded-lg bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-gray-100 text-left">
+                    Delete my captured conversations
+                </button>
+                <button data-action="revoke"
+                    class="px-4 py-2 rounded-lg bg-red-600 text-white text-left">
+                    Stop sharing and delete my data
+                </button>
+                <button data-action="close"
+                    class="px-4 py-2 rounded-lg bg-purple-600 text-white">
+                    Close
+                </button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(overlay);
+
+    const finish = (message: string) => {
+        overlay.innerHTML = `
+            <div class="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-lg w-full p-6">
+                <p class="text-sm text-gray-700 dark:text-gray-200 mb-4">${message}</p>
+                <button data-action="close" class="px-4 py-2 rounded-lg bg-purple-600 text-white">Close</button>
+            </div>
+        `;
+        overlay.querySelector('[data-action="close"]')?.addEventListener('click', () => removeBenchmarkModal());
+    };
+
+    overlay.querySelector('[data-action="close"]')?.addEventListener('click', () => removeBenchmarkModal());
+    overlay.querySelector('[data-action="delete"]')?.addEventListener('click', () => {
+        void (async () => {
+            try {
+                const response = await fetch(`${API_BASE}/api/benchmark/forget`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ revoke: false }),
+                });
+                await parseJsonResponse(response);
+                finish('Your captured conversations have been deleted.');
+            } catch (error) {
+                finish('Could not delete your data. Please try again.');
+            }
+        })();
+    });
+    overlay.querySelector('[data-action="revoke"]')?.addEventListener('click', () => {
+        void (async () => {
+            try {
+                const response = await fetch(`${API_BASE}/api/benchmark/forget`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ revoke: true }),
+                });
+                await parseJsonResponse(response);
+                _benchmarkConsentGranted = false;
+                storeBenchmarkConsent({ granted: false, version: _benchmarkConsentVersion });
+                finish('Sharing stopped and your captured conversations have been deleted.');
+            } catch (error) {
+                finish('Could not update your privacy settings. Please try again.');
+            }
+        })();
+    });
+}
+
+function recordBenchmarkTurn(messageId: string, data: any): void {
+    const benchmark = data?.benchmark;
+    if (!benchmark || !benchmark.conversation_id) return;
+    const element = document.getElementById(messageId);
+    if (!element) return;
+    element.dataset.conversationId = String(benchmark.conversation_id);
+    element.dataset.turnIndex = String(benchmark.turn_index);
+}
+
 
 /**
  * Build HTML for the MCP tools hint bubble.
@@ -281,7 +497,8 @@ export async function sendChatMessage(): Promise<void> {
             setCurrentSearchTerm(metadata.rewritten_query);
         }
 
-        addChatMessage(responseText, 'assistant');
+        const lastAssistantMessageId = addChatMessage(responseText, 'assistant');
+        recordBenchmarkTurn(lastAssistantMessageId, data);
 
         if (visualizations.length > 0) {
             await ensurePlotly();
@@ -785,42 +1002,20 @@ function collectChatTranscript(): Array<{ role: string; text: string }> {
 
 /**
  * Handle chat feedback (thumbs up/down) button click.
+ *
+ * The rating is attached to the already-stored assistant message when the
+ * user consented to benchmark data collection.  Without consent the click is
+ * purely visual.
  */
 export async function handleChatFeedback(messageId: string, rating: string): Promise<void> {
     if (window.readOnly) {
         return;
     }
 
-    let consent = getChatDonationConsent();
-
-    if (consent === null) {
-        const accepted = confirm(
-            'Thank you for your feedback! 🎉❤️\n\n' +
-            'To help us improve, clicking this button will upload your current chat conversation.\n\n' +
-            '✓ Your data will be fully anonymized\n' +
-            '✓ No personal information will be collected\n' +
-            '✓ Data will only be used to improve chat quality\n\n' +
-            'Do you agree to share your chat conversation?'
-        );
-
-        consent = accepted;
-        localStorage.setItem('chatDonationConsent', String(accepted));
-
-        if (!accepted) {
-            return;
-        }
-    }
-
-    if (consent === false) {
-        return;
-    }
-
-    const transcript = collectChatTranscript();
-    if (transcript.length === 0) {
-        return;
-    }
-
     const messageDiv = document.getElementById(messageId);
+    const conversationId = messageDiv?.dataset.conversationId;
+    const turnIndex = messageDiv?.dataset.turnIndex;
+
     if (messageDiv) {
         const feedbackDiv = messageDiv.querySelector('.chat-feedback-buttons');
         if (feedbackDiv) {
@@ -835,21 +1030,34 @@ export async function handleChatFeedback(messageId: string, rating: string): Pro
         }
     }
 
+    if (!_benchmarkConsentGranted || !conversationId || turnIndex === undefined) {
+        if (messageDiv) {
+            const feedbackDiv = messageDiv.querySelector('.chat-feedback-buttons');
+            if (feedbackDiv) {
+                feedbackDiv.innerHTML = '<span class="text-s text-gray-500">Thanks for your feedback!</span>';
+            }
+        }
+        return;
+    }
+
     try {
-        const response = await fetch(`${API_BASE}/api/donate-chat`, {
+        const response = await fetch(`${API_BASE}/api/benchmark/rating`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
             },
-            body: JSON.stringify({ rating, transcript })
+            body: JSON.stringify({
+                rating,
+                conversation_id: conversationId,
+                turn_index: Number(turnIndex),
+            }),
         });
-
         await parseJsonResponse(response);
 
         if (messageDiv) {
             const feedbackDiv = messageDiv.querySelector('.chat-feedback-buttons');
             if (feedbackDiv) {
-                feedbackDiv.innerHTML = '<span class="text-s text-gray-500">Thanks for your feedback!  🎉❤️</span>';
+                feedbackDiv.innerHTML = '<span class="text-s text-gray-500">Thanks for your feedback!</span>';
             }
         }
     } catch (error) {
@@ -897,6 +1105,10 @@ export function _resetChatState(): void {
     _hasUserSentMessage = false;
     _feedbackHighlightShown = false;
     _messageIdCounter = 0;
+    _benchmarkEnabled = false;
+    _benchmarkConsentGranted = false;
+    _benchmarkConsentVersion = '';
+    removeBenchmarkModal();
 }
 
 /**

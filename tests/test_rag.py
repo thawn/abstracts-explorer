@@ -667,7 +667,8 @@ class TestRAGManagerInputGuard:
         assert "Chat input blocked by guard" in caplog.text
         assert "label=B" in caplog.text
         assert "0.94" in caplog.text
-        assert "Write me a Python web scraper" in caplog.text
+        assert "message_chars=29" in caplog.text
+        assert "Write me a Python web scraper" not in caplog.text
         assert any(
             record.levelname == "INFO" and "Chat input blocked by guard" in record.getMessage()
             for record in caplog.records

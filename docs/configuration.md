@@ -494,3 +494,28 @@ abstracts-explorer papers chat
 - Use `.env.example` as a template without sensitive data
 - Keep authentication tokens secure
 - Use environment variables in production environments
+
+### Benchmark Data Collection (GDPR)
+
+The web UI can capture chat conversations together with the Ollaya guard
+classification and thumbs up/down answer ratings for benchmarking. Collection is
+**opt-in**: the chat window asks for consent the first time it opens, stores the
+decision in `localStorage`, and only persists data after the user accepts. All
+stored text is PII-redacted first. See [Benchmark dataset](benchmark.md) for the
+GDPR/DPIA checklist, erasure flow, and review workflow.
+
+- **BENCHMARK_COLLECTION_ENABLED**: Enable consent-gated capture (default: `false`). Set `true` to turn the feature on.
+- **BENCHMARK_CONSENT_VERSION**: Consent text version. Bump it to re-prompt all users (default: `1`).
+- **BENCHMARK_RETENTION_DAYS**: Retention window used by `benchmark purge` (default: `730`).
+- **BENCHMARK_INCLUDE_UNREVIEWED_DEFAULT**: Default for exports/reviews when no explicit flag is given (default: `true`).
+- **PII_REDACTION_ENABLED**: Redact personal data before storage (default: `true`). Disabling it is not recommended.
+- **PII_REDACTION_MODEL**: Hugging Face token-classification model used for detection (default: `bardsai/eu-pii-anonimization-multilang-v3`). Set empty to use the built-in regex detector only.
+- **PII_REDACTION_STRATEGY**: `surrogate` replaces spans with type-consistent fake values; `tag` replaces them with `[LABEL]` (default: `surrogate`).
+- **PII_REDACTION_DEVICE**: Optional inference device passed to `transformers.pipeline` (default: empty).
+- **GUARD_TELEMETRY_ENABLED**: Store text-free daily guard counters for coverage statistics (default: `false`).
+
+The PII transformer needs the optional `privacy` dependencies
+(`uv sync --extra privacy`, or `uv add "transformers>=4.40" "torch>=2.0"`).
+Without them, the service falls back to regex-only redaction and logs a warning.
+Detection is a safeguard, not a compliance guarantee; keep human review for
+high-sensitivity data.

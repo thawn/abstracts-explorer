@@ -32,6 +32,7 @@ interface Window {
     openPapersModal?: (...args: any[]) => any;
     closePapersModal?: (...args: any[]) => any;
     handleChatFeedback?: (...args: any[]) => any;
+    showBenchmarkPrivacySettings?: (...args: any[]) => any;
 
     loadInterestingPapers?: (...args: any[]) => any;
     saveInterestingPapersAsMarkdown?: (...args: any[]) => any;

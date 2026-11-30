@@ -13,13 +13,26 @@ import sys
 import gzip
 import logging
 import json
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, cast
-from flask import Flask, Response, render_template, request, jsonify, send_file, abort, stream_with_context
+from flask import (
+    Flask,
+    Response,
+    render_template,
+    request,
+    jsonify,
+    send_file,
+    abort,
+    session,
+    stream_with_context,
+)
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from abstracts_explorer.db import normalize_model_name
 from abstracts_explorer.db.errors import DatabaseError
+from abstracts_explorer.benchmark.service import persist_chat_turn
 from abstracts_explorer.clustering import (
     DEFAULT_CLUSTERING_METHOD,
     DEFAULT_CLUSTERING_PARAMS,
@@ -734,6 +747,80 @@ def get_papers_batch():
     return jsonify({"papers": papers})
 
 
+_BENCHMARK_CONSENT_KEY = "benchmark_consent"
+_BENCHMARK_CONVERSATION_KEY = "benchmark_conversation_id"
+_BENCHMARK_CONVERSATIONS_KEY = "benchmark_conversation_ids"
+_MAX_TRACKED_CONVERSATIONS = 50
+
+
+def _benchmark_enabled(config) -> bool:
+    """Return whether benchmark capture can run (enabled and writable)."""
+    return bool(getattr(config, "benchmark_collection_enabled", False)) and not bool(
+        getattr(config, "read_only", False)
+    )
+
+
+def _benchmark_consent_granted(config) -> bool:
+    """Return ``True`` when this session has valid benchmark consent."""
+    consent = session.get(_BENCHMARK_CONSENT_KEY)
+    if not isinstance(consent, dict):
+        return False
+    return bool(consent.get("granted")) and consent.get("version") == config.benchmark_consent_version
+
+
+def _current_benchmark_conversation_id() -> str:
+    """Return (and create) the current benchmark conversation UUID."""
+    conversation_id = session.get(_BENCHMARK_CONVERSATION_KEY)
+    if not isinstance(conversation_id, str) or not conversation_id:
+        conversation_id = str(uuid.uuid4())
+        session[_BENCHMARK_CONVERSATION_KEY] = conversation_id
+        _track_benchmark_conversation(conversation_id)
+    return conversation_id
+
+
+def _track_benchmark_conversation(conversation_id: str) -> None:
+    """Remember a conversation UUID so the user can request erasure later."""
+    tracked = session.get(_BENCHMARK_CONVERSATIONS_KEY)
+    if not isinstance(tracked, list):
+        tracked = []
+    if conversation_id not in tracked:
+        tracked.append(conversation_id)
+        session[_BENCHMARK_CONVERSATIONS_KEY] = tracked[-_MAX_TRACKED_CONVERSATIONS:]
+
+
+def _rotate_benchmark_conversation() -> None:
+    """Start a fresh conversation on chat reset."""
+    session.pop(_BENCHMARK_CONVERSATION_KEY, None)
+
+
+def _persist_benchmark_turn(config, database, message: str, event: dict) -> None:
+    """Persist a completed turn when consent is granted; annotate the event."""
+    if not _benchmark_enabled(config) or not _benchmark_consent_granted(config):
+        return
+    conversation_id = _current_benchmark_conversation_id()
+    _track_benchmark_conversation(conversation_id)
+    guard = (event.get("metadata") or {}).get("guard")
+    try:
+        turn_index = persist_chat_turn(
+            database,
+            conversation_id=conversation_id,
+            user_message=message,
+            assistant_message=str(event.get("response", "")),
+            guard=guard,
+            guard_model=config.guard_model,
+            consent_version=config.benchmark_consent_version,
+            source="web",
+            chat_model=config.chat_model,
+            config=config,
+        )
+    except Exception:
+        logger.exception("Failed to persist benchmark chat turn")
+        return
+    event["conversation_id"] = conversation_id
+    event["turn_index"] = turn_index
+    event["benchmark"] = {"conversation_id": conversation_id, "turn_index": turn_index}
+
+
 @app.route("/api/chat", methods=["POST"])
 @api_error_handler
 def chat():
@@ -794,6 +881,7 @@ def chat():
                     event_name = event.pop("event", "message")
                     if event_name == "final":
                         event.setdefault("message", message)
+                        _persist_benchmark_turn(config, database, message, event)
                     elif event_name == "error":
                         event["message"] = "The chat request could not be completed. Please try again."
                     yield _sse_event(event_name, event)
@@ -823,6 +911,7 @@ def reset_chat():
         Success message
     """
     services.reset_chat_history()
+    _rotate_benchmark_conversation()
     return jsonify({"success": True, "message": "Conversation reset"})
 
 
@@ -1302,6 +1391,150 @@ def donate_chat():
             "id": donation_id,
         }
     )
+
+
+@app.route("/api/benchmark/consent", methods=["GET"])
+@api_error_handler
+def get_benchmark_consent():
+    """
+    Return the benchmark collection consent state for this session.
+
+    Returns
+    -------
+    dict
+        Whether collection is enabled, the active consent version, whether
+        consent was granted, and the current conversation UUID when granted.
+    """
+    config = services.get_config()
+    consent = session.get(_BENCHMARK_CONSENT_KEY)
+    granted = _benchmark_consent_granted(config)
+    return jsonify(
+        {
+            "enabled": _benchmark_enabled(config),
+            "version": config.benchmark_consent_version,
+            "granted": granted,
+            "stored_version": consent.get("version") if isinstance(consent, dict) else None,
+            "conversation_id": _current_benchmark_conversation_id() if granted else None,
+        }
+    )
+
+
+@app.route("/api/benchmark/consent", methods=["POST"])
+@api_error_handler
+def set_benchmark_consent():
+    """
+    Record or revoke benchmark data collection consent.
+
+    Expected JSON body:
+    - granted: bool - Whether the user consents.
+    - version: str (optional) - Consent text version shown to the user.
+
+    Returns
+    -------
+    dict
+        Updated consent state.
+    """
+    config = services.get_config()
+    data = get_json_object()
+    granted = coerce_bool(data.get("granted"), "granted")
+    version = data.get("version") or config.benchmark_consent_version
+
+    if not granted:
+        session.pop(_BENCHMARK_CONSENT_KEY, None)
+        return jsonify({"success": True, "granted": False})
+
+    if not _benchmark_enabled(config):
+        raise ApiError("Benchmark data collection is disabled", 403)
+    if version != config.benchmark_consent_version:
+        raise ApiError("Consent version mismatch; reload the page and try again", 400)
+
+    session[_BENCHMARK_CONSENT_KEY] = {
+        "granted": True,
+        "version": version,
+        "granted_at": datetime.now(timezone.utc).isoformat(),
+    }
+    conversation_id = _current_benchmark_conversation_id()
+    return jsonify({"success": True, "granted": True, "conversation_id": conversation_id})
+
+
+@app.route("/api/benchmark/rating", methods=["POST"])
+@api_error_handler
+def set_benchmark_rating():
+    """
+    Attach a thumbs up/down rating to a stored assistant answer.
+
+    Expected JSON body:
+    - rating: str - ``"up"`` or ``"down"``.
+    - conversation_id: str (optional) - Defaults to the current conversation.
+    - turn_index: int - Zero-based turn being rated.
+
+    Returns
+    -------
+    dict
+        Whether the rating was stored.
+    """
+    config = services.get_config()
+    if not _benchmark_enabled(config) or not _benchmark_consent_granted(config):
+        return jsonify({"success": False, "stored": False})
+
+    data = get_json_object()
+    rating = coerce_rating(data.get("rating"))
+    conversation_id = data.get("conversation_id") or _current_benchmark_conversation_id()
+    raw_turn = data.get("turn_index")
+    if raw_turn is None:
+        raise ApiError("turn_index is required", 400)
+    try:
+        turn_index = int(raw_turn)
+    except (TypeError, ValueError) as exc:
+        raise ApiError("turn_index must be an integer", 400) from exc
+    if turn_index < 0:
+        raise ApiError("turn_index must be non-negative", 400)
+
+    tracked = session.get(_BENCHMARK_CONVERSATIONS_KEY)
+    allowed = isinstance(tracked, list) and conversation_id in tracked
+    if conversation_id != session.get(_BENCHMARK_CONVERSATION_KEY) and not allowed:
+        raise ApiError("Unknown conversation", 404)
+
+    database = services.get_database()
+    stored = database.update_benchmark_rating(conversation_id, turn_index, rating)
+    return jsonify({"success": True, "stored": stored})
+
+
+@app.route("/api/benchmark/forget", methods=["POST"])
+@api_error_handler
+def forget_benchmark_data():
+    """
+    Delete all benchmark conversations captured in this session.
+
+    Expected JSON body (optional):
+    - revoke: bool - Also revoke consent for future collection.
+
+    Returns
+    -------
+    dict
+        Number of deleted conversations.
+    """
+    data = get_json_object()
+    revoke = coerce_bool(data.get("revoke"), "revoke")
+    config = services.get_config()
+
+    tracked = session.get(_BENCHMARK_CONVERSATIONS_KEY)
+    conversation_ids = list(tracked) if isinstance(tracked, list) else []
+    current = session.get(_BENCHMARK_CONVERSATION_KEY)
+    if isinstance(current, str) and current and current not in conversation_ids:
+        conversation_ids.append(current)
+
+    deleted = 0
+    if _benchmark_enabled(config):
+        database = services.get_database()
+        for conversation_id in conversation_ids:
+            deleted += database.delete_benchmark_conversation(conversation_id)
+
+    session.pop(_BENCHMARK_CONVERSATION_KEY, None)
+    session.pop(_BENCHMARK_CONVERSATIONS_KEY, None)
+    if revoke:
+        session.pop(_BENCHMARK_CONSENT_KEY, None)
+    return jsonify({"success": True, "deleted": deleted, "revoked": revoke})
 
 
 def _html_error_response(message: str, status_code: int) -> Response:

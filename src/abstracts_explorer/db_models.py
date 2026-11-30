@@ -7,14 +7,18 @@ These models support both SQLite and PostgreSQL backends.
 """
 
 from sqlalchemy import (
+    Boolean,
     Column,
+    Date,
+    DateTime,
     Float,
+    ForeignKey,
     Index,
     Integer,
     MetaData,
     String,
     Text,
-    DateTime,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase
@@ -419,6 +423,204 @@ class EvalResult(Base):
         )
 
 
+class ChatBenchmarkConversation(Base):
+    """
+    Consent-gated benchmark conversation.
+
+    One row groups all turns of a chat conversation captured after the user
+    consented to benchmark data collection.  The ``id`` is a random UUID that
+    is also held by the client so the user can delete their data.
+
+    Attributes
+    ----------
+    id : str
+        Random UUID primary key (also used for erasure).
+    source : str
+        Origin of the conversation (``"web"`` or ``"cli"``).
+    chat_model : str, optional
+        Chat model that produced the assistant answers.
+    consent_version : str
+        Version of the consent text the user accepted.
+    consented_at : datetime
+        Server-side timestamp when consent was recorded.
+    started_at : datetime
+        First turn timestamp.
+    ended_at : datetime, optional
+        Last turn timestamp.
+    review_status : str
+        Curation state: ``"pending"``, ``"approved"`` or ``"rejected"``.
+    donated_at : datetime
+        Row creation timestamp.
+    """
+
+    __tablename__ = "chat_benchmark_conversations"
+
+    id = Column(String(36), primary_key=True)
+    source = Column(String(32), nullable=False, default="web")
+    chat_model = Column(String(255), nullable=True)
+    consent_version = Column(String(32), nullable=False)
+    consented_at = timestamp_column()
+    started_at = timestamp_column()
+    ended_at = Column(DateTime(timezone=True), nullable=True)
+    review_status = Column(String(16), nullable=False, default="pending")
+    donated_at = timestamp_column()
+
+    def __repr__(self) -> str:
+        """String representation of ChatBenchmarkConversation."""
+        return (
+            f"<ChatBenchmarkConversation(id='{self.id}', source='{self.source}', "
+            f"review_status='{self.review_status}')>"
+        )
+
+
+class ChatBenchmarkMessage(Base):
+    """
+    One redacted message of a benchmark conversation.
+
+    User turns carry the Ollaya guard classification; assistant turns carry an
+    optional thumbs up/down rating.  Text is always the anonymized version.
+
+    Attributes
+    ----------
+    id : int
+        Auto-incrementing primary key.
+    conversation_id : str
+        Foreign key to :class:`ChatBenchmarkConversation`.
+    turn_index : int
+        Zero-based conversation turn (shared by the user and assistant rows).
+    role : str
+        ``"user"`` or ``"assistant"``.
+    text : str
+        Anonymized message text.
+    redaction_applied : bool
+        Whether at least one PII span was replaced.
+    redaction_model : str, optional
+        Detector model used (``None`` when regex-only).
+    redaction_strategy : str, optional
+        ``"surrogate"`` or ``"tag"``.
+    guard_model : str, optional
+        Guard model name (user turns only).
+    guard_label : str, optional
+        Guard scope label (``"A"``, ``"B"`` or ``"C"``).
+    guard_probability : float, optional
+        Guard scope probability.
+    guard_jailbreak_probability : float, optional
+        Guard jailbreak probability.
+    guard_blocked : bool, optional
+        Whether the guard blocked the message.
+    guard_checked : bool, optional
+        Whether the guard actually ran.
+    guard_reason : str, optional
+        Machine-readable guard reason.
+    rating : str, optional
+        Thumbs rating (``"up"``/``"down"``) for assistant turns.
+    created_at : datetime
+        Row creation timestamp.
+    """
+
+    __tablename__ = "chat_benchmark_messages"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "turn_index", "role", name="uq_chat_benchmark_message_turn"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    conversation_id = Column(
+        String(36),
+        ForeignKey("chat_benchmark_conversations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    turn_index = Column(Integer, nullable=False)
+    role = Column(String(16), nullable=False)
+    text = Column(Text, nullable=False)
+    redaction_applied = Column(Boolean, nullable=False, default=False)
+    redaction_model = Column(String(255), nullable=True)
+    redaction_strategy = Column(String(32), nullable=True)
+    guard_model = Column(String(255), nullable=True)
+    guard_label = Column(String(8), nullable=True)
+    guard_probability = Column(Float, nullable=True)
+    guard_jailbreak_probability = Column(Float, nullable=True)
+    guard_blocked = Column(Boolean, nullable=True)
+    guard_checked = Column(Boolean, nullable=True)
+    guard_reason = Column(String(32), nullable=True)
+    rating = Column(String(8), nullable=True)
+    created_at = timestamp_column()
+
+    def __repr__(self) -> str:
+        """String representation of ChatBenchmarkMessage."""
+        return (
+            f"<ChatBenchmarkMessage(id={self.id}, conv='{self.conversation_id}', "
+            f"turn={self.turn_index}, role='{self.role}')>"
+        )
+
+
+class GuardTelemetryDaily(Base):
+    """
+    Text-free daily guard classification counters.
+
+    Stores aggregated counts and probability sums so coverage can be tracked
+    without retaining any personal data.
+
+    Attributes
+    ----------
+    id : int
+        Auto-incrementing primary key.
+    day : datetime.date
+        UTC day bucket.
+    source : str
+        Origin (``"web"``, ``"cli"`` or ``"eval"``).
+    guard_model : str
+        Guard model name (empty string when unavailable).
+    guard_label : str
+        Winning scope label (empty string when unavailable).
+    guard_reason : str
+        Machine-readable guard reason.
+    guard_blocked : bool
+        Whether the message was blocked.
+    guard_checked : bool
+        Whether the guard actually ran.
+    count : int
+        Number of observations in this bucket.
+    probability_sum : float
+        Sum of scope probabilities (for computing a mean).
+    jailbreak_probability_sum : float
+        Sum of jailbreak probabilities (for computing a mean).
+    """
+
+    __tablename__ = "guard_telemetry_daily"
+    __table_args__ = (
+        UniqueConstraint(
+            "day",
+            "source",
+            "guard_model",
+            "guard_label",
+            "guard_reason",
+            "guard_blocked",
+            "guard_checked",
+            name="uq_guard_telemetry_daily_dimensions",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    day = Column(Date, nullable=False, index=True)
+    source = Column(String(32), nullable=False, default="")
+    guard_model = Column(String(255), nullable=False, default="")
+    guard_label = Column(String(8), nullable=False, default="")
+    guard_reason = Column(String(32), nullable=False, default="")
+    guard_blocked = Column(Boolean, nullable=False, default=False)
+    guard_checked = Column(Boolean, nullable=False, default=False)
+    count = Column(Integer, nullable=False, default=0)
+    probability_sum = Column(Float, nullable=False, default=0.0)
+    jailbreak_probability_sum = Column(Float, nullable=False, default=0.0)
+
+    def __repr__(self) -> str:
+        """String representation of GuardTelemetryDaily."""
+        return (
+            f"<GuardTelemetryDaily(day={self.day}, source='{self.source}', "
+            f"label='{self.guard_label}', count={self.count})>"
+        )
+
+
 __all__ = [
     "Base",
     "timestamp_column",
@@ -429,4 +631,7 @@ __all__ = [
     "ChatDonation",
     "EvalQAPair",
     "EvalResult",
+    "ChatBenchmarkConversation",
+    "ChatBenchmarkMessage",
+    "GuardTelemetryDaily",
 ]

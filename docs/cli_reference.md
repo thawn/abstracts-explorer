@@ -26,6 +26,7 @@ resource. Every top-level command is a noun group; subcommands are verbs.
 | `registry push/pull/list/update-conference-image/delete` | Push/pull data to/from OCI-compatible container registries |
 | `eval generate/verify/run/list/clear-pairs/clear-results` | Automatic evaluation of the RAG system |
 | `feedback stats/list/browse/clear` | Explore user feedback |
+| `benchmark stats/list/review/export/purge` | Manage the consent-gated benchmark dataset |
 
 ## Global options
 
@@ -876,6 +877,57 @@ usage: abstracts-explorer feedback clear [-h] [--type {chat,data,all}] [--yes]
 ```bash
 abstracts-explorer feedback clear
 abstracts-explorer feedback clear --type chat --yes
+```
+
+## benchmark
+
+Manage the consent-gated benchmark dataset (chat conversations, Ollaya guard
+classifications, and thumbs ratings). All stored text is PII-redacted.
+
+```text
+usage: abstracts-explorer benchmark [-h] {stats,list,review,export,purge} ...
+```
+
+### benchmark stats
+
+```bash
+abstracts-explorer benchmark stats
+```
+
+### benchmark list
+
+```bash
+abstracts-explorer benchmark list
+abstracts-explorer benchmark list --status pending --limit 20
+```
+
+### benchmark review
+
+Interactively approve or reject conversations.
+
+```bash
+abstracts-explorer benchmark review
+abstracts-explorer benchmark review --status pending
+```
+
+### benchmark export
+
+```text
+usage: abstracts-explorer benchmark export [-h] [--output OUTPUT] [--only-approved]
+                                           [--include-unreviewed] [--limit LIMIT]
+```
+
+```bash
+abstracts-explorer benchmark export --only-approved -o approved.jsonl
+abstracts-explorer benchmark export --include-unreviewed -o all.jsonl
+```
+
+### benchmark purge
+
+Delete conversations older than the retention window.
+
+```bash
+abstracts-explorer benchmark purge --older-than 730 --yes
 ```
 
 ## Environment variables
