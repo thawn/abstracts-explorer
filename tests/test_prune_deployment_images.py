@@ -257,6 +257,26 @@ class TestFindBrokenTags:
         assert broken[0]["missing_children"] == ["sha256:missing"]
 
 
+class TestScanProgress:
+    def test_updates_every_100_manifests_and_at_completion(self) -> None:
+        progress = MagicMock()
+        last_update = 0
+
+        for completed in range(1, 251):
+            last_update = _module._update_scan_progress(progress, completed, 250, 0, last_update)
+
+        assert [call.args[0] for call in progress.update.call_args_list] == [100, 100, 50]
+        assert progress.set_postfix.call_count == 3
+
+    def test_does_not_update_before_interval(self) -> None:
+        progress = MagicMock()
+
+        last_update = _module._update_scan_progress(progress, 50, 250, 0, 0)
+
+        assert last_update == 0
+        progress.update.assert_not_called()
+
+
 class TestRun:
     def test_dry_run_never_deletes(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         versions = [_version(1, "sha256:1", ["pr-10"], created=OLD)]

@@ -87,13 +87,15 @@ disposable:
 
 ### Rollout
 
-1. **Phase 1 (current)**: `.github/workflows/cleanup-images.yml` is manual
-   (`workflow_dispatch`) only, always runs `--dry-run`, has read-only package
-   permissions, and uploads the plan as an artifact. The repair workflow
-   (`.github/workflows/repair-release.yml`) is also manual and build-only by
-   default.
-2. **Phase 2**: review the dry-run artifact and validate a repair build.
-3. **Phase 3**: enable a real manual run (`--yes`, `packages: write`).
+1. **Phase 1**: dry-run validation. `.github/workflows/cleanup-images.yml` is
+   manual (`workflow_dispatch`), uploads the plan as an artifact, and defaults
+   to `dry_run=true`.
+2. **Phase 2**: review the dry-run artifact and validate a repair build with
+   `.github/workflows/repair-release.yml` (manual, build-only by default).
+3. **Phase 3 (current)**: live manual runs are enabled. Dispatch the cleanup
+   workflow with `dry_run=false` to pass `--yes`; the workflow has
+   `packages: write`. Keep `max_deletions` modest (default 500) to avoid the
+   `GITHUB_TOKEN` hourly rate limit; rerun to continue if it stops early.
 4. **Phase 4**: enable the automatic `pull_request_target: closed` trigger,
    gated by the `CLEANUP_IMAGES_ENABLED` repository variable.
 

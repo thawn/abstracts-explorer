@@ -564,11 +564,12 @@ Deletions are capped per run (`--max-deletions`, default 500) and stop
 cleanly on API rate limits; rerun to continue. Use `--report-broken` to list
 tagged indexes whose children are already missing.
 
-CI rollout is staged: `.github/workflows/cleanup-images.yml` starts as a
-manual, always-dry-run workflow that uploads the plan as an artifact. Real
-manual runs and the automatic PR-close trigger are enabled only after the plan
-has been verified. The first automatic runs remove existing `sha-*`/closed-PR
-images; protected tags are never touched.
+CI rollout is staged: `.github/workflows/cleanup-images.yml` is a manual
+dispatch workflow with a `dry_run` input that defaults to `true` and uploads
+the plan as an artifact. Set `dry_run=false` to perform a live run (`--yes`);
+keep `max_deletions` modest (default 500) to avoid the `GITHUB_TOKEN` hourly
+rate limit and rerun to continue. The automatic PR-close trigger is enabled in
+a later phase; protected tags are never touched.
 
 Broken old releases are repaired with the manual
 `.github/workflows/repair-release.yml` workflow, which rebuilds a specific git

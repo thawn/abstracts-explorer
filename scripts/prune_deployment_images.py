@@ -64,6 +64,7 @@ _PROFILING_SUFFIX = "-profiling"
 _DEFAULT_SCAN_WORKERS = 16
 _RETRY_ATTEMPTS = 3
 _RETRY_BACKOFF_SECONDS = 1.0
+_SCAN_PROGRESS_INTERVAL = 100
 
 
 class RateLimitError(RuntimeError):
@@ -534,6 +535,22 @@ def _scan_broken_version(
     return {"digest": digest, "tags": list(tags), "missing_children": missing}
 
 
+def _update_scan_progress(
+    progress: Any,
+    completed: int,
+    total: int,
+    broken: int,
+    last_update: int,
+    interval: int = _SCAN_PROGRESS_INTERVAL,
+) -> int:
+    """Refresh the broken-tag progress bar every *interval* manifests."""
+    if completed == total or completed - last_update >= interval:
+        progress.update(completed - last_update)
+        progress.set_postfix(broken=broken)
+        return completed
+    return last_update
+
+
 def find_broken_tags(
     session: requests.Session,
     registry: str,
@@ -603,21 +620,24 @@ def find_broken_tags(
         return _scan_broken_version(local_session, registry, repository, digest, tags, pull_token)
 
     broken: list[dict[str, Any]] = []
+    total = len(candidates)
     with ThreadPoolExecutor(max_workers=max(1, max_workers)) as executor:
         futures = {executor.submit(worker, item): item for item in candidates}
         with tqdm(
-            total=len(candidates),
+            total=total,
             desc="Scanning tagged manifests",
             unit="manifest",
             disable=not show_progress,
             mininterval=1.0,
         ) as progress:
+            completed = 0
+            last_update = 0
             for future in as_completed(futures):
                 result = future.result()
                 if result is not None:
                     broken.append(result)
-                progress.update(1)
-                progress.set_postfix(broken=len(broken))
+                completed += 1
+                last_update = _update_scan_progress(progress, completed, total, len(broken), last_update)
     broken.sort(key=lambda entry: entry["digest"])
     return broken
 

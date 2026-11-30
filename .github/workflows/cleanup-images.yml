@@ -1,25 +1,28 @@
 name: Clean up deployment images
 
-# Phase 1 rollout: manual dispatch only, always dry-run. This workflow has
-# read-only package permissions and never passes --yes, so it cannot delete
-# anything. Real runs and the automatic PR-close trigger are enabled in later
-# phases after the plan has been verified.
+# Manual dispatch only. The default is a read-only dry run; turning off the
+# dry_run input passes --yes and allows deletions. The automatic PR-close
+# trigger is enabled in a later phase.
 
 on:
   workflow_dispatch:
     inputs:
+      dry_run:
+        description: "Only write the plan; leave enabled to avoid deletions"
+        type: boolean
+        default: true
       min_age_minutes:
         description: "Minimum age for sha-only versions without a closed-PR tag"
         type: string
         default: "60"
       max_deletions:
-        description: "Maximum versions to include in the plan, oldest first"
+        description: "Maximum versions to delete per run, oldest first"
         type: string
         default: "500"
 
 permissions:
   contents: read
-  packages: read
+  packages: write
   pull-requests: read
 
 concurrency:
@@ -27,8 +30,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  plan:
-    name: Build cleanup plan
+  cleanup:
+    name: Run deployment image cleanup
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -45,18 +48,25 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build dry-run cleanup plan
+      - name: Run cleanup
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run }}
           MIN_AGE_MINUTES: ${{ inputs.min_age_minutes }}
           MAX_DELETIONS: ${{ inputs.max_deletions }}
         run: |
-          uv run --no-project --with requests --with tqdm python scripts/prune_deployment_images.py \
-            --dry-run \
-            --report-broken \
-            --min-age-minutes "${MIN_AGE_MINUTES}" \
-            --max-deletions "${MAX_DELETIONS}" \
+          args=(
+            --report-broken
+            --min-age-minutes "${MIN_AGE_MINUTES}"
+            --max-deletions "${MAX_DELETIONS}"
             --output prune-plan.json
+          )
+          if [[ "${DRY_RUN}" == "true" ]]; then
+            args+=(--dry-run)
+          else
+            args+=(--yes)
+          fi
+          uv run --no-project --with requests --with tqdm python scripts/prune_deployment_images.py "${args[@]}"
 
       - name: Upload cleanup plan
         uses: actions/upload-artifact@v4
