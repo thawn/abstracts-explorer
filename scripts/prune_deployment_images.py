@@ -19,9 +19,10 @@ The default is a read-only plan. Deleting requires ``--yes``.
 Usage::
 
     uv run python scripts/prune_deployment_images.py
-    uv run python scripts/prune_deployment_images.py --dry-run --output plan.json
+    uv run python scripts/prune_deployment_images.py --dry-run
     uv run python scripts/prune_deployment_images.py --yes
     uv run python scripts/prune_deployment_images.py --report-broken
+    uv run python scripts/prune_deployment_images.py --dry-run --no-progress
 """
 
 from __future__ import annotations
@@ -31,12 +32,16 @@ import json
 import os
 import re
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 from urllib.parse import quote
 
 import requests
+from tqdm import tqdm
 
 _GITHUB_API = "https://api.github.com"
 _GITHUB_ACCEPT = "application/vnd.github+json"
@@ -56,6 +61,9 @@ _LEGACY_SHA256_RE = re.compile(r"^sha256-[0-9a-f]{64}$")
 _PR_RE = re.compile(r"^pr-(\d+)$")
 _LINK_NEXT_RE = re.compile(r'<([^>]+)>;\s*rel="next"')
 _PROFILING_SUFFIX = "-profiling"
+_DEFAULT_SCAN_WORKERS = 16
+_RETRY_ATTEMPTS = 3
+_RETRY_BACKOFF_SECONDS = 1.0
 
 
 class RateLimitError(RuntimeError):
@@ -226,7 +234,12 @@ def _next_link(link_header: Optional[str]) -> Optional[str]:
     return match.group(1) if match else None
 
 
-def fetch_open_pr_numbers(session: requests.Session, repo: str, token: str) -> set[int]:
+def fetch_open_pr_numbers(
+    session: requests.Session,
+    repo: str,
+    token: str,
+    show_progress: bool = True,
+) -> set[int]:
     """
     Fetch the numbers of currently open pull requests.
 
@@ -238,6 +251,8 @@ def fetch_open_pr_numbers(session: requests.Session, repo: str, token: str) -> s
         Repository in ``owner/name`` form.
     token : str
         GitHub API token.
+    show_progress : bool, optional
+        Show a tqdm progress bar (default: True).
 
     Returns
     -------
@@ -253,29 +268,45 @@ def fetch_open_pr_numbers(session: requests.Session, repo: str, token: str) -> s
     url: Optional[str] = f"{_GITHUB_API}/repos/{repo}/pulls"
     params: Optional[dict[str, Any]] = {"state": "open", "per_page": 100}
     numbers: set[int] = set()
-    while url:
-        response = session.get(url, headers=_github_headers(token), params=params, timeout=30)
-        response.raise_for_status()
-        for pull in response.json():
-            numbers.add(int(pull["number"]))
-        url = _next_link(response.headers.get("Link"))
-        params = None
+    with tqdm(
+        desc="Fetching open pull requests",
+        unit="PR",
+        disable=not show_progress,
+        mininterval=1.0,
+    ) as progress:
+        while url:
+            response = session.get(url, headers=_github_headers(token), params=params, timeout=30)
+            response.raise_for_status()
+            page = response.json()
+            for pull in page:
+                numbers.add(int(pull["number"]))
+            progress.update(len(page))
+            url = _next_link(response.headers.get("Link"))
+            params = None
     return numbers
 
 
-def _paginate(session: requests.Session, url: str, token: str) -> list[dict[str, Any]]:
+def _paginate(
+    session: requests.Session,
+    url: str,
+    token: str,
+    desc: str = "Fetching package versions",
+    show_progress: bool = True,
+) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     next_url: Optional[str] = url
     params: Optional[dict[str, Any]] = {"per_page": 100}
-    while next_url:
-        response = session.get(next_url, headers=_github_headers(token), params=params, timeout=30)
-        response.raise_for_status()
-        page = response.json()
-        if not page:
-            break
-        entries.extend(page)
-        next_url = _next_link(response.headers.get("Link"))
-        params = None
+    with tqdm(desc=desc, unit="version", disable=not show_progress, mininterval=1.0) as progress:
+        while next_url:
+            response = session.get(next_url, headers=_github_headers(token), params=params, timeout=30)
+            response.raise_for_status()
+            page = response.json()
+            if not page:
+                break
+            entries.extend(page)
+            progress.update(len(page))
+            next_url = _next_link(response.headers.get("Link"))
+            params = None
     return entries
 
 
@@ -284,6 +315,7 @@ def list_package_versions(
     owner: str,
     package: str,
     token: str,
+    show_progress: bool = True,
 ) -> list[dict[str, Any]]:
     """
     List every version of a container package.
@@ -298,6 +330,8 @@ def list_package_versions(
         Package name.
     token : str
         GitHub API token.
+    show_progress : bool, optional
+        Show a tqdm progress bar (default: True).
 
     Returns
     -------
@@ -309,7 +343,7 @@ def list_package_versions(
     for endpoint in ("users", "orgs"):
         url = f"{_GITHUB_API}/{endpoint}/{owner}/packages/container/{encoded}/versions"
         try:
-            return _paginate(session, url, token)
+            return _paginate(session, url, token, show_progress=show_progress)
         except requests.HTTPError as exc:
             response = exc.response
             if response is not None and response.status_code == 404 and endpoint == "users":
@@ -392,6 +426,7 @@ def collect_reachable_child_digests(
     digests: set[str],
     token: str,
     owner: str,
+    show_progress: bool = True,
 ) -> set[str]:
     """
     Collect child manifest digests referenced by kept tagged indexes.
@@ -410,6 +445,8 @@ def collect_reachable_child_digests(
         GitHub API token, used for authenticated registries.
     owner : str
         Registry account name used for token exchange.
+    show_progress : bool, optional
+        Show a tqdm progress bar (default: True).
 
     Returns
     -------
@@ -424,14 +461,22 @@ def collect_reachable_child_digests(
         return set()
 
     reachable: set[str] = set()
-    for digest in sorted(digests):
-        manifest = _get_manifest(session, registry, repository, digest, pull_token)
-        if not manifest:
-            continue
-        for child in manifest.get("manifests", []) or []:
-            child_digest = child.get("digest")
-            if child_digest:
-                reachable.add(str(child_digest))
+    with tqdm(
+        total=len(digests),
+        desc="Checking kept indexes",
+        unit="index",
+        disable=not show_progress,
+        mininterval=1.0,
+    ) as progress:
+        for digest in sorted(digests):
+            manifest = _get_manifest(session, registry, repository, digest, pull_token)
+            if manifest:
+                for child in manifest.get("manifests", []) or []:
+                    child_digest = child.get("digest")
+                    if child_digest:
+                        reachable.add(str(child_digest))
+            progress.update(1)
+            progress.set_postfix(children=len(reachable))
     return reachable
 
 
@@ -441,13 +486,52 @@ def _manifest_exists(
     repository: str,
     reference: str,
     pull_token: str,
-) -> bool:
+) -> Optional[bool]:
     url = f"https://{registry}/v2/{repository}/manifests/{reference}"
     headers = {"Authorization": f"Bearer {pull_token}", "Accept": _REGISTRY_ACCEPT}
-    response = session.head(url, headers=headers, timeout=30)
-    if response.status_code == 405:
-        response = session.get(url, headers=headers, timeout=30)
-    return response.status_code == 200
+    for attempt in range(_RETRY_ATTEMPTS):
+        last_attempt = attempt == _RETRY_ATTEMPTS - 1
+        try:
+            response = session.head(url, headers=headers, timeout=30)
+            if response.status_code == 405:
+                response = session.get(url, headers=headers, timeout=30)
+        except requests.RequestException:
+            if last_attempt:
+                return None
+            time.sleep(_RETRY_BACKOFF_SECONDS * (2**attempt))
+            continue
+        if response.status_code == 200:
+            return True
+        if response.status_code == 404:
+            return False
+        if response.status_code in (429, 500, 502, 503, 504) and not last_attempt:
+            time.sleep(_RETRY_BACKOFF_SECONDS * (2**attempt))
+            continue
+        return None
+    return None
+
+
+def _scan_broken_version(
+    session: requests.Session,
+    registry: str,
+    repository: str,
+    digest: str,
+    tags: tuple[str, ...],
+    pull_token: str,
+) -> Optional[dict[str, Any]]:
+    manifest = _get_manifest(session, registry, repository, digest, pull_token)
+    if not manifest or not manifest.get("manifests"):
+        return None
+    missing: list[str] = []
+    for child in manifest["manifests"]:
+        child_digest = child.get("digest")
+        if not child_digest:
+            continue
+        if _manifest_exists(session, registry, repository, str(child_digest), pull_token) is False:
+            missing.append(str(child_digest))
+    if not missing:
+        return None
+    return {"digest": digest, "tags": list(tags), "missing_children": missing}
 
 
 def find_broken_tags(
@@ -457,6 +541,9 @@ def find_broken_tags(
     versions: list[dict[str, Any]],
     token: str,
     owner: str,
+    max_workers: int = _DEFAULT_SCAN_WORKERS,
+    show_progress: bool = True,
+    session_factory: Optional[Callable[[], requests.Session]] = None,
 ) -> list[dict[str, Any]]:
     """
     Find tagged versions whose index references missing child manifests.
@@ -464,7 +551,7 @@ def find_broken_tags(
     Parameters
     ----------
     session : requests.Session
-        HTTP session.
+        HTTP session used to obtain the registry pull token.
     registry : str
         Container registry host.
     repository : str
@@ -475,11 +562,18 @@ def find_broken_tags(
         GitHub API token.
     owner : str
         Registry account name used for token exchange.
+    max_workers : int, optional
+        Number of parallel manifest scans (default: 16).
+    show_progress : bool, optional
+        Show a tqdm progress bar (default: True).
+    session_factory : callable, optional
+        Factory for per-thread HTTP sessions (default: ``requests.Session``).
 
     Returns
     -------
     list of dict
-        One entry per broken version with its tags and missing child digests.
+        One entry per broken version with its tags and missing child digests,
+        sorted by manifest digest.
     """
     try:
         pull_token = _registry_pull_token(session, registry, repository, token, owner)
@@ -487,7 +581,7 @@ def find_broken_tags(
         print(f"Warning: could not obtain registry token for broken-tag scan ({exc}).", file=sys.stderr)
         return []
 
-    broken: list[dict[str, Any]] = []
+    candidates: list[tuple[str, tuple[str, ...]]] = []
     seen: set[str] = set()
     for version in versions:
         tags = _version_tags(version)
@@ -495,17 +589,36 @@ def find_broken_tags(
         if not tags or not digest or digest in seen:
             continue
         seen.add(digest)
-        manifest = _get_manifest(session, registry, repository, digest, pull_token)
-        if not manifest or not manifest.get("manifests"):
-            continue
-        missing = [
-            str(child["digest"])
-            for child in manifest["manifests"]
-            if child.get("digest")
-            and not _manifest_exists(session, registry, repository, str(child["digest"]), pull_token)
-        ]
-        if missing:
-            broken.append({"digest": digest, "tags": list(tags), "missing_children": missing})
+        candidates.append((digest, tags))
+
+    factory = session_factory or requests.Session
+    thread_state = threading.local()
+
+    def worker(item: tuple[str, tuple[str, ...]]) -> Optional[dict[str, Any]]:
+        local_session = getattr(thread_state, "session", None)
+        if local_session is None:
+            local_session = factory()
+            thread_state.session = local_session
+        digest, tags = item
+        return _scan_broken_version(local_session, registry, repository, digest, tags, pull_token)
+
+    broken: list[dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=max(1, max_workers)) as executor:
+        futures = {executor.submit(worker, item): item for item in candidates}
+        with tqdm(
+            total=len(candidates),
+            desc="Scanning tagged manifests",
+            unit="manifest",
+            disable=not show_progress,
+            mininterval=1.0,
+        ) as progress:
+            for future in as_completed(futures):
+                result = future.result()
+                if result is not None:
+                    broken.append(result)
+                progress.update(1)
+                progress.set_postfix(broken=len(broken))
+    broken.sort(key=lambda entry: entry["digest"])
     return broken
 
 
@@ -528,7 +641,17 @@ def _plan_payload(
     open_prs: set[int],
     total: int,
     broken: list[dict[str, Any]],
+    deleted: Optional[int] = None,
+    missing: Optional[int] = None,
+    stopped_reason: Optional[str] = None,
 ) -> dict[str, Any]:
+    broken_payload = [
+        {
+            **entry,
+            "suggested_git_tags": [git for git in (_suggest_git_tag(tag) for tag in entry["tags"]) if git],
+        }
+        for entry in broken
+    ]
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "repository": f"{args.owner}/{args.package}",
@@ -545,32 +668,40 @@ def _plan_payload(
             "deferred_recent": plan.deferred,
             "remaining_beyond_cap": plan.remaining,
         },
+        "result": {
+            "deleted": deleted,
+            "missing": missing,
+            "stopped_reason": stopped_reason,
+        },
         "to_delete": [asdict(entry) for entry in plan.to_delete],
         "kept": [asdict(entry) for entry in plan.kept],
-        "broken": broken,
+        "broken": broken_payload,
     }
 
 
-def _print_plan(plan: Plan, total: int, open_prs: set[int]) -> None:
-    print(f"Open pull requests: {sorted(open_prs)}")
-    print(f"Total package versions: {total}")
-    print(f"  to delete: {len(plan.to_delete)}")
-    print(f"  kept (protected/open PR): {len(plan.kept)}")
-    print(f"  untagged (always skipped): {plan.untagged}")
-    print(f"  deferred (recent sha-only): {plan.deferred}")
-    if plan.remaining:
-        print(f"  remaining beyond --max-deletions: {plan.remaining}")
-    for entry in plan.to_delete:
-        print(f"  DELETE {entry.version_id} {entry.digest} {', '.join(entry.tags)}")
-
-
-def _print_broken(broken: list[dict[str, Any]]) -> None:
-    print(f"Broken tagged versions: {len(broken)}")
-    for entry in broken:
-        suggestions = [git for git in (_suggest_git_tag(tag) for tag in entry["tags"]) if git]
-        suffix = f" (git tags: {', '.join(suggestions)})" if suggestions else ""
-        print(f"  BROKEN {entry['digest']} {', '.join(entry['tags'])}{suffix}")
-        print(f"    missing children: {len(entry['missing_children'])}")
+def _print_summary(
+    plan: Plan,
+    total: int,
+    open_prs: set[int],
+    output_path: str,
+    deleted: Optional[int] = None,
+    missing: Optional[int] = None,
+    stopped_reason: Optional[str] = None,
+) -> None:
+    remaining = f" (remaining beyond cap: {plan.remaining})" if plan.remaining else ""
+    print(f"Plan written to {output_path}")
+    print(f"  versions: {total}")
+    print(f"  to delete: {len(plan.to_delete)}{remaining}")
+    print(f"  kept: {len(plan.kept)}")
+    print(f"  untagged skipped: {plan.untagged}")
+    if plan.deferred:
+        print(f"  deferred recent: {plan.deferred}")
+    print(f"  open pull requests: {sorted(open_prs)}")
+    if deleted is not None:
+        print(f"  deleted: {deleted}")
+        print(f"  already gone: {missing}")
+    if stopped_reason:
+        print(f"  stopped: {stopped_reason}")
 
 
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
@@ -606,7 +737,9 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         default=os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"),
         help="GitHub API token. Defaults to GH_TOKEN or GITHUB_TOKEN.",
     )
-    parser.add_argument("--dry-run", action="store_true", help="Only print the plan; never delete anything.")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Only compute and write the plan; never delete anything."
+    )
     parser.add_argument("--yes", "-y", action="store_true", help="Required to actually delete versions.")
     parser.add_argument(
         "--min-age-minutes",
@@ -620,8 +753,19 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         default=500,
         help="Maximum versions to delete per run, oldest first (default: 500).",
     )
-    parser.add_argument("--output", help="Write the full plan as JSON to this path.")
+    parser.add_argument(
+        "--max-workers",
+        type=int,
+        default=_DEFAULT_SCAN_WORKERS,
+        help=f"Parallel workers for the broken-tag scan (default: {_DEFAULT_SCAN_WORKERS}).",
+    )
+    parser.add_argument(
+        "--output",
+        default="prune-plan.json",
+        help="Write the plan and results as JSON to this path (default: prune-plan.json).",
+    )
     parser.add_argument("--report-broken", action="store_true", help="Report tagged indexes with missing children.")
+    parser.add_argument("--no-progress", action="store_true", help="Disable tqdm progress bars.")
     return parser.parse_args(argv)
 
 
@@ -651,28 +795,43 @@ def run(args: argparse.Namespace, session: requests.Session, now: Optional[datet
         print("Refusing to delete without --yes. Use --dry-run to preview.", file=sys.stderr)
         return 1
 
+    show_progress = not args.no_progress
+    output_path = args.output
     reference_now = now or datetime.now(timezone.utc)
 
     try:
-        versions = list_package_versions(session, args.owner, args.package, args.token)
-        open_prs = fetch_open_pr_numbers(session, args.repo, args.token)
+        versions = list_package_versions(session, args.owner, args.package, args.token, show_progress=show_progress)
+        open_prs = fetch_open_pr_numbers(session, args.repo, args.token, show_progress=show_progress)
     except Exception as exc:
         print(f"Error: could not read package or pull-request state: {exc}", file=sys.stderr)
         return 1
 
     plan = build_plan(versions, open_prs, reference_now, args.min_age_minutes, args.max_deletions)
+    total_versions = len(versions)
     repository = f"{args.owner}/{args.package}"
 
     broken: list[dict[str, Any]] = []
     if args.report_broken:
-        broken = find_broken_tags(session, args.registry, repository, versions, args.token, args.owner)
+        broken = find_broken_tags(
+            session,
+            args.registry,
+            repository,
+            versions,
+            args.token,
+            args.owner,
+            max_workers=args.max_workers,
+            show_progress=show_progress,
+        )
 
     if plan.to_delete:
         try:
-            fresh_versions = list_package_versions(session, args.owner, args.package, args.token)
+            fresh_versions = list_package_versions(
+                session, args.owner, args.package, args.token, show_progress=show_progress
+            )
         except Exception as exc:
             print(f"Error: could not re-verify package versions before deletion: {exc}", file=sys.stderr)
             return 1
+        total_versions = len(fresh_versions)
         plan = build_plan(fresh_versions, open_prs, reference_now, args.min_age_minutes, args.max_deletions)
 
     if not args.dry_run and plan.to_delete:
@@ -683,6 +842,7 @@ def run(args: argparse.Namespace, session: requests.Session, now: Optional[datet
             {entry.digest for entry in plan.kept},
             args.token,
             args.owner,
+            show_progress=show_progress,
         )
         guarded = [entry for entry in plan.to_delete if entry.digest not in reachable]
         if len(guarded) != len(plan.to_delete):
@@ -692,34 +852,53 @@ def run(args: argparse.Namespace, session: requests.Session, now: Optional[datet
             )
         plan.to_delete = guarded
 
-    _print_plan(plan, len(versions), open_prs)
-    if args.report_broken:
-        _print_broken(broken)
-
-    if args.output:
-        _write_output(args.output, _plan_payload(args, plan, open_prs, len(versions), broken))
+    _write_output(output_path, _plan_payload(args, plan, open_prs, total_versions, broken))
 
     if args.dry_run:
+        _print_summary(plan, total_versions, open_prs, output_path)
         print("Dry run: nothing was deleted.")
         return 0
 
     deleted = 0
     missing = 0
-    try:
+    stopped_reason: Optional[str] = None
+    with tqdm(
+        total=len(plan.to_delete),
+        desc="Deleting versions",
+        unit="version",
+        disable=not show_progress,
+        mininterval=1.0,
+    ) as progress:
         for entry in plan.to_delete:
-            result = _delete_version(session, args.owner, args.package, args.token, entry.version_id)
+            try:
+                result = _delete_version(session, args.owner, args.package, args.token, entry.version_id)
+            except (RateLimitError, requests.RequestException) as exc:
+                stopped_reason = str(exc)
+                break
             if result == "deleted":
                 deleted += 1
-                print(f"Deleted {entry.version_id} {entry.digest} {', '.join(entry.tags)}")
             else:
                 missing += 1
-                print(f"Already gone {entry.version_id} {entry.digest}", file=sys.stderr)
-    except RateLimitError as exc:
-        print(f"Stopped early: {exc}", file=sys.stderr)
-        print(f"Deleted {deleted} version(s) before stopping; rerun later to continue.", file=sys.stderr)
-        return 0
+            progress.update(1)
+            progress.set_postfix(deleted=deleted, missing=missing)
 
-    print(f"Deleted {deleted} version(s); {missing} were already gone.")
+    _write_output(
+        output_path,
+        _plan_payload(
+            args,
+            plan,
+            open_prs,
+            total_versions,
+            broken,
+            deleted=deleted,
+            missing=missing,
+            stopped_reason=stopped_reason,
+        ),
+    )
+    _print_summary(plan, total_versions, open_prs, output_path, deleted, missing, stopped_reason)
+    if stopped_reason:
+        print(f"Stopped early: {stopped_reason}", file=sys.stderr)
+        print(f"Deleted {deleted} version(s) before stopping; rerun later to continue.", file=sys.stderr)
     return 0
 
 

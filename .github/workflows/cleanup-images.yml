@@ -51,7 +51,7 @@ jobs:
           MIN_AGE_MINUTES: ${{ inputs.min_age_minutes }}
           MAX_DELETIONS: ${{ inputs.max_deletions }}
         run: |
-          uv run --no-project --with requests python scripts/prune_deployment_images.py \
+          uv run --no-project --with requests --with tqdm python scripts/prune_deployment_images.py \
             --dry-run \
             --report-broken \
             --min-age-minutes "${MIN_AGE_MINUTES}" \

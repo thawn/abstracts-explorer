@@ -529,12 +529,19 @@ Registry storage accumulates old `sha-*` and closed `pr-*` images. Clean them
 with [`scripts/prune_deployment_images.py`](https://github.com/thawn/abstracts-explorer/blob/main/scripts/prune_deployment_images.py):
 
 ```bash
-# Read-only plan (default)
-uv run python scripts/prune_deployment_images.py --dry-run --output plan.json
+# Read-only plan, written to prune-plan.json
+uv run python scripts/prune_deployment_images.py --dry-run
 
 # Delete the planned versions
 uv run python scripts/prune_deployment_images.py --yes
+
+# Quiet run (no tqdm progress bars)
+uv run python scripts/prune_deployment_images.py --dry-run --no-progress
 ```
+
+Progress is shown with `tqdm`; the full plan and result are written as JSON to
+`prune-plan.json` (override with `--output`). The broken-tag scan runs in
+parallel (`--max-workers`, default 16).
 
 Set `GH_TOKEN`/`GITHUB_TOKEN` or pass `--token`. A classic PAT needs
 `read:packages` and `delete:packages`; a fine-grained token needs Packages
