@@ -82,7 +82,7 @@ export function buildMcpToolsHintHtml(): string {
                 </li>
                 <li class="flex items-start gap-2">
                     <i class="fas fa-star text-yellow-400 mt-0.5 flex-shrink-0"></i>
-                    <span><em>"Give me a summary about the papers I marked as interesting for ICLR'26!"</em></span>
+                    <span><em>"Give me a summary about the papers I marked as interesting!"</em></span>
                 </li>
                 <li class="flex items-start gap-2">
                     <i class="fas fa-wand-magic-sparkles text-pink-400 mt-0.5 flex-shrink-0"></i>

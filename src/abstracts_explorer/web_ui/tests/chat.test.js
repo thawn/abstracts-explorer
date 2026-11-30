@@ -898,6 +898,7 @@ describe('Chat Module', () => {
             expect(html).toContain('Who are the authors');
             // Interesting papers summary
             expect(html).toContain('papers I marked as interesting');
+            expect(html).not.toContain("marked as interesting for ICLR");
             // Interesting papers recommendations
             expect(html).toContain('suggest other papers');
             // Authors to meet
