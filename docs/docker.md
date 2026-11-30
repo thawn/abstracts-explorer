@@ -566,12 +566,15 @@ the run stops cleanly and `prune-plan.json` records `deleted`, `missing`,
 `remaining`, and `failed_version_id`. Rerun to continue. Use `--report-broken`
 to list tagged indexes whose children are already missing.
 
-CI rollout is staged: `.github/workflows/cleanup-images.yml` is a manual
-dispatch workflow with a `dry_run` input that defaults to `true` and uploads
-the plan as an artifact. Set `dry_run=false` to perform a live run (`--yes`);
-keep `max_deletions` modest (default 500) to avoid the `GITHUB_TOKEN` hourly
-rate limit and rerun to continue. The automatic PR-close trigger is enabled in
-a later phase; protected tags are never touched.
+CI runs `.github/workflows/cleanup-images.yml`: a manual dispatch workflow
+with a `dry_run` input that defaults to `true`, and an automatic
+`pull_request_target: closed` trigger gated by the
+`CLEANUP_IMAGES_ENABLED` repository variable. Manual and automatic runs upload
+the plan as an artifact; manual runs delete only when `dry_run=false`.
+Automatic runs pass `--yes`, never check out pull-request code, and require
+the workflow file to be on the default branch. Keep `max_deletions` modest
+(default 500) to avoid the `GITHUB_TOKEN` hourly rate limit and rerun to
+continue. Protected tags are never touched.
 
 Broken old releases are repaired with the manual
 `.github/workflows/repair-release.yml` workflow, which rebuilds a specific git

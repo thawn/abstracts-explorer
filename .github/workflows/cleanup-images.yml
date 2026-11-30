@@ -1,8 +1,9 @@
 name: Clean up deployment images
 
-# Manual dispatch only. The default is a read-only dry run; turning off the
-# dry_run input passes --yes and allows deletions. The automatic PR-close
-# trigger is enabled in a later phase.
+# Manual dispatch defaults to a read-only dry run. Closed pull requests run
+# the cleanup automatically when the CLEANUP_IMAGES_ENABLED repository
+# variable is set to "true"; those runs pass --yes and delete eligible
+# versions. The workflow never checks out pull-request code.
 
 on:
   workflow_dispatch:
@@ -19,6 +20,8 @@ on:
         description: "Maximum versions to delete per run, oldest first"
         type: string
         default: "500"
+  pull_request_target:
+    types: [closed]
 
 permissions:
   contents: read
@@ -32,6 +35,7 @@ concurrency:
 jobs:
   cleanup:
     name: Run deployment image cleanup
+    if: github.event_name == 'workflow_dispatch' || vars.CLEANUP_IMAGES_ENABLED == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -51,9 +55,9 @@ jobs:
       - name: Run cleanup
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DRY_RUN: ${{ inputs.dry_run }}
-          MIN_AGE_MINUTES: ${{ inputs.min_age_minutes }}
-          MAX_DELETIONS: ${{ inputs.max_deletions }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+          MIN_AGE_MINUTES: ${{ github.event_name == 'workflow_dispatch' && inputs.min_age_minutes || '60' }}
+          MAX_DELETIONS: ${{ github.event_name == 'workflow_dispatch' && inputs.max_deletions || '500' }}
         run: |
           args=(
             --report-broken

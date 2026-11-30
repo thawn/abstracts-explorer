@@ -92,12 +92,16 @@ disposable:
    to `dry_run=true`.
 2. **Phase 2**: review the dry-run artifact and validate a repair build with
    `.github/workflows/repair-release.yml` (manual, build-only by default).
-3. **Phase 3 (current)**: live manual runs are enabled. Dispatch the cleanup
+3. **Phase 3**: live manual runs are enabled. Dispatch the cleanup
    workflow with `dry_run=false` to pass `--yes`; the workflow has
    `packages: write`. Keep `max_deletions` modest (default 500) to avoid the
    `GITHUB_TOKEN` hourly rate limit; rerun to continue if it stops early.
-4. **Phase 4**: enable the automatic `pull_request_target: closed` trigger,
-   gated by the `CLEANUP_IMAGES_ENABLED` repository variable.
+4. **Phase 4 (current)**: the workflow also runs automatically on
+   `pull_request_target: closed`. Set the repository variable
+   `CLEANUP_IMAGES_ENABLED=true` to enable it; when unset or any other value,
+   automatic runs are skipped. Automatic runs pass `--yes` and never check
+   out pull-request code. The workflow file must be on the repository's
+   default branch for `pull_request_target` to fire.
 
 For long-term reproducibility, use release version tags (`v*.*.*`); `sha-*`
 tags are primarily for debugging.
