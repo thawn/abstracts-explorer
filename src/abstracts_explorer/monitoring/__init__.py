@@ -1,5 +1,5 @@
 """
-GDPR-compliant benchmark data collection.
+GDPR-compliant monitoring data collection.
 
 This package holds the consent-gated persistence helpers, the PII
 anonymization pipeline, and the shared constants used by the web UI and CLI

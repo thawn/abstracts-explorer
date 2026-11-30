@@ -1,6 +1,6 @@
-"""Benchmark conversations, messages, and guard telemetry.
+"""Monitoring conversations, messages, and guard telemetry.
 
-Revision ID: 0002_benchmark_tables
+Revision ID: 0002_monitoring_tables
 Revises: 0001_baseline
 Create Date: 2026-11-30
 """
@@ -10,16 +10,16 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0002_benchmark_tables"
+revision = "0002_monitoring_tables"
 down_revision = "0001_baseline"
 branch_labels = None
 depends_on = None
 
 
 def upgrade() -> None:
-    """Create the consent-gated benchmark and telemetry tables."""
+    """Create the consent-gated monitoring and telemetry tables."""
     op.create_table(
-        "chat_benchmark_conversations",
+        "chat_monitoring_conversations",
         sa.Column("id", sa.String(length=36), primary_key=True, nullable=False),
         sa.Column("source", sa.String(length=32), nullable=False),
         sa.Column("chat_model", sa.String(length=255), nullable=True),
@@ -32,7 +32,7 @@ def upgrade() -> None:
     )
 
     op.create_table(
-        "chat_benchmark_messages",
+        "chat_monitoring_messages",
         sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True, nullable=False),
         sa.Column("conversation_id", sa.String(length=36), nullable=False),
         sa.Column("turn_index", sa.Integer(), nullable=False),
@@ -52,20 +52,20 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.ForeignKeyConstraint(
             ["conversation_id"],
-            ["chat_benchmark_conversations.id"],
-            name="fk_chat_benchmark_messages_conversation_id_chat_benchmark_conversations",
+            ["chat_monitoring_conversations.id"],
+            name="fk_chat_monitoring_messages_conversation_id_chat_monitoring_conversations",
             ondelete="CASCADE",
         ),
         sa.UniqueConstraint(
             "conversation_id",
             "turn_index",
             "role",
-            name="uq_chat_benchmark_message_turn",
+            name="uq_chat_monitoring_message_turn",
         ),
     )
     op.create_index(
-        "ix_chat_benchmark_messages_conversation_id",
-        "chat_benchmark_messages",
+        "ix_chat_monitoring_messages_conversation_id",
+        "chat_monitoring_messages",
         ["conversation_id"],
     )
 
@@ -97,9 +97,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Drop the benchmark and telemetry tables."""
+    """Drop the monitoring and telemetry tables."""
     op.drop_index("ix_guard_telemetry_daily_day", table_name="guard_telemetry_daily")
     op.drop_table("guard_telemetry_daily")
-    op.drop_index("ix_chat_benchmark_messages_conversation_id", table_name="chat_benchmark_messages")
-    op.drop_table("chat_benchmark_messages")
-    op.drop_table("chat_benchmark_conversations")
+    op.drop_index("ix_chat_monitoring_messages_conversation_id", table_name="chat_monitoring_messages")
+    op.drop_table("chat_monitoring_messages")
+    op.drop_table("chat_monitoring_conversations")

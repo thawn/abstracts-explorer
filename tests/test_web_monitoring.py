@@ -1,11 +1,11 @@
-"""Integration tests for benchmark consent, capture, rating, and erasure endpoints."""
+"""Integration tests for monitoring consent, capture, rating, and erasure endpoints."""
 
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
 
-from abstracts_explorer.benchmark.pii import reset_pii_anonymizer_cache
+from abstracts_explorer.monitoring.pii import reset_pii_anonymizer_cache
 from abstracts_explorer.config import get_config
 from abstracts_explorer.db import DatabaseManager
 from tests.conftest import set_test_db
@@ -33,9 +33,9 @@ _FINAL_EVENT = {
 @pytest.fixture
 def bench_config():
     return SimpleNamespace(
-        benchmark_collection_enabled=True,
-        benchmark_consent_version="1",
-        benchmark_include_unreviewed_default=True,
+        monitoring_collection_enabled=True,
+        monitoring_consent_version="1",
+        monitoring_include_unreviewed_default=True,
         max_context_papers=5,
         guard_model="laya:multilingual",
         chat_model="test-model",
@@ -49,7 +49,7 @@ def bench_config():
 
 @pytest.fixture
 def bench_client(tmp_path, bench_config):
-    set_test_db(tmp_path / "benchmark_web.db")
+    set_test_db(tmp_path / "monitoring_web.db")
     get_config(reload=True)
     reset_pii_anonymizer_cache()
     from abstracts_explorer.web_ui.app import app
@@ -68,7 +68,7 @@ def bench_client(tmp_path, bench_config):
 
 
 def test_consent_reports_enabled(bench_client):
-    response = bench_client.get("/api/benchmark/consent")
+    response = bench_client.get("/api/monitoring/consent")
     assert response.status_code == 200
     data = response.get_json()
     assert data["enabled"] is True
@@ -77,7 +77,7 @@ def test_consent_reports_enabled(bench_client):
 
 
 def test_consent_grant_returns_conversation_id(bench_client):
-    response = bench_client.post("/api/benchmark/consent", json={"granted": True, "version": "1"})
+    response = bench_client.post("/api/monitoring/consent", json={"granted": True, "version": "1"})
     assert response.status_code == 200
     data = response.get_json()
     assert data["granted"] is True
@@ -85,22 +85,22 @@ def test_consent_grant_returns_conversation_id(bench_client):
 
 
 def test_consent_version_mismatch_rejected(bench_client):
-    response = bench_client.post("/api/benchmark/consent", json={"granted": True, "version": "old"})
+    response = bench_client.post("/api/monitoring/consent", json={"granted": True, "version": "old"})
     assert response.status_code == 400
 
 
 def test_chat_persists_redacted_turn_with_guard(bench_client):
-    consent = bench_client.post("/api/benchmark/consent", json={"granted": True, "version": "1"}).get_json()
+    consent = bench_client.post("/api/monitoring/consent", json={"granted": True, "version": "1"}).get_json()
     conversation_id = consent["conversation_id"]
 
     response = bench_client.post("/api/chat", json={"message": "Email me at jane.doe@example.com"})
     assert response.status_code == 200
     final = sse_final_payload(response.get_data(as_text=True))
-    assert final["benchmark"]["conversation_id"] == conversation_id
-    assert final["benchmark"]["turn_index"] == 0
+    assert final["monitoring"]["conversation_id"] == conversation_id
+    assert final["monitoring"]["turn_index"] == 0
 
     with DatabaseManager() as db:
-        messages = db.get_benchmark_messages(conversation_id)
+        messages = db.get_monitoring_messages(conversation_id)
     assert [message["role"] for message in messages] == ["user", "assistant"]
     assert "jane.doe@example.com" not in messages[0]["text"]
     assert messages[0]["guard_label"] == "A"
@@ -111,42 +111,42 @@ def test_chat_without_consent_is_not_stored(bench_client):
     response = bench_client.post("/api/chat", json={"message": "What topics are trending?"})
     assert response.status_code == 200
     final = sse_final_payload(response.get_data(as_text=True))
-    assert "benchmark" not in final
+    assert "monitoring" not in final
 
     with DatabaseManager() as db:
-        assert db.get_benchmark_stats()["conversations"] == 0
+        assert db.get_monitoring_stats()["conversations"] == 0
 
 
 def test_rating_updates_stored_message(bench_client):
-    consent = bench_client.post("/api/benchmark/consent", json={"granted": True, "version": "1"}).get_json()
+    consent = bench_client.post("/api/monitoring/consent", json={"granted": True, "version": "1"}).get_json()
     conversation_id = consent["conversation_id"]
     chat_response = bench_client.post("/api/chat", json={"message": "question"})
     chat_response.get_data()
 
     response = bench_client.post(
-        "/api/benchmark/rating",
+        "/api/monitoring/rating",
         json={"rating": "up", "conversation_id": conversation_id, "turn_index": 0},
     )
     assert response.status_code == 200
     assert response.get_json()["stored"] is True
 
     with DatabaseManager() as db:
-        messages = db.get_benchmark_messages(conversation_id)
+        messages = db.get_monitoring_messages(conversation_id)
     assistant = [message for message in messages if message["role"] == "assistant"][0]
     assert assistant["rating"] == "up"
 
 
 def test_forget_deletes_and_revokes(bench_client):
-    consent = bench_client.post("/api/benchmark/consent", json={"granted": True, "version": "1"}).get_json()
+    consent = bench_client.post("/api/monitoring/consent", json={"granted": True, "version": "1"}).get_json()
     conversation_id = consent["conversation_id"]
     chat_response = bench_client.post("/api/chat", json={"message": "question"})
     chat_response.get_data()
 
-    response = bench_client.post("/api/benchmark/forget", json={"revoke": True})
+    response = bench_client.post("/api/monitoring/forget", json={"revoke": True})
     assert response.status_code == 200
     assert response.get_json()["deleted"] == 1
 
     with DatabaseManager() as db:
-        assert db.get_benchmark_conversation(conversation_id) is None
-    state = bench_client.get("/api/benchmark/consent").get_json()
+        assert db.get_monitoring_conversation(conversation_id) is None
+    state = bench_client.get("/api/monitoring/consent").get_json()
     assert state["granted"] is False

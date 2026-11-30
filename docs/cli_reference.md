@@ -26,7 +26,7 @@ resource. Every top-level command is a noun group; subcommands are verbs.
 | `registry push/pull/list/update-conference-image/delete` | Push/pull data to/from OCI-compatible container registries |
 | `eval generate/verify/run/list/clear-pairs/clear-results` | Automatic evaluation of the RAG system |
 | `feedback stats/list/browse/clear` | Explore user feedback |
-| `benchmark stats/list/review/export/purge` | Manage the consent-gated benchmark dataset |
+| `monitoring stats/list/review/export/purge` | Manage the consent-gated monitoring dataset |
 
 ## Global options
 
@@ -879,55 +879,55 @@ abstracts-explorer feedback clear
 abstracts-explorer feedback clear --type chat --yes
 ```
 
-## benchmark
+## monitoring
 
-Manage the consent-gated benchmark dataset (chat conversations, Ollaya guard
+Manage the consent-gated monitoring dataset (chat conversations, Ollaya guard
 classifications, and thumbs ratings). All stored text is PII-redacted.
 
 ```text
-usage: abstracts-explorer benchmark [-h] {stats,list,review,export,purge} ...
+usage: abstracts-explorer monitoring [-h] {stats,list,review,export,purge} ...
 ```
 
-### benchmark stats
+### monitoring stats
 
 ```bash
-abstracts-explorer benchmark stats
+abstracts-explorer monitoring stats
 ```
 
-### benchmark list
+### monitoring list
 
 ```bash
-abstracts-explorer benchmark list
-abstracts-explorer benchmark list --status pending --limit 20
+abstracts-explorer monitoring list
+abstracts-explorer monitoring list --status pending --limit 20
 ```
 
-### benchmark review
+### monitoring review
 
 Interactively approve or reject conversations.
 
 ```bash
-abstracts-explorer benchmark review
-abstracts-explorer benchmark review --status pending
+abstracts-explorer monitoring review
+abstracts-explorer monitoring review --status pending
 ```
 
-### benchmark export
+### monitoring export
 
 ```text
-usage: abstracts-explorer benchmark export [-h] [--output OUTPUT] [--only-approved]
+usage: abstracts-explorer monitoring export [-h] [--output OUTPUT] [--only-approved]
                                            [--include-unreviewed] [--limit LIMIT]
 ```
 
 ```bash
-abstracts-explorer benchmark export --only-approved -o approved.jsonl
-abstracts-explorer benchmark export --include-unreviewed -o all.jsonl
+abstracts-explorer monitoring export --only-approved -o approved.jsonl
+abstracts-explorer monitoring export --include-unreviewed -o all.jsonl
 ```
 
-### benchmark purge
+### monitoring purge
 
 Delete conversations older than the retention window.
 
 ```bash
-abstracts-explorer benchmark purge --older-than 730 --yes
+abstracts-explorer monitoring purge --older-than 730 --yes
 ```
 
 ## Environment variables

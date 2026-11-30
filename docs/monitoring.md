@@ -1,23 +1,23 @@
-# Benchmark Dataset (GDPR)
+# Monitoring Dataset (GDPR)
 
-This page documents the consent-gated benchmark dataset captured by the web UI:
+This page documents the consent-gated monitoring dataset captured by the web UI:
 user messages, assistant answers, the Ollaya input-guard classification, and
 thumbs up/down answer ratings.
 
 ## Collection flow
 
-1. On first chat open, `initBenchmarkConsent()` fetches
-   `GET /api/benchmark/consent` and shows a consent modal when the user has not
-   yet accepted the current `BENCHMARK_CONSENT_VERSION`.
-2. The decision is stored in `localStorage` (`benchmarkConsent`) and recorded
-   server-side with `POST /api/benchmark/consent`.
+1. On first chat open, `initMonitoringConsent()` fetches
+   `GET /api/monitoring/consent` and shows a consent modal when the user has not
+   yet accepted the current `MONITORING_CONSENT_VERSION`.
+2. The decision is stored in `localStorage` (`monitoringConsent`) and recorded
+   server-side with `POST /api/monitoring/consent`.
 3. With consent, every completed chat turn is persisted server-side by
    `/api/chat`. User turns include the guard label, probabilities, blocked
    flag, and reason. Assistant turns carry the thumbs rating.
-4. Thumbs buttons call `POST /api/benchmark/rating`.
+4. Thumbs buttons call `POST /api/monitoring/rating`.
 5. The shield button in the chat header opens privacy settings, where the user
    can stop sharing and/or delete all conversations captured in the session
-   (`POST /api/benchmark/forget`).
+   (`POST /api/monitoring/forget`).
 
 ## PII anonymization
 
@@ -35,21 +35,21 @@ other unstructured identifiers are only caught by the transformer model.
 
 ## Data model
 
-- `chat_benchmark_conversations`: UUID, source, chat model, consent version,
+- `chat_monitoring_conversations`: UUID, source, chat model, consent version,
   consent timestamp, review status (`pending`/`approved`/`rejected`).
-- `chat_benchmark_messages`: conversation id, turn index, role, redacted text,
+- `chat_monitoring_messages`: conversation id, turn index, role, redacted text,
   redaction metadata, guard fields (user turns), rating (assistant turns).
 - `guard_telemetry_daily`: text-free daily counts and scope/jailbreak probability sums.
 
 ## Review and export
 
 ```bash
-abstracts-explorer benchmark stats
-abstracts-explorer benchmark list
-abstracts-explorer benchmark review                       # approve/reject
-abstracts-explorer benchmark export --only-approved -o approved.jsonl
-abstracts-explorer benchmark export --include-unreviewed -o all.jsonl
-abstracts-explorer benchmark purge --older-than 730 --yes
+abstracts-explorer monitoring stats
+abstracts-explorer monitoring list
+abstracts-explorer monitoring review                       # approve/reject
+abstracts-explorer monitoring export --only-approved -o approved.jsonl
+abstracts-explorer monitoring export --include-unreviewed -o all.jsonl
+abstracts-explorer monitoring purge --older-than 730 --yes
 ```
 
 Exports default to all conversations (including unreviewed); use
@@ -66,7 +66,7 @@ Exports default to all conversations (including unreviewed); use
   biometric, ethnic origin, political opinion, religion, sexual orientation,
   trade-union membership, and criminal-offence labels, which are replaced with
   tags rather than surrogates.
-- **Storage limitation:** `BENCHMARK_RETENTION_DAYS` plus `benchmark purge`.
+- **Storage limitation:** `MONITORING_RETENTION_DAYS` plus `monitoring purge`.
 - **Erasure / withdrawal:** the shield button stops future capture and deletes
   all conversations captured in the session; withdrawal does not delete prior
   data automatically, the user triggers deletion explicitly.

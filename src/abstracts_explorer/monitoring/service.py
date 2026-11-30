@@ -1,5 +1,5 @@
 """
-Consent-gated persistence helpers for benchmark chat data.
+Consent-gated persistence helpers for monitoring chat data.
 
 These helpers are shared by the web UI and CLI.  They redact text before it is
 written, never persist the original, and emit only aggregate guard telemetry.
@@ -9,8 +9,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from abstracts_explorer.benchmark.constants import DEFAULT_BENCHMARK_CONSENT_VERSION
-from abstracts_explorer.benchmark.pii import RedactionResult, get_pii_anonymizer
+from abstracts_explorer.monitoring.constants import DEFAULT_MONITORING_CONSENT_VERSION
+from abstracts_explorer.monitoring.pii import RedactionResult, get_pii_anonymizer
 from abstracts_explorer.config import get_config
 
 logger = logging.getLogger(__name__)
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 def redact_text(text: str, *, seed: str = "", config: Any = None) -> RedactionResult:
     """
-    Anonymize benchmark text according to the active configuration.
+    Anonymize monitoring text according to the active configuration.
 
     Parameters
     ----------
@@ -48,7 +48,7 @@ def persist_chat_turn(
     assistant_message: str,
     guard: Optional[Dict[str, Any]] = None,
     guard_model: Optional[str] = None,
-    consent_version: str = DEFAULT_BENCHMARK_CONSENT_VERSION,
+    consent_version: str = DEFAULT_MONITORING_CONSENT_VERSION,
     source: str = "web",
     chat_model: Optional[str] = None,
     config: Any = None,
@@ -88,14 +88,14 @@ def persist_chat_turn(
     user_redaction = redact_text(user_message, seed=conversation_id, config=config)
     assistant_redaction = redact_text(assistant_message, seed=conversation_id, config=config)
 
-    database.ensure_benchmark_conversation(
+    database.ensure_monitoring_conversation(
         conversation_id,
         consent_version=consent_version,
         source=source,
         chat_model=chat_model,
     )
-    turn_index = database.next_benchmark_turn_index(conversation_id)
-    database.add_benchmark_message(
+    turn_index = database.next_monitoring_turn_index(conversation_id)
+    database.add_monitoring_message(
         conversation_id,
         turn_index,
         "user",
@@ -106,7 +106,7 @@ def persist_chat_turn(
         guard=guard,
         guard_model=guard_model,
     )
-    database.add_benchmark_message(
+    database.add_monitoring_message(
         conversation_id,
         turn_index,
         "assistant",
@@ -115,7 +115,7 @@ def persist_chat_turn(
         redaction_model=assistant_redaction.model,
         redaction_strategy=assistant_redaction.strategy,
     )
-    database.finish_benchmark_turn(conversation_id)
+    database.finish_monitoring_turn(conversation_id)
     return turn_index
 
 

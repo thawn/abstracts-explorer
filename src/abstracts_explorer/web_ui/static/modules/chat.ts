@@ -38,20 +38,20 @@ let _messageIdCounter = 0;
 /** Controller for the active streaming chat request. */
 let _activeChatController: AbortController | null = null;
 
-/** localStorage key holding the benchmark consent decision. */
-const BENCHMARK_CONSENT_STORAGE_KEY = 'benchmarkConsent';
+/** localStorage key holding the monitoring consent decision. */
+const MONITORING_CONSENT_STORAGE_KEY = 'monitoringConsent';
 
-interface BenchmarkConsentState {
+interface MonitoringConsentState {
     granted: boolean;
     version: string;
 }
 
-let _benchmarkEnabled = false;
-let _benchmarkConsentGranted = false;
-let _benchmarkConsentVersion = '';
+let _monitoringEnabled = false;
+let _monitoringConsentGranted = false;
+let _monitoringConsentVersion = '';
 
-function readStoredBenchmarkConsent(): BenchmarkConsentState | null {
-    const raw = localStorage.getItem(BENCHMARK_CONSENT_STORAGE_KEY);
+function readStoredMonitoringConsent(): MonitoringConsentState | null {
+    const raw = localStorage.getItem(MONITORING_CONSENT_STORAGE_KEY);
     if (!raw) return null;
     try {
         const parsed = JSON.parse(raw);
@@ -64,12 +64,12 @@ function readStoredBenchmarkConsent(): BenchmarkConsentState | null {
     return null;
 }
 
-function storeBenchmarkConsent(state: BenchmarkConsentState): void {
-    localStorage.setItem(BENCHMARK_CONSENT_STORAGE_KEY, JSON.stringify(state));
+function storeMonitoringConsent(state: MonitoringConsentState): void {
+    localStorage.setItem(MONITORING_CONSENT_STORAGE_KEY, JSON.stringify(state));
 }
 
-async function postBenchmarkConsent(granted: boolean, version: string): Promise<any> {
-    const response = await fetch(`${API_BASE}/api/benchmark/consent`, {
+async function postMonitoringConsent(granted: boolean, version: string): Promise<any> {
+    const response = await fetch(`${API_BASE}/api/monitoring/consent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ granted, version }),
@@ -77,24 +77,24 @@ async function postBenchmarkConsent(granted: boolean, version: string): Promise<
     return parseJsonResponse(response);
 }
 
-function removeBenchmarkModal(): void {
-    document.getElementById('benchmark-consent-modal')?.remove();
+function removeMonitoringModal(): void {
+    document.getElementById('monitoring-consent-modal')?.remove();
 }
 
-async function decideBenchmarkConsent(granted: boolean, version: string): Promise<void> {
-    storeBenchmarkConsent({ granted, version });
-    _benchmarkConsentGranted = granted;
+async function decideMonitoringConsent(granted: boolean, version: string): Promise<void> {
+    storeMonitoringConsent({ granted, version });
+    _monitoringConsentGranted = granted;
     try {
-        await postBenchmarkConsent(granted, version);
+        await postMonitoringConsent(granted, version);
     } catch (error) {
-        console.warn('Could not record benchmark consent', error);
+        console.warn('Could not record monitoring consent', error);
     }
 }
 
-function showBenchmarkConsentModal(version: string): void {
-    removeBenchmarkModal();
+function showMonitoringConsentModal(version: string): void {
+    removeMonitoringModal();
     const overlay = document.createElement('div');
-    overlay.id = 'benchmark-consent-modal';
+    overlay.id = 'monitoring-consent-modal';
     overlay.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4';
     overlay.innerHTML = `
         <div class="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-lg w-full p-6">
@@ -126,64 +126,64 @@ function showBenchmarkConsentModal(version: string): void {
     document.body.appendChild(overlay);
 
     overlay.querySelector('[data-consent="accept"]')?.addEventListener('click', () => {
-        removeBenchmarkModal();
-        void decideBenchmarkConsent(true, version);
+        removeMonitoringModal();
+        void decideMonitoringConsent(true, version);
     });
     overlay.querySelector('[data-consent="decline"]')?.addEventListener('click', () => {
-        removeBenchmarkModal();
-        void decideBenchmarkConsent(false, version);
+        removeMonitoringModal();
+        void decideMonitoringConsent(false, version);
     });
 }
 
 /**
- * Initialise the benchmark consent prompt on chat load.
+ * Initialise the monitoring consent prompt on chat load.
  */
-export async function initBenchmarkConsent(): Promise<void> {
+export async function initMonitoringConsent(): Promise<void> {
     try {
-        const response = await fetch(`${API_BASE}/api/benchmark/consent`);
+        const response = await fetch(`${API_BASE}/api/monitoring/consent`);
         const state = await parseJsonResponse(response);
-        _benchmarkEnabled = Boolean(state?.enabled);
-        _benchmarkConsentVersion = typeof state?.version === 'string' ? state.version : '';
-        const button = document.getElementById('benchmark-privacy-btn');
-        if (!_benchmarkEnabled) {
+        _monitoringEnabled = Boolean(state?.enabled);
+        _monitoringConsentVersion = typeof state?.version === 'string' ? state.version : '';
+        const button = document.getElementById('monitoring-privacy-btn');
+        if (!_monitoringEnabled) {
             button?.classList.add('hidden');
             return;
         }
         button?.classList.remove('hidden');
 
-        const stored = readStoredBenchmarkConsent();
-        if (stored && stored.version === _benchmarkConsentVersion) {
-            _benchmarkConsentGranted = stored.granted;
+        const stored = readStoredMonitoringConsent();
+        if (stored && stored.version === _monitoringConsentVersion) {
+            _monitoringConsentGranted = stored.granted;
             if (stored.granted) {
                 try {
-                    await postBenchmarkConsent(true, _benchmarkConsentVersion);
+                    await postMonitoringConsent(true, _monitoringConsentVersion);
                 } catch (error) {
-                    console.warn('Could not restore benchmark consent', error);
+                    console.warn('Could not restore monitoring consent', error);
                 }
             }
             return;
         }
 
-        showBenchmarkConsentModal(_benchmarkConsentVersion);
+        showMonitoringConsentModal(_monitoringConsentVersion);
     } catch (error) {
-        console.warn('Benchmark consent initialisation failed', error);
+        console.warn('Monitoring consent initialisation failed', error);
     }
 }
 
 /**
- * Show the privacy settings dialog for captured benchmark data.
+ * Show the privacy settings dialog for captured monitoring data.
  */
-export function showBenchmarkPrivacySettings(): void {
-    removeBenchmarkModal();
+export function showMonitoringPrivacySettings(): void {
+    removeMonitoringModal();
     const overlay = document.createElement('div');
-    overlay.id = 'benchmark-consent-modal';
+    overlay.id = 'monitoring-consent-modal';
     overlay.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4';
     overlay.innerHTML = `
         <div class="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-lg w-full p-6">
             <h3 class="text-lg font-semibold text-gray-800 dark:text-gray-100 mb-3">Privacy settings</h3>
             <p class="text-sm text-gray-600 dark:text-gray-300 mb-4">
                 ${
-                    _benchmarkConsentGranted
+                    _monitoringConsentGranted
                         ? 'You are currently sharing anonymized chat data.'
                         : 'You are not sharing chat data.'
                 }
@@ -213,14 +213,14 @@ export function showBenchmarkPrivacySettings(): void {
                 <button data-action="close" class="px-4 py-2 rounded-lg bg-purple-600 text-white">Close</button>
             </div>
         `;
-        overlay.querySelector('[data-action="close"]')?.addEventListener('click', () => removeBenchmarkModal());
+        overlay.querySelector('[data-action="close"]')?.addEventListener('click', () => removeMonitoringModal());
     };
 
-    overlay.querySelector('[data-action="close"]')?.addEventListener('click', () => removeBenchmarkModal());
+    overlay.querySelector('[data-action="close"]')?.addEventListener('click', () => removeMonitoringModal());
     overlay.querySelector('[data-action="delete"]')?.addEventListener('click', () => {
         void (async () => {
             try {
-                const response = await fetch(`${API_BASE}/api/benchmark/forget`, {
+                const response = await fetch(`${API_BASE}/api/monitoring/forget`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ revoke: false }),
@@ -235,14 +235,14 @@ export function showBenchmarkPrivacySettings(): void {
     overlay.querySelector('[data-action="revoke"]')?.addEventListener('click', () => {
         void (async () => {
             try {
-                const response = await fetch(`${API_BASE}/api/benchmark/forget`, {
+                const response = await fetch(`${API_BASE}/api/monitoring/forget`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ revoke: true }),
                 });
                 await parseJsonResponse(response);
-                _benchmarkConsentGranted = false;
-                storeBenchmarkConsent({ granted: false, version: _benchmarkConsentVersion });
+                _monitoringConsentGranted = false;
+                storeMonitoringConsent({ granted: false, version: _monitoringConsentVersion });
                 finish('Sharing stopped and your captured conversations have been deleted.');
             } catch (error) {
                 finish('Could not update your privacy settings. Please try again.');
@@ -251,13 +251,13 @@ export function showBenchmarkPrivacySettings(): void {
     });
 }
 
-function recordBenchmarkTurn(messageId: string, data: any): void {
-    const benchmark = data?.benchmark;
-    if (!benchmark || !benchmark.conversation_id) return;
+function recordMonitoringTurn(messageId: string, data: any): void {
+    const monitoring = data?.monitoring;
+    if (!monitoring || !monitoring.conversation_id) return;
     const element = document.getElementById(messageId);
     if (!element) return;
-    element.dataset.conversationId = String(benchmark.conversation_id);
-    element.dataset.turnIndex = String(benchmark.turn_index);
+    element.dataset.conversationId = String(monitoring.conversation_id);
+    element.dataset.turnIndex = String(monitoring.turn_index);
 }
 
 
@@ -498,7 +498,7 @@ export async function sendChatMessage(): Promise<void> {
         }
 
         const lastAssistantMessageId = addChatMessage(responseText, 'assistant');
-        recordBenchmarkTurn(lastAssistantMessageId, data);
+        recordMonitoringTurn(lastAssistantMessageId, data);
 
         if (visualizations.length > 0) {
             await ensurePlotly();
@@ -1004,7 +1004,7 @@ function collectChatTranscript(): Array<{ role: string; text: string }> {
  * Handle chat feedback (thumbs up/down) button click.
  *
  * The rating is attached to the already-stored assistant message when the
- * user consented to benchmark data collection.  Without consent the click is
+ * user consented to monitoring data collection.  Without consent the click is
  * purely visual.
  */
 export async function handleChatFeedback(messageId: string, rating: string): Promise<void> {
@@ -1030,7 +1030,7 @@ export async function handleChatFeedback(messageId: string, rating: string): Pro
         }
     }
 
-    if (!_benchmarkConsentGranted || !conversationId || turnIndex === undefined) {
+    if (!_monitoringConsentGranted || !conversationId || turnIndex === undefined) {
         if (messageDiv) {
             const feedbackDiv = messageDiv.querySelector('.chat-feedback-buttons');
             if (feedbackDiv) {
@@ -1041,7 +1041,7 @@ export async function handleChatFeedback(messageId: string, rating: string): Pro
     }
 
     try {
-        const response = await fetch(`${API_BASE}/api/benchmark/rating`, {
+        const response = await fetch(`${API_BASE}/api/monitoring/rating`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -1105,10 +1105,10 @@ export function _resetChatState(): void {
     _hasUserSentMessage = false;
     _feedbackHighlightShown = false;
     _messageIdCounter = 0;
-    _benchmarkEnabled = false;
-    _benchmarkConsentGranted = false;
-    _benchmarkConsentVersion = '';
-    removeBenchmarkModal();
+    _monitoringEnabled = false;
+    _monitoringConsentGranted = false;
+    _monitoringConsentVersion = '';
+    removeMonitoringModal();
 }
 
 /**

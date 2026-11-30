@@ -1,12 +1,12 @@
-"""Tests for benchmark PII anonymization."""
+"""Tests for monitoring PII anonymization."""
 
-from abstracts_explorer.benchmark.pii import (
+from abstracts_explorer.monitoring.pii import (
     PIIAnonymizer,
     PIISpan,
     RegexPIIDetector,
     build_pii_anonymizer,
 )
-from abstracts_explorer.benchmark.constants import REDACTION_STRATEGY_TAG
+from abstracts_explorer.monitoring.constants import REDACTION_STRATEGY_TAG
 
 
 class _FakeDetector:

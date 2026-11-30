@@ -1,5 +1,5 @@
 """
-Benchmark conversation, message, and guard telemetry repositories.
+Monitoring conversation, message, and guard telemetry repositories.
 """
 
 import logging
@@ -8,13 +8,13 @@ from typing import Any, Dict, List, Optional, cast
 
 from sqlalchemy import delete, func, select
 
-from abstracts_explorer.benchmark.constants import (
+from abstracts_explorer.monitoring.constants import (
     REVIEW_STATUS_APPROVED,
     REVIEW_STATUSES,
 )
 from abstracts_explorer.db_models import (
-    ChatBenchmarkConversation,
-    ChatBenchmarkMessage,
+    ChatMonitoringConversation,
+    ChatMonitoringMessage,
     GuardTelemetryDaily,
 )
 from abstracts_explorer.db.session import SessionMixin
@@ -24,15 +24,15 @@ from abstracts_explorer.utils.time_utils import utcnow
 logger = logging.getLogger(__name__)
 
 
-class BenchmarkMixin(SessionMixin):
-    """Repositories for consent-gated benchmark data and guard telemetry."""
+class MonitoringMixin(SessionMixin):
+    """Repositories for consent-gated monitoring data and guard telemetry."""
 
     # ------------------------------------------------------------------ #
     #  Conversations                                                      #
     # ------------------------------------------------------------------ #
 
     @require_writable()
-    def ensure_benchmark_conversation(
+    def ensure_monitoring_conversation(
         self,
         conversation_id: str,
         *,
@@ -41,7 +41,7 @@ class BenchmarkMixin(SessionMixin):
         chat_model: Optional[str] = None,
     ) -> bool:
         """
-        Create a benchmark conversation row if it does not exist yet.
+        Create a monitoring conversation row if it does not exist yet.
 
         Parameters
         ----------
@@ -60,11 +60,11 @@ class BenchmarkMixin(SessionMixin):
             ``True`` when a new row was created, ``False`` when it existed.
         """
         try:
-            existing = self.session.get(ChatBenchmarkConversation, conversation_id)
+            existing = self.session.get(ChatMonitoringConversation, conversation_id)
             if existing is not None:
                 return False
             self.session.add(
-                ChatBenchmarkConversation(
+                ChatMonitoringConversation(
                     id=conversation_id,
                     consent_version=consent_version,
                     source=source,
@@ -75,11 +75,11 @@ class BenchmarkMixin(SessionMixin):
             return True
         except Exception as e:
             self._rollback()
-            raise self._db_error("Failed to create benchmark conversation", e)
+            raise self._db_error("Failed to create monitoring conversation", e)
 
-    def get_benchmark_conversation(self, conversation_id: str) -> Optional[Dict[str, Any]]:
+    def get_monitoring_conversation(self, conversation_id: str) -> Optional[Dict[str, Any]]:
         """
-        Return one benchmark conversation as a dict, or ``None``.
+        Return one monitoring conversation as a dict, or ``None``.
 
         Parameters
         ----------
@@ -92,12 +92,12 @@ class BenchmarkMixin(SessionMixin):
             Conversation fields.
         """
         try:
-            row = self.session.get(ChatBenchmarkConversation, conversation_id)
+            row = self.session.get(ChatMonitoringConversation, conversation_id)
             return _conversation_to_dict(row) if row is not None else None
         except Exception as e:
-            raise self._db_error("Failed to read benchmark conversation", e)
+            raise self._db_error("Failed to read monitoring conversation", e)
 
-    def get_benchmark_conversations(
+    def get_monitoring_conversations(
         self,
         *,
         review_status: Optional[str] = None,
@@ -106,7 +106,7 @@ class BenchmarkMixin(SessionMixin):
         offset: int = 0,
     ) -> List[Dict[str, Any]]:
         """
-        List benchmark conversations.
+        List monitoring conversations.
 
         Parameters
         ----------
@@ -126,14 +126,14 @@ class BenchmarkMixin(SessionMixin):
             Conversation summaries ordered newest first.
         """
         try:
-            stmt = select(ChatBenchmarkConversation)
+            stmt = select(ChatMonitoringConversation)
             if review_status is not None:
                 if review_status not in REVIEW_STATUSES:
                     raise ValueError(f"Invalid review status: {review_status}")
-                stmt = stmt.where(ChatBenchmarkConversation.review_status == review_status)
+                stmt = stmt.where(ChatMonitoringConversation.review_status == review_status)
             elif not include_all:
-                stmt = stmt.where(ChatBenchmarkConversation.review_status == REVIEW_STATUS_APPROVED)
-            stmt = stmt.order_by(ChatBenchmarkConversation.started_at.desc(), ChatBenchmarkConversation.id)
+                stmt = stmt.where(ChatMonitoringConversation.review_status == REVIEW_STATUS_APPROVED)
+            stmt = stmt.order_by(ChatMonitoringConversation.started_at.desc(), ChatMonitoringConversation.id)
             if offset:
                 stmt = stmt.offset(offset)
             if limit is not None:
@@ -142,10 +142,10 @@ class BenchmarkMixin(SessionMixin):
         except ValueError:
             raise
         except Exception as e:
-            raise self._db_error("Failed to list benchmark conversations", e)
+            raise self._db_error("Failed to list monitoring conversations", e)
 
     @require_writable()
-    def set_benchmark_review_status(self, conversation_id: str, status: str) -> bool:
+    def set_monitoring_review_status(self, conversation_id: str, status: str) -> bool:
         """
         Set the curation status of a conversation.
 
@@ -169,7 +169,7 @@ class BenchmarkMixin(SessionMixin):
         if status not in REVIEW_STATUSES:
             raise ValueError(f"Invalid review status: {status}")
         try:
-            row = self.session.get(ChatBenchmarkConversation, conversation_id)
+            row = self.session.get(ChatMonitoringConversation, conversation_id)
             if row is None:
                 return False
             setattr(row, "review_status", status)
@@ -177,12 +177,12 @@ class BenchmarkMixin(SessionMixin):
             return True
         except Exception as e:
             self._rollback()
-            raise self._db_error("Failed to update benchmark review status", e)
+            raise self._db_error("Failed to update monitoring review status", e)
 
     @require_writable()
-    def delete_benchmark_conversation(self, conversation_id: str) -> int:
+    def delete_monitoring_conversation(self, conversation_id: str) -> int:
         """
-        Permanently delete a benchmark conversation and its messages.
+        Permanently delete a monitoring conversation and its messages.
 
         Parameters
         ----------
@@ -196,21 +196,21 @@ class BenchmarkMixin(SessionMixin):
         """
         try:
             self.session.execute(
-                delete(ChatBenchmarkMessage).where(ChatBenchmarkMessage.conversation_id == conversation_id)
+                delete(ChatMonitoringMessage).where(ChatMonitoringMessage.conversation_id == conversation_id)
             )
             result = self.session.execute(
-                delete(ChatBenchmarkConversation).where(ChatBenchmarkConversation.id == conversation_id)
+                delete(ChatMonitoringConversation).where(ChatMonitoringConversation.id == conversation_id)
             )
             self.session.commit()
             return int(getattr(result, "rowcount", 0) or 0)
         except Exception as e:
             self._rollback()
-            raise self._db_error("Failed to delete benchmark conversation", e)
+            raise self._db_error("Failed to delete monitoring conversation", e)
 
     @require_writable()
-    def purge_benchmark_conversations(self, older_than_days: int) -> int:
+    def purge_monitoring_conversations(self, older_than_days: int) -> int:
         """
-        Delete benchmark conversations older than a retention window.
+        Delete monitoring conversations older than a retention window.
 
         Parameters
         ----------
@@ -229,8 +229,8 @@ class BenchmarkMixin(SessionMixin):
         try:
             ids: List[str] = list(
                 self.session.execute(
-                    select(ChatBenchmarkConversation.id).where(
-                        cast(Any, ChatBenchmarkConversation.started_at) < cutoff
+                    select(ChatMonitoringConversation.id).where(
+                        cast(Any, ChatMonitoringConversation.started_at) < cutoff
                     )
                 )
                 .scalars()
@@ -238,21 +238,21 @@ class BenchmarkMixin(SessionMixin):
             )
             if not ids:
                 return 0
-            self.session.execute(delete(ChatBenchmarkMessage).where(ChatBenchmarkMessage.conversation_id.in_(ids)))
+            self.session.execute(delete(ChatMonitoringMessage).where(ChatMonitoringMessage.conversation_id.in_(ids)))
             result = self.session.execute(
-                delete(ChatBenchmarkConversation).where(ChatBenchmarkConversation.id.in_(ids))
+                delete(ChatMonitoringConversation).where(ChatMonitoringConversation.id.in_(ids))
             )
             self.session.commit()
             return int(getattr(result, "rowcount", 0) or 0)
         except Exception as e:
             self._rollback()
-            raise self._db_error("Failed to purge benchmark conversations", e)
+            raise self._db_error("Failed to purge monitoring conversations", e)
 
     # ------------------------------------------------------------------ #
     #  Messages                                                           #
     # ------------------------------------------------------------------ #
 
-    def next_benchmark_turn_index(self, conversation_id: str) -> int:
+    def next_monitoring_turn_index(self, conversation_id: str) -> int:
         """
         Return the next zero-based turn index for a conversation.
 
@@ -269,18 +269,18 @@ class BenchmarkMixin(SessionMixin):
         try:
             count = self.session.execute(
                 select(func.count())
-                .select_from(ChatBenchmarkMessage)
+                .select_from(ChatMonitoringMessage)
                 .where(
-                    ChatBenchmarkMessage.conversation_id == conversation_id,
-                    ChatBenchmarkMessage.role == "user",
+                    ChatMonitoringMessage.conversation_id == conversation_id,
+                    ChatMonitoringMessage.role == "user",
                 )
             ).scalar_one()
             return int(count or 0)
         except Exception as e:
-            raise self._db_error("Failed to count benchmark turns", e)
+            raise self._db_error("Failed to count monitoring turns", e)
 
     @require_writable()
-    def add_benchmark_message(
+    def add_monitoring_message(
         self,
         conversation_id: str,
         turn_index: int,
@@ -295,7 +295,7 @@ class BenchmarkMixin(SessionMixin):
         rating: Optional[str] = None,
     ) -> int:
         """
-        Insert one message into a benchmark conversation.
+        Insert one message into a monitoring conversation.
 
         Parameters
         ----------
@@ -329,7 +329,7 @@ class BenchmarkMixin(SessionMixin):
         """
         guard = guard or {}
         try:
-            message = ChatBenchmarkMessage(
+            message = ChatMonitoringMessage(
                 conversation_id=conversation_id,
                 turn_index=turn_index,
                 role=role,
@@ -351,10 +351,10 @@ class BenchmarkMixin(SessionMixin):
             return cast(int, message.id)
         except Exception as e:
             self._rollback()
-            raise self._db_error("Failed to add benchmark message", e)
+            raise self._db_error("Failed to add monitoring message", e)
 
     @require_writable()
-    def finish_benchmark_turn(self, conversation_id: str) -> None:
+    def finish_monitoring_turn(self, conversation_id: str) -> None:
         """
         Mark a conversation as recently active.
 
@@ -364,17 +364,17 @@ class BenchmarkMixin(SessionMixin):
             Conversation identifier.
         """
         try:
-            row = self.session.get(ChatBenchmarkConversation, conversation_id)
+            row = self.session.get(ChatMonitoringConversation, conversation_id)
             if row is None:
                 return
             setattr(row, "ended_at", utcnow())
             self.session.commit()
         except Exception as e:
             self._rollback()
-            raise self._db_error("Failed to update benchmark conversation", e)
+            raise self._db_error("Failed to update monitoring conversation", e)
 
     @require_writable()
-    def update_benchmark_rating(self, conversation_id: str, turn_index: int, rating: str) -> bool:
+    def update_monitoring_rating(self, conversation_id: str, turn_index: int, rating: str) -> bool:
         """
         Set the thumbs rating of the assistant message for a turn.
 
@@ -401,10 +401,10 @@ class BenchmarkMixin(SessionMixin):
             raise ValueError(f"Invalid rating: {rating}. Must be 'up' or 'down'.")
         try:
             row = self.session.execute(
-                select(ChatBenchmarkMessage).where(
-                    ChatBenchmarkMessage.conversation_id == conversation_id,
-                    ChatBenchmarkMessage.turn_index == turn_index,
-                    ChatBenchmarkMessage.role == "assistant",
+                select(ChatMonitoringMessage).where(
+                    ChatMonitoringMessage.conversation_id == conversation_id,
+                    ChatMonitoringMessage.turn_index == turn_index,
+                    ChatMonitoringMessage.role == "assistant",
                 )
             ).scalar_one_or_none()
             if row is None:
@@ -414,9 +414,9 @@ class BenchmarkMixin(SessionMixin):
             return True
         except Exception as e:
             self._rollback()
-            raise self._db_error("Failed to update benchmark rating", e)
+            raise self._db_error("Failed to update monitoring rating", e)
 
-    def get_benchmark_messages(self, conversation_id: str) -> List[Dict[str, Any]]:
+    def get_monitoring_messages(self, conversation_id: str) -> List[Dict[str, Any]]:
         """
         Return the messages of a conversation ordered by turn and role.
 
@@ -433,29 +433,29 @@ class BenchmarkMixin(SessionMixin):
         try:
             rows = (
                 self.session.execute(
-                    select(ChatBenchmarkMessage)
-                    .where(ChatBenchmarkMessage.conversation_id == conversation_id)
-                    .order_by(ChatBenchmarkMessage.turn_index, ChatBenchmarkMessage.id)
+                    select(ChatMonitoringMessage)
+                    .where(ChatMonitoringMessage.conversation_id == conversation_id)
+                    .order_by(ChatMonitoringMessage.turn_index, ChatMonitoringMessage.id)
                 )
                 .scalars()
                 .all()
             )
             return [_message_to_dict(row) for row in rows]
         except Exception as e:
-            raise self._db_error("Failed to read benchmark messages", e)
+            raise self._db_error("Failed to read monitoring messages", e)
 
     # ------------------------------------------------------------------ #
     #  Export and statistics                                              #
     # ------------------------------------------------------------------ #
 
-    def export_benchmark_dataset(
+    def export_monitoring_dataset(
         self,
         *,
         only_approved: bool = False,
         limit: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Export benchmark conversations with their messages.
+        Export monitoring conversations with their messages.
 
         Parameters
         ----------
@@ -469,21 +469,21 @@ class BenchmarkMixin(SessionMixin):
         list of dict
             Each entry has ``conversation`` and ``messages`` keys.
         """
-        conversations = self.get_benchmark_conversations(
+        conversations = self.get_monitoring_conversations(
             include_all=not only_approved,
             limit=limit,
         )
         return [
             {
                 "conversation": conversation,
-                "messages": self.get_benchmark_messages(conversation["id"]),
+                "messages": self.get_monitoring_messages(conversation["id"]),
             }
             for conversation in conversations
         ]
 
-    def get_benchmark_stats(self) -> Dict[str, Any]:
+    def get_monitoring_stats(self) -> Dict[str, Any]:
         """
-        Return summary statistics for captured benchmark data.
+        Return summary statistics for captured monitoring data.
 
         Returns
         -------
@@ -492,26 +492,28 @@ class BenchmarkMixin(SessionMixin):
             counts.
         """
         try:
-            conversations = self.session.execute(select(ChatBenchmarkConversation)).scalars().all()
+            conversations = self.session.execute(select(ChatMonitoringConversation)).scalars().all()
             by_status: Dict[str, int] = {status: 0 for status in REVIEW_STATUSES}
             for row in conversations:
                 current = str(getattr(row, "review_status", ""))
                 by_status[current] = by_status.get(current, 0) + 1
 
             total_messages = int(
-                self.session.execute(select(func.count()).select_from(ChatBenchmarkMessage)).scalar_one() or 0
+                self.session.execute(select(func.count()).select_from(ChatMonitoringMessage)).scalar_one() or 0
             )
             rated_up = int(
                 self.session.execute(
-                    select(func.count()).select_from(ChatBenchmarkMessage).where(ChatBenchmarkMessage.rating == "up")
+                    select(func.count())
+                    .select_from(ChatMonitoringMessage)
+                    .where(ChatMonitoringMessage.rating == "up")
                 ).scalar_one()
                 or 0
             )
             rated_down = int(
                 self.session.execute(
                     select(func.count())
-                    .select_from(ChatBenchmarkMessage)
-                    .where(ChatBenchmarkMessage.rating == "down")
+                    .select_from(ChatMonitoringMessage)
+                    .where(ChatMonitoringMessage.rating == "down")
                 ).scalar_one()
                 or 0
             )
@@ -523,7 +525,7 @@ class BenchmarkMixin(SessionMixin):
                 "rated_down": rated_down,
             }
         except Exception as e:
-            raise self._db_error("Failed to read benchmark statistics", e)
+            raise self._db_error("Failed to read monitoring statistics", e)
 
     # ------------------------------------------------------------------ #
     #  Guard telemetry                                                    #
@@ -659,7 +661,7 @@ class BenchmarkMixin(SessionMixin):
             raise self._db_error("Failed to read guard telemetry", e)
 
 
-def _conversation_to_dict(row: ChatBenchmarkConversation) -> Dict[str, Any]:
+def _conversation_to_dict(row: ChatMonitoringConversation) -> Dict[str, Any]:
     """Convert a conversation ORM row to a plain dict."""
     return {
         "id": row.id,
@@ -674,7 +676,7 @@ def _conversation_to_dict(row: ChatBenchmarkConversation) -> Dict[str, Any]:
     }
 
 
-def _message_to_dict(row: ChatBenchmarkMessage) -> Dict[str, Any]:
+def _message_to_dict(row: ChatMonitoringMessage) -> Dict[str, Any]:
     """Convert a message ORM row to a plain dict."""
     return {
         "id": row.id,

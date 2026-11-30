@@ -36,8 +36,8 @@ _WRITE_COMMAND_PATHS: frozenset[tuple[str, ...]] = frozenset(
         ("eval", "clear-pairs"),
         ("eval", "clear-results"),
         ("feedback", "clear"),
-        ("benchmark", "review"),
-        ("benchmark", "purge"),
+        ("monitoring", "review"),
+        ("monitoring", "purge"),
     }
 )
 

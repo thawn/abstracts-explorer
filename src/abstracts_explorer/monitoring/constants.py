@@ -1,7 +1,7 @@
-"""Constants for GDPR-compliant benchmark data collection."""
+"""Constants for GDPR-compliant monitoring data collection."""
 
-DEFAULT_BENCHMARK_CONSENT_VERSION = "1"
-DEFAULT_BENCHMARK_RETENTION_DAYS = 730
+DEFAULT_MONITORING_CONSENT_VERSION = "1"
+DEFAULT_MONITORING_RETENTION_DAYS = 730
 
 DEFAULT_REDACTION_MODEL = "bardsai/eu-pii-anonimization-multilang-v3"
 

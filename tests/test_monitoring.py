@@ -1,15 +1,15 @@
-"""Tests for the benchmark database repositories and persistence service."""
+"""Tests for the monitoring database repositories and persistence service."""
 
 from datetime import date
 
 import pytest
 
-from abstracts_explorer.benchmark.constants import (
+from abstracts_explorer.monitoring.constants import (
     REVIEW_STATUS_APPROVED,
     REVIEW_STATUS_PENDING,
     REVIEW_STATUS_REJECTED,
 )
-from abstracts_explorer.benchmark.service import persist_chat_turn, record_guard_telemetry
+from abstracts_explorer.monitoring.service import persist_chat_turn, record_guard_telemetry
 from abstracts_explorer.config import get_config
 
 _GUARD = {
@@ -32,9 +32,9 @@ def pii_regex_only(monkeypatch):
 
 
 def test_ensure_conversation_is_idempotent(connected_db):
-    assert connected_db.ensure_benchmark_conversation("c1", consent_version="1") is True
-    assert connected_db.ensure_benchmark_conversation("c1", consent_version="1") is False
-    conversation = connected_db.get_benchmark_conversation("c1")
+    assert connected_db.ensure_monitoring_conversation("c1", consent_version="1") is True
+    assert connected_db.ensure_monitoring_conversation("c1", consent_version="1") is False
+    conversation = connected_db.get_monitoring_conversation("c1")
     assert conversation is not None
     assert conversation["review_status"] == REVIEW_STATUS_PENDING
 
@@ -52,7 +52,7 @@ def test_persist_chat_turn_redacts_and_stores_guard(connected_db, pii_regex_only
     )
 
     assert turn == 0
-    messages = connected_db.get_benchmark_messages("conv-1")
+    messages = connected_db.get_monitoring_messages("conv-1")
     assert [m["role"] for m in messages] == ["user", "assistant"]
     user = messages[0]
     assert "jane.doe@example.com" not in user["text"]
@@ -80,7 +80,7 @@ def test_second_turn_gets_next_index(connected_db, pii_regex_only):
         config=pii_regex_only,
     )
     assert turn == 1
-    assert len(connected_db.get_benchmark_messages("conv-2")) == 4
+    assert len(connected_db.get_monitoring_messages("conv-2")) == 4
 
 
 def test_rating_and_review(connected_db, pii_regex_only):
@@ -92,18 +92,18 @@ def test_rating_and_review(connected_db, pii_regex_only):
         guard=_GUARD,
         config=pii_regex_only,
     )
-    assert connected_db.update_benchmark_rating("conv-3", turn, "up") is True
-    assert connected_db.update_benchmark_rating("conv-3", turn, "down") is True
-    assert connected_db.update_benchmark_rating("conv-3", 99, "up") is False
+    assert connected_db.update_monitoring_rating("conv-3", turn, "up") is True
+    assert connected_db.update_monitoring_rating("conv-3", turn, "down") is True
+    assert connected_db.update_monitoring_rating("conv-3", 99, "up") is False
     with pytest.raises(ValueError):
-        connected_db.update_benchmark_rating("conv-3", turn, "sideways")
+        connected_db.update_monitoring_rating("conv-3", turn, "sideways")
 
-    assert connected_db.set_benchmark_review_status("conv-3", REVIEW_STATUS_APPROVED) is True
-    assert connected_db.get_benchmark_conversation("conv-3")["review_status"] == REVIEW_STATUS_APPROVED
+    assert connected_db.set_monitoring_review_status("conv-3", REVIEW_STATUS_APPROVED) is True
+    assert connected_db.get_monitoring_conversation("conv-3")["review_status"] == REVIEW_STATUS_APPROVED
     with pytest.raises(ValueError):
-        connected_db.set_benchmark_review_status("conv-3", "maybe")
+        connected_db.set_monitoring_review_status("conv-3", "maybe")
 
-    stats = connected_db.get_benchmark_stats()
+    stats = connected_db.get_monitoring_stats()
     assert stats["conversations"] == 1
     assert stats["by_review_status"][REVIEW_STATUS_APPROVED] == 1
     assert stats["rated_down"] == 1
@@ -119,13 +119,13 @@ def test_export_only_approved(connected_db, pii_regex_only):
             guard=_GUARD,
             config=pii_regex_only,
         )
-    connected_db.set_benchmark_review_status("conv-a", REVIEW_STATUS_APPROVED)
-    connected_db.set_benchmark_review_status("conv-b", REVIEW_STATUS_REJECTED)
+    connected_db.set_monitoring_review_status("conv-a", REVIEW_STATUS_APPROVED)
+    connected_db.set_monitoring_review_status("conv-b", REVIEW_STATUS_REJECTED)
 
-    approved = connected_db.export_benchmark_dataset(only_approved=True)
+    approved = connected_db.export_monitoring_dataset(only_approved=True)
     assert [entry["conversation"]["id"] for entry in approved] == ["conv-a"]
 
-    everything = connected_db.export_benchmark_dataset(only_approved=False)
+    everything = connected_db.export_monitoring_dataset(only_approved=False)
     assert len(everything) == 2
 
 
@@ -138,8 +138,8 @@ def test_delete_and_purge(connected_db, pii_regex_only):
         guard=_GUARD,
         config=pii_regex_only,
     )
-    assert connected_db.delete_benchmark_conversation("conv-del") == 1
-    assert connected_db.get_benchmark_messages("conv-del") == []
+    assert connected_db.delete_monitoring_conversation("conv-del") == 1
+    assert connected_db.get_monitoring_messages("conv-del") == []
 
     persist_chat_turn(
         connected_db,
@@ -149,8 +149,8 @@ def test_delete_and_purge(connected_db, pii_regex_only):
         guard=_GUARD,
         config=pii_regex_only,
     )
-    assert connected_db.purge_benchmark_conversations(0) == 1
-    assert connected_db.get_benchmark_conversation("conv-old") is None
+    assert connected_db.purge_monitoring_conversations(0) == 1
+    assert connected_db.get_monitoring_conversation("conv-old") is None
 
 
 def test_guard_telemetry_aggregates(connected_db):

@@ -423,12 +423,12 @@ class EvalResult(Base):
         )
 
 
-class ChatBenchmarkConversation(Base):
+class ChatMonitoringConversation(Base):
     """
-    Consent-gated benchmark conversation.
+    Consent-gated monitoring conversation.
 
     One row groups all turns of a chat conversation captured after the user
-    consented to benchmark data collection.  The ``id`` is a random UUID that
+    consented to monitoring data collection.  The ``id`` is a random UUID that
     is also held by the client so the user can delete their data.
 
     Attributes
@@ -453,7 +453,7 @@ class ChatBenchmarkConversation(Base):
         Row creation timestamp.
     """
 
-    __tablename__ = "chat_benchmark_conversations"
+    __tablename__ = "chat_monitoring_conversations"
 
     id = Column(String(36), primary_key=True)
     source = Column(String(32), nullable=False, default="web")
@@ -466,16 +466,16 @@ class ChatBenchmarkConversation(Base):
     donated_at = timestamp_column()
 
     def __repr__(self) -> str:
-        """String representation of ChatBenchmarkConversation."""
+        """String representation of ChatMonitoringConversation."""
         return (
-            f"<ChatBenchmarkConversation(id='{self.id}', source='{self.source}', "
+            f"<ChatMonitoringConversation(id='{self.id}', source='{self.source}', "
             f"review_status='{self.review_status}')>"
         )
 
 
-class ChatBenchmarkMessage(Base):
+class ChatMonitoringMessage(Base):
     """
-    One redacted message of a benchmark conversation.
+    One redacted message of a monitoring conversation.
 
     User turns carry the Ollaya guard classification; assistant turns carry an
     optional thumbs up/down rating.  Text is always the anonymized version.
@@ -485,7 +485,7 @@ class ChatBenchmarkMessage(Base):
     id : int
         Auto-incrementing primary key.
     conversation_id : str
-        Foreign key to :class:`ChatBenchmarkConversation`.
+        Foreign key to :class:`ChatMonitoringConversation`.
     turn_index : int
         Zero-based conversation turn (shared by the user and assistant rows).
     role : str
@@ -518,15 +518,15 @@ class ChatBenchmarkMessage(Base):
         Row creation timestamp.
     """
 
-    __tablename__ = "chat_benchmark_messages"
+    __tablename__ = "chat_monitoring_messages"
     __table_args__ = (
-        UniqueConstraint("conversation_id", "turn_index", "role", name="uq_chat_benchmark_message_turn"),
+        UniqueConstraint("conversation_id", "turn_index", "role", name="uq_chat_monitoring_message_turn"),
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     conversation_id = Column(
         String(36),
-        ForeignKey("chat_benchmark_conversations.id", ondelete="CASCADE"),
+        ForeignKey("chat_monitoring_conversations.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -547,9 +547,9 @@ class ChatBenchmarkMessage(Base):
     created_at = timestamp_column()
 
     def __repr__(self) -> str:
-        """String representation of ChatBenchmarkMessage."""
+        """String representation of ChatMonitoringMessage."""
         return (
-            f"<ChatBenchmarkMessage(id={self.id}, conv='{self.conversation_id}', "
+            f"<ChatMonitoringMessage(id={self.id}, conv='{self.conversation_id}', "
             f"turn={self.turn_index}, role='{self.role}')>"
         )
 
@@ -631,7 +631,7 @@ __all__ = [
     "ChatDonation",
     "EvalQAPair",
     "EvalResult",
-    "ChatBenchmarkConversation",
-    "ChatBenchmarkMessage",
+    "ChatMonitoringConversation",
+    "ChatMonitoringMessage",
     "GuardTelemetryDaily",
 ]

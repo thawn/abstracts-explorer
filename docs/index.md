@@ -86,7 +86,7 @@ usage
 docker
 installation
 configuration
-benchmark
+monitoring
 registry
 plugins
 cli_reference

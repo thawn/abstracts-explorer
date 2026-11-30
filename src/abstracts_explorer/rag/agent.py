@@ -680,7 +680,7 @@ class AgentMixin:
     def _record_guard_telemetry(self, decision: GuardDecision) -> None:
         """Record a text-free aggregate guard observation when enabled."""
         try:
-            from abstracts_explorer.benchmark.service import record_guard_telemetry
+            from abstracts_explorer.monitoring.service import record_guard_telemetry
 
             record_guard_telemetry(
                 self.database,

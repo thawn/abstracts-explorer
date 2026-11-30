@@ -1,10 +1,10 @@
 """
-PII detection and surrogate anonymization for benchmark data.
+PII detection and surrogate anonymization for monitoring data.
 
 User chat text is never stored verbatim.  The :class:`PIIAnonymizer` detects
 personally identifiable information (PII) and replaces each span with a
 type-consistent synthetic surrogate (for example a real-looking fake name or
-email address) so the benchmark text stays natural while the original value is
+email address) so the monitoring text stays natural while the original value is
 discarded.
 
 Detection uses a multilingual transformer token-classifier when the optional
@@ -25,7 +25,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple
 
-from abstracts_explorer.benchmark.constants import (
+from abstracts_explorer.monitoring.constants import (
     DEFAULT_REDACTION_MODEL,
     DEFAULT_REDACTION_STRATEGY,
     REDACTION_STRATEGY_TAG,

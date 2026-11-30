@@ -495,19 +495,19 @@ abstracts-explorer papers chat
 - Keep authentication tokens secure
 - Use environment variables in production environments
 
-### Benchmark Data Collection (GDPR)
+### Monitoring Data Collection (GDPR)
 
 The web UI can capture chat conversations together with the Ollaya guard
-classification and thumbs up/down answer ratings for benchmarking. Collection is
+classification and thumbs up/down answer ratings for monitoring. Collection is
 **opt-in**: the chat window asks for consent the first time it opens, stores the
 decision in `localStorage`, and only persists data after the user accepts. All
-stored text is PII-redacted first. See [Benchmark dataset](benchmark.md) for the
+stored text is PII-redacted first. See [Monitoring dataset](monitoring.md) for the
 GDPR/DPIA checklist, erasure flow, and review workflow.
 
-- **BENCHMARK_COLLECTION_ENABLED**: Enable consent-gated capture (default: `false`). Set `true` to turn the feature on.
-- **BENCHMARK_CONSENT_VERSION**: Consent text version. Bump it to re-prompt all users (default: `1`).
-- **BENCHMARK_RETENTION_DAYS**: Retention window used by `benchmark purge` (default: `730`).
-- **BENCHMARK_INCLUDE_UNREVIEWED_DEFAULT**: Default for exports/reviews when no explicit flag is given (default: `true`).
+- **MONITORING_COLLECTION_ENABLED**: Enable consent-gated capture (default: `false`). Set `true` to turn the feature on.
+- **MONITORING_CONSENT_VERSION**: Consent text version. Bump it to re-prompt all users (default: `1`).
+- **MONITORING_RETENTION_DAYS**: Retention window used by `monitoring purge` (default: `730`).
+- **MONITORING_INCLUDE_UNREVIEWED_DEFAULT**: Default for exports/reviews when no explicit flag is given (default: `true`).
 - **PII_REDACTION_ENABLED**: Redact personal data before storage (default: `true`). Disabling it is not recommended.
 - **PII_REDACTION_MODEL**: Hugging Face token-classification model used for detection (default: `bardsai/eu-pii-anonimization-multilang-v3`). Set empty to use the built-in regex detector only.
 - **PII_REDACTION_STRATEGY**: `surrogate` replaces spans with type-consistent fake values; `tag` replaces them with `[LABEL]` (default: `surrogate`).
