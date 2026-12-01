@@ -252,6 +252,33 @@ def _build_tag(
     return tag
 
 
+def _extract_model_from_tag(tag: str) -> str:
+    """
+    Extract the embedding model component from an OCI tag.
+
+    OCI tags in this project have the format
+    ``{conference}[-year]_{model}_{version}``.  The model component may itself
+    contain underscores, so it is everything between the first and last
+    ``_``-separated components.
+
+    Parameters
+    ----------
+    tag : str
+        OCI tag string (without repository prefix).
+
+    Returns
+    -------
+    str
+        The sanitized model component, or *tag* unchanged when it cannot be
+        split into base, model, and version components.
+    """
+    _, sep, rest = tag.partition("_")
+    if not sep or not rest:
+        return tag
+    model, _, _ = rest.rpartition("_")
+    return model or rest
+
+
 def _parse_version_from_tag(tag: str) -> Optional[Version]:
     """
     Extract and parse the version component from an OCI tag.
@@ -400,7 +427,6 @@ class RegistryClient:
         from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
-            db.create_tables()
             return db.get_years(conference=conference)
 
     @staticmethod
@@ -416,7 +442,6 @@ class RegistryClient:
         from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
-            db.create_tables()
             return db.get_embedding_model()
 
     @staticmethod
@@ -452,33 +477,56 @@ class RegistryClient:
         # A year suffix is exactly 4 digits.
         return not (suffix.isdigit() and len(suffix) == 4)
 
-    def _find_best_matching_tag(self, tag: str) -> str:
+    def _find_best_matching_tag(
+        self,
+        tag: str,
+        *,
+        allow_embedding_model_mismatch: bool = False,
+    ) -> str:
         """
         Resolve *tag* to the best matching tag available in the registry.
 
         OCI tags in this project have the format
-        ``{conference}[-year]_{model}_{version}``.  When the exact tag does not
-        exist in the registry (e.g. because the local package version differs
-        from the version used when the artifact was pushed), this method strips
-        the version suffix and looks for other tags that share the same
-        ``{conference}[-year]_{model}`` prefix.  The candidate with the
-        lexicographically highest version suffix is returned.
+        ``{conference}[-year]_{model}_{version}``.  Resolution happens in two
+        stages:
 
-        If the exact tag exists, it is returned unchanged.  If listing tags
-        fails or no prefix-matching candidate is found, *tag* is returned
-        unchanged so that the caller can still attempt the operation and
-        produce an informative error message.
+        1. When the exact tag does not exist (e.g. because the local package
+           version differs from the version used when the artifact was pushed),
+           the version suffix is replaced by the highest available version that
+           shares the same ``{conference}[-year]_{model}`` prefix.
+        2. When no tag with the same model exists, a tag with the same
+           ``{conference}[-year]`` base but a different embedding model is
+           considered.  This covers the same model being published under
+           different names on different backends (e.g. LM Studio vs. Ollama).
+
+        The conference/year base is never substituted; only the model name and
+        version may change.
 
         Parameters
         ----------
         tag : str
             OCI tag to resolve (without repository prefix, e.g.
             ``neurips-2024_my-model_0.4.2``).
+        allow_embedding_model_mismatch : bool, optional
+            When ``True``, a tag with a different embedding model name but the
+            same conference/year is returned when no same-model tag exists.
+            When ``False``, such a mismatch raises
+            :class:`EmbeddingModelMismatchError` so the caller can surface a
+            helpful message instead of a bare ``manifest unknown`` error.
 
         Returns
         -------
         str
-            The resolved tag.
+            The resolved tag.  If the exact tag exists it is returned
+            unchanged.  If listing tags fails or no candidate is found, *tag*
+            is returned unchanged so that the caller can still attempt the
+            operation and produce an informative error message.
+
+        Raises
+        ------
+        EmbeddingModelMismatchError
+            If a tag with the same conference/year but a different embedding
+            model exists and *allow_embedding_model_mismatch* is ``False``.
         """
         try:
             available_tags = self._client.get_tags(self.repository)
@@ -496,8 +544,8 @@ class RegistryClient:
         if "_" not in tag:
             return tag
 
-        # Only the version suffix may change.  The model component is part of
-        # the cache identity and must never be substituted.
+        # Stage 1: only the version suffix may change.  The model component is
+        # part of the cache identity and is preferred over a different model.
         prefix, _, _requested_version = tag.rpartition("_")
         candidates = [t for t in available_tags if t.rpartition("_")[0] == prefix]
         versions: List[Tuple[Version, str]] = []
@@ -505,11 +553,40 @@ class RegistryClient:
             candidate_version = _parse_version_from_tag(candidate)
             if candidate_version is not None:
                 versions.append((candidate_version, candidate))
-        if not versions:
+        if versions:
+            resolved = max(versions, key=lambda item: item[0])[1]
+            logger.debug("Tag '%s' not found; resolved to closest match '%s'", tag, resolved)
+            return resolved
+
+        # Stage 2: no tag for this model exists.  Look for a tag with the same
+        # conference/year base but a different embedding model name.
+        base = tag.partition("_")[0]
+        cross_model_candidates = [
+            t for t in available_tags if t.partition("_")[0] == base and t.rpartition("_")[0] != prefix
+        ]
+        cross_model_versions: List[Tuple[Version, str]] = []
+        for candidate in cross_model_candidates:
+            candidate_version = _parse_version_from_tag(candidate)
+            if candidate_version is not None:
+                cross_model_versions.append((candidate_version, candidate))
+        if not cross_model_versions:
             return tag
 
-        resolved = max(versions, key=lambda item: item[0])[1]
-        logger.debug("Tag '%s' not found; resolved to closest match '%s'", tag, resolved)
+        resolved = max(cross_model_versions, key=lambda item: (item[0], item[1]))[1]
+        if not allow_embedding_model_mismatch:
+            remote_model = self._get_manifest_embedding_model(f"{self.repository}:{resolved}")
+            if not remote_model:
+                remote_model = _extract_model_from_tag(resolved)
+            raise EmbeddingModelMismatchError(
+                local_model=_extract_model_from_tag(tag),
+                remote_model=remote_model,
+            )
+
+        logger.debug(
+            "Tag '%s' not found for this model; resolved to '%s' (different embedding model)",
+            tag,
+            resolved,
+        )
         return resolved
 
     def _get_manifest_embedding_model(self, target: str) -> Optional[str]:
@@ -563,7 +640,6 @@ class RegistryClient:
 
         # 1. Clear EmbeddingsMetadata and clustering cache from SQLite
         with DatabaseManager() as db:
-            db.create_tables()
             db.session.execute(sa_delete(EmbeddingsMetadata))
             db.clear_clustering_cache()
             db.session.commit()
@@ -594,7 +670,6 @@ class RegistryClient:
         paper_db_path = temp_dir / f"papers-{year}.db"
         hash_overrides: Dict[str, str] = {}
         with DatabaseManager() as db:
-            db.create_tables()
             exported_rows = db.export_papers_to_sqlite(
                 paper_db_path,
                 conference,
@@ -633,7 +708,6 @@ class RegistryClient:
         # --- clustering cache (separate layer) ---
         progress(f"Exporting clustering cache for {conference}/{year}...")
         with DatabaseManager() as db:
-            db.create_tables()
             cache_data = db.export_clustering_cache_to_json(conference, year)
         clustering_cache_count = len(cache_data.get("entries", []))
 
@@ -920,7 +994,6 @@ class RegistryClient:
 
         try:
             with DatabaseManager() as db:
-                db.create_tables()
                 old_papers = db.find_papers({"conference": conference, "year": year}, limit=0)
                 old_uids = [str(paper["uid"]) for paper in old_papers]
                 old_cache_backup = db.export_clustering_cache_to_json(conference, year)
@@ -943,7 +1016,6 @@ class RegistryClient:
             restore_errors: List[str] = []
             try:
                 with DatabaseManager() as db:
-                    db.create_tables()
                     db.delete_papers_by_conference_year(conference, year)
                     if old_papers:
                         restored = []
@@ -971,7 +1043,6 @@ class RegistryClient:
 
             try:
                 with DatabaseManager() as db:
-                    db.create_tables()
                     db.import_clustering_cache_from_json(
                         old_cache_backup,
                         conference,
@@ -994,7 +1065,6 @@ class RegistryClient:
         hash_overrides: Dict[str, str] = {}
         try:
             with DatabaseManager() as db:
-                db.create_tables()
                 db.import_papers_from_sqlite(
                     paper_db_file,
                     conference,
@@ -1035,7 +1105,6 @@ class RegistryClient:
         try:
             cache_data = json.loads(clustering_cache_file.read_text())  # type: ignore[union-attr]
             with DatabaseManager() as db:
-                db.create_tables()
                 clustering_cache_count = db.import_clustering_cache_from_json(
                     cache_data,
                     conference,
@@ -1759,7 +1828,10 @@ class RegistryClient:
             differs from the configured model.  After a successful import the local embedding
             model metadata is updated to match *embedding_model*.  Only use this option when
             the mismatch is caused by the same model having different names on different
-            backends (e.g. LM Studio vs. Ollama).  Default is ``False``.
+            backends (e.g. LM Studio vs. Ollama).  It also allows tag resolution to fall
+            back to an artifact with the same conference/year but a different model name,
+            which is required when the registry only publishes the artifact under the
+            alternative model name.  Default is ``False``.
 
         Returns
         -------
@@ -1793,7 +1865,10 @@ class RegistryClient:
         # differ from the version used when the artifact was pushed.  Resolve to
         # the closest matching tag so that both the manifest check and the pull
         # use a tag that actually exists.
-        resolved_tag = self._find_best_matching_tag(tag)
+        resolved_tag = self._find_best_matching_tag(
+            tag,
+            allow_embedding_model_mismatch=ignore_embedding_model_mismatch,
+        )
         if resolved_tag != tag:
             _progress(f"Tag '{tag}' not found in registry; using closest match '{resolved_tag}'")
             tag = resolved_tag
@@ -1958,7 +2033,6 @@ class RegistryClient:
         from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
-            db.create_tables()
             filters = db.get_conferences()
             conferences = sorted(filters)
         if not conferences:

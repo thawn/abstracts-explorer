@@ -1551,4 +1551,140 @@ def build_parser(config: Config) -> tuple[argparse.ArgumentParser, dict[str, arg
         help="Transport method: streamable-http (HTTP) or stdio (default: streamable-http)",
     )
 
+    # -------------------------------------------------------------------------
+    # monitoring
+    # -------------------------------------------------------------------------
+    monitoring_parser = _add_group(
+        subparsers,
+        "monitoring",
+        "Manage the consent-gated monitoring dataset",
+        description="""
+    Manage chat conversations captured for monitoring the input guard and
+    answer quality. All stored text is PII-redacted; conversations carry a
+    human review status.
+
+    Examples:
+      # Show dataset and guard telemetry statistics
+      abstracts-explorer monitoring stats
+
+      # List conversations
+      abstracts-explorer monitoring list
+
+      # Review pending conversations
+      abstracts-explorer monitoring review
+
+      # Export only human-approved conversations
+      abstracts-explorer monitoring export --only-approved --output data.jsonl
+
+      # Delete data older than 730 days
+      abstracts-explorer monitoring purge --older-than 730 --yes
+        """,
+    )
+    groups["monitoring"] = monitoring_parser
+    monitoring_subparsers = monitoring_parser.add_subparsers(
+        dest="monitoring_command", help="Monitoring sub-commands"
+    )
+
+    _add_leaf(
+        monitoring_subparsers,
+        "stats",
+        "monitoring_stats_command",
+        ("monitoring", "stats"),
+        help="Show monitoring dataset and guard telemetry statistics",
+    )
+
+    monitoring_list_parser = _add_leaf(
+        monitoring_subparsers,
+        "list",
+        "monitoring_list_command",
+        ("monitoring", "list"),
+        help="List captured monitoring conversations",
+    )
+    _add_monitoring_filter_args(monitoring_list_parser)
+
+    monitoring_review_parser = _add_leaf(
+        monitoring_subparsers,
+        "review",
+        "monitoring_review_command",
+        ("monitoring", "review"),
+        help="Interactively approve or reject monitoring conversations",
+    )
+    _add_monitoring_filter_args(monitoring_review_parser)
+
+    monitoring_export_parser = _add_leaf(
+        monitoring_subparsers,
+        "export",
+        "monitoring_export_command",
+        ("monitoring", "export"),
+        help="Export monitoring conversations as JSON lines",
+    )
+    monitoring_export_parser.add_argument(
+        "--output",
+        "-o",
+        type=str,
+        default=None,
+        help="Output file path (default: print JSON lines to stdout)",
+    )
+    monitoring_export_parser.add_argument(
+        "--only-approved",
+        action="store_true",
+        help="Export only human-approved conversations",
+    )
+    monitoring_export_parser.add_argument(
+        "--include-unreviewed",
+        dest="include_unreviewed",
+        action="store_true",
+        default=None,
+        help="Export all conversations regardless of review status (default: configured)",
+    )
+    monitoring_export_parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Maximum number of conversations to export",
+    )
+
+    monitoring_purge_parser = _add_leaf(
+        monitoring_subparsers,
+        "purge",
+        "monitoring_purge_command",
+        ("monitoring", "purge"),
+        help="Delete monitoring conversations older than the retention window",
+    )
+    monitoring_purge_parser.add_argument(
+        "--older-than",
+        type=int,
+        default=None,
+        help="Retention window in days (default: configured MONITORING_RETENTION_DAYS)",
+    )
+    monitoring_purge_parser.add_argument(
+        "--yes",
+        "-y",
+        action="store_true",
+        help="Skip confirmation prompt",
+    )
+
     return parser, groups
+
+
+def _add_monitoring_filter_args(parser: argparse.ArgumentParser) -> None:
+    """Add shared review-status and limit arguments for monitoring commands."""
+    parser.add_argument(
+        "--status",
+        choices=["pending", "approved", "rejected"],
+        default=None,
+        help="Filter by review status",
+    )
+    parser.add_argument(
+        "--include-unreviewed",
+        dest="include_unreviewed",
+        action="store_true",
+        default=None,
+        help="Include pending and rejected conversations (default: configured)",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Maximum number of conversations",
+    )

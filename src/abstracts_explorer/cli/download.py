@@ -206,7 +206,6 @@ def download_command(
                 _report_failed_downloads(json_path)
 
                 with DatabaseManager() as db:
-                    db.create_tables()
                     inserted = db.add_papers(papers)
                     print(f"✅ Loaded {len(inserted):,} papers into database")
                     if papers:

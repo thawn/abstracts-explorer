@@ -26,6 +26,7 @@ resource. Every top-level command is a noun group; subcommands are verbs.
 | `registry push/pull/list/update-conference-image/delete` | Push/pull data to/from OCI-compatible container registries |
 | `eval generate/verify/run/list/clear-pairs/clear-results` | Automatic evaluation of the RAG system |
 | `feedback stats/list/browse/clear` | Explore user feedback |
+| `monitoring stats/list/review/export/purge` | Manage the consent-gated monitoring dataset |
 
 ## Global options
 
@@ -876,6 +877,57 @@ usage: abstracts-explorer feedback clear [-h] [--type {chat,data,all}] [--yes]
 ```bash
 abstracts-explorer feedback clear
 abstracts-explorer feedback clear --type chat --yes
+```
+
+## monitoring
+
+Manage the consent-gated monitoring dataset (chat conversations, Ollaya guard
+classifications, and thumbs ratings). All stored text is PII-redacted.
+
+```text
+usage: abstracts-explorer monitoring [-h] {stats,list,review,export,purge} ...
+```
+
+### monitoring stats
+
+```bash
+abstracts-explorer monitoring stats
+```
+
+### monitoring list
+
+```bash
+abstracts-explorer monitoring list
+abstracts-explorer monitoring list --status pending --limit 20
+```
+
+### monitoring review
+
+Interactively approve or reject conversations.
+
+```bash
+abstracts-explorer monitoring review
+abstracts-explorer monitoring review --status pending
+```
+
+### monitoring export
+
+```text
+usage: abstracts-explorer monitoring export [-h] [--output OUTPUT] [--only-approved]
+                                           [--include-unreviewed] [--limit LIMIT]
+```
+
+```bash
+abstracts-explorer monitoring export --only-approved -o approved.jsonl
+abstracts-explorer monitoring export --include-unreviewed -o all.jsonl
+```
+
+### monitoring purge
+
+Delete conversations older than the retention window.
+
+```bash
+abstracts-explorer monitoring purge --older-than 730 --yes
 ```
 
 ## Environment variables

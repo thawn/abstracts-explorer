@@ -33,14 +33,18 @@ The `DatabaseManager` class handles all database operations including:
 configuration (`PAPER_DB`). Papers are added as validated `LightweightPaper`
 objects.
 
+The connection and schema are initialized lazily: the first database access
+(through `db.session` or any method that uses it) connects and applies pending
+migrations automatically. Call `create_tables()` explicitly only when you need
+schema readiness before issuing a query, for example at application startup to
+fail fast on migration errors.
+
 ```python
 from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.plugin import LightweightPaper
 
 db = DatabaseManager()
 with db:
-    db.create_tables()
-
     paper = LightweightPaper(
         title="Example Paper",
         authors=["John Doe", "Jane Smith"],

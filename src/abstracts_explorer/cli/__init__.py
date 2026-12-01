@@ -24,6 +24,13 @@ if TYPE_CHECKING:
         add_conference_year_args,
         setup_logging,
     )
+    from abstracts_explorer.cli.monitoring import (
+        monitoring_export_command,
+        monitoring_list_command,
+        monitoring_purge_command,
+        monitoring_review_command,
+        monitoring_stats_command,
+    )
     from abstracts_explorer.cli.clustering import (
         clear_clustering_cache_command,
         cluster_embeddings_command,
@@ -89,6 +96,11 @@ _LAZY_IMPORTS = {
     "_validate_embeddings_db": "abstracts_explorer.cli._common",
     "add_conference_year_args": "abstracts_explorer.cli._common",
     "setup_logging": "abstracts_explorer.cli._common",
+    "monitoring_export_command": "abstracts_explorer.cli.monitoring",
+    "monitoring_list_command": "abstracts_explorer.cli.monitoring",
+    "monitoring_purge_command": "abstracts_explorer.cli.monitoring",
+    "monitoring_review_command": "abstracts_explorer.cli.monitoring",
+    "monitoring_stats_command": "abstracts_explorer.cli.monitoring",
     "clear_clustering_cache_command": "abstracts_explorer.cli.clustering",
     "cluster_embeddings_command": "abstracts_explorer.cli.clustering",
     "pre_generate_clustering_command": "abstracts_explorer.cli.clustering",
@@ -172,6 +184,11 @@ __all__ = [
     "_validate_embeddings_db",
     "__version__",
     "add_conference_year_args",
+    "monitoring_export_command",
+    "monitoring_list_command",
+    "monitoring_purge_command",
+    "monitoring_review_command",
+    "monitoring_stats_command",
     "chat_command",
     "clear_clustering_cache_command",
     "cluster_embeddings_command",

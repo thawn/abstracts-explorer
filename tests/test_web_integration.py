@@ -1534,6 +1534,9 @@ class TestApiRouteInventory:
             "/api/export/interesting-papers",
             "/api/donate-data",
             "/api/donate-chat",
+            "/api/monitoring/consent",
+            "/api/monitoring/rating",
+            "/api/monitoring/forget",
         }
 
         assert rules == expected

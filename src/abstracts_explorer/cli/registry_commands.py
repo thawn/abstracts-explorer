@@ -252,7 +252,6 @@ def _registry_download_has_existing_data(conference: str, year: Optional[int]) -
     """
     try:
         with DatabaseManager() as db:
-            db.create_tables()
             conference_years = db.get_conference_years_from_db()
     except Exception as e:
         logger.warning("Could not inspect local data before registry pull: %s", e)

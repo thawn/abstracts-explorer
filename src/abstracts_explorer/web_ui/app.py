@@ -13,13 +13,26 @@ import sys
 import gzip
 import logging
 import json
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, cast
-from flask import Flask, Response, render_template, request, jsonify, send_file, abort, stream_with_context
+from flask import (
+    Flask,
+    Response,
+    render_template,
+    request,
+    jsonify,
+    send_file,
+    abort,
+    session,
+    stream_with_context,
+)
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from abstracts_explorer.db import normalize_model_name
 from abstracts_explorer.db.errors import DatabaseError
+from abstracts_explorer.monitoring.service import persist_chat_turn
 from abstracts_explorer.clustering import (
     DEFAULT_CLUSTERING_METHOD,
     DEFAULT_CLUSTERING_PARAMS,
@@ -734,6 +747,80 @@ def get_papers_batch():
     return jsonify({"papers": papers})
 
 
+_MONITORING_CONSENT_KEY = "monitoring_consent"
+_MONITORING_CONVERSATION_KEY = "monitoring_conversation_id"
+_MONITORING_CONVERSATIONS_KEY = "monitoring_conversation_ids"
+_MAX_TRACKED_CONVERSATIONS = 50
+
+
+def _monitoring_enabled(config) -> bool:
+    """Return whether monitoring capture can run (enabled and writable)."""
+    return bool(getattr(config, "monitoring_collection_enabled", False)) and not bool(
+        getattr(config, "read_only", False)
+    )
+
+
+def _monitoring_consent_granted(config) -> bool:
+    """Return ``True`` when this session has valid monitoring consent."""
+    consent = session.get(_MONITORING_CONSENT_KEY)
+    if not isinstance(consent, dict):
+        return False
+    return bool(consent.get("granted")) and consent.get("version") == config.monitoring_consent_version
+
+
+def _current_monitoring_conversation_id() -> str:
+    """Return (and create) the current monitoring conversation UUID."""
+    conversation_id = session.get(_MONITORING_CONVERSATION_KEY)
+    if not isinstance(conversation_id, str) or not conversation_id:
+        conversation_id = str(uuid.uuid4())
+        session[_MONITORING_CONVERSATION_KEY] = conversation_id
+        _track_monitoring_conversation(conversation_id)
+    return conversation_id
+
+
+def _track_monitoring_conversation(conversation_id: str) -> None:
+    """Remember a conversation UUID so the user can request erasure later."""
+    tracked = session.get(_MONITORING_CONVERSATIONS_KEY)
+    if not isinstance(tracked, list):
+        tracked = []
+    if conversation_id not in tracked:
+        tracked.append(conversation_id)
+        session[_MONITORING_CONVERSATIONS_KEY] = tracked[-_MAX_TRACKED_CONVERSATIONS:]
+
+
+def _rotate_monitoring_conversation() -> None:
+    """Start a fresh conversation on chat reset."""
+    session.pop(_MONITORING_CONVERSATION_KEY, None)
+
+
+def _persist_monitoring_turn(config, database, message: str, event: dict) -> None:
+    """Persist a completed turn when consent is granted; annotate the event."""
+    if not _monitoring_enabled(config) or not _monitoring_consent_granted(config):
+        return
+    conversation_id = _current_monitoring_conversation_id()
+    _track_monitoring_conversation(conversation_id)
+    guard = (event.get("metadata") or {}).get("guard")
+    try:
+        turn_index = persist_chat_turn(
+            database,
+            conversation_id=conversation_id,
+            user_message=message,
+            assistant_message=str(event.get("response", "")),
+            guard=guard,
+            guard_model=config.guard_model,
+            consent_version=config.monitoring_consent_version,
+            source="web",
+            chat_model=config.chat_model,
+            config=config,
+        )
+    except Exception:
+        logger.exception("Failed to persist monitoring chat turn")
+        return
+    event["conversation_id"] = conversation_id
+    event["turn_index"] = turn_index
+    event["monitoring"] = {"conversation_id": conversation_id, "turn_index": turn_index}
+
+
 @app.route("/api/chat", methods=["POST"])
 @api_error_handler
 def chat():
@@ -776,6 +863,10 @@ def chat():
 
     enforce_client_rate_limit(_client_id())
 
+    services.init_chat_session(reset=reset)
+    if _monitoring_enabled(config) and _monitoring_consent_granted(config):
+        _current_monitoring_conversation_id()
+
     def generate():
         try:
             database = services.get_database()
@@ -794,6 +885,7 @@ def chat():
                     event_name = event.pop("event", "message")
                     if event_name == "final":
                         event.setdefault("message", message)
+                        _persist_monitoring_turn(config, database, message, event)
                     elif event_name == "error":
                         event["message"] = "The chat request could not be completed. Please try again."
                     yield _sse_event(event_name, event)
@@ -823,6 +915,7 @@ def reset_chat():
         Success message
     """
     services.reset_chat_history()
+    _rotate_monitoring_conversation()
     return jsonify({"success": True, "message": "Conversation reset"})
 
 
@@ -1302,6 +1395,150 @@ def donate_chat():
             "id": donation_id,
         }
     )
+
+
+@app.route("/api/monitoring/consent", methods=["GET"])
+@api_error_handler
+def get_monitoring_consent():
+    """
+    Return the monitoring collection consent state for this session.
+
+    Returns
+    -------
+    dict
+        Whether collection is enabled, the active consent version, whether
+        consent was granted, and the current conversation UUID when granted.
+    """
+    config = services.get_config()
+    consent = session.get(_MONITORING_CONSENT_KEY)
+    granted = _monitoring_consent_granted(config)
+    return jsonify(
+        {
+            "enabled": _monitoring_enabled(config),
+            "version": config.monitoring_consent_version,
+            "granted": granted,
+            "stored_version": consent.get("version") if isinstance(consent, dict) else None,
+            "conversation_id": _current_monitoring_conversation_id() if granted else None,
+        }
+    )
+
+
+@app.route("/api/monitoring/consent", methods=["POST"])
+@api_error_handler
+def set_monitoring_consent():
+    """
+    Record or revoke monitoring data collection consent.
+
+    Expected JSON body:
+    - granted: bool - Whether the user consents.
+    - version: str (optional) - Consent text version shown to the user.
+
+    Returns
+    -------
+    dict
+        Updated consent state.
+    """
+    config = services.get_config()
+    data = get_json_object()
+    granted = coerce_bool(data.get("granted"), "granted")
+    version = data.get("version") or config.monitoring_consent_version
+
+    if not granted:
+        session.pop(_MONITORING_CONSENT_KEY, None)
+        return jsonify({"success": True, "granted": False})
+
+    if not _monitoring_enabled(config):
+        raise ApiError("Monitoring data collection is disabled", 403)
+    if version != config.monitoring_consent_version:
+        raise ApiError("Consent version mismatch; reload the page and try again", 400)
+
+    session[_MONITORING_CONSENT_KEY] = {
+        "granted": True,
+        "version": version,
+        "granted_at": datetime.now(timezone.utc).isoformat(),
+    }
+    conversation_id = _current_monitoring_conversation_id()
+    return jsonify({"success": True, "granted": True, "conversation_id": conversation_id})
+
+
+@app.route("/api/monitoring/rating", methods=["POST"])
+@api_error_handler
+def set_monitoring_rating():
+    """
+    Attach a thumbs up/down rating to a stored assistant answer.
+
+    Expected JSON body:
+    - rating: str - ``"up"`` or ``"down"``.
+    - conversation_id: str (optional) - Defaults to the current conversation.
+    - turn_index: int - Zero-based turn being rated.
+
+    Returns
+    -------
+    dict
+        Whether the rating was stored.
+    """
+    config = services.get_config()
+    if not _monitoring_enabled(config) or not _monitoring_consent_granted(config):
+        return jsonify({"success": False, "stored": False})
+
+    data = get_json_object()
+    rating = coerce_rating(data.get("rating"))
+    conversation_id = data.get("conversation_id") or _current_monitoring_conversation_id()
+    raw_turn = data.get("turn_index")
+    if raw_turn is None:
+        raise ApiError("turn_index is required", 400)
+    try:
+        turn_index = int(raw_turn)
+    except (TypeError, ValueError) as exc:
+        raise ApiError("turn_index must be an integer", 400) from exc
+    if turn_index < 0:
+        raise ApiError("turn_index must be non-negative", 400)
+
+    tracked = session.get(_MONITORING_CONVERSATIONS_KEY)
+    allowed = isinstance(tracked, list) and conversation_id in tracked
+    if conversation_id != session.get(_MONITORING_CONVERSATION_KEY) and not allowed:
+        raise ApiError("Unknown conversation", 404)
+
+    database = services.get_database()
+    stored = database.update_monitoring_rating(conversation_id, turn_index, rating)
+    return jsonify({"success": True, "stored": stored})
+
+
+@app.route("/api/monitoring/forget", methods=["POST"])
+@api_error_handler
+def forget_monitoring_data():
+    """
+    Delete all monitoring conversations captured in this session.
+
+    Expected JSON body (optional):
+    - revoke: bool - Also revoke consent for future collection.
+
+    Returns
+    -------
+    dict
+        Number of deleted conversations.
+    """
+    data = get_json_object()
+    revoke = coerce_bool(data.get("revoke"), "revoke")
+    config = services.get_config()
+
+    tracked = session.get(_MONITORING_CONVERSATIONS_KEY)
+    conversation_ids = list(tracked) if isinstance(tracked, list) else []
+    current = session.get(_MONITORING_CONVERSATION_KEY)
+    if isinstance(current, str) and current and current not in conversation_ids:
+        conversation_ids.append(current)
+
+    deleted = 0
+    if _monitoring_enabled(config):
+        database = services.get_database()
+        for conversation_id in conversation_ids:
+            deleted += database.delete_monitoring_conversation(conversation_id)
+
+    session.pop(_MONITORING_CONVERSATION_KEY, None)
+    session.pop(_MONITORING_CONVERSATIONS_KEY, None)
+    if revoke:
+        session.pop(_MONITORING_CONSENT_KEY, None)
+    return jsonify({"success": True, "deleted": deleted, "revoked": revoke})
 
 
 def _html_error_response(message: str, status_code: int) -> Response:

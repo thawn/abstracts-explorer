@@ -86,6 +86,7 @@ usage
 docker
 installation
 configuration
+monitoring
 registry
 plugins
 cli_reference

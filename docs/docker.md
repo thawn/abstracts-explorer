@@ -523,6 +523,65 @@ referenced by its manifest digest. Pull e.g.
 Use it for request/SQL/CPU profiling only.  Web request profiling is enabled
 with `WEB_PROFILE=1`; see `PLAN.md` for the full local and staging workflow.
 
+### Cleaning up obsolete deployment images
+
+Registry storage accumulates old `sha-*` and closed `pr-*` images. Clean them
+with [`scripts/prune_deployment_images.py`](https://github.com/thawn/abstracts-explorer/blob/main/scripts/prune_deployment_images.py):
+
+```bash
+# Read-only plan, written to prune-plan.json
+uv run python scripts/prune_deployment_images.py --dry-run
+
+# Delete the planned versions
+uv run python scripts/prune_deployment_images.py --yes
+
+# Quiet run (no tqdm progress bars)
+uv run python scripts/prune_deployment_images.py --dry-run --no-progress
+```
+
+Progress is shown with `tqdm`; the full plan and result are written as JSON to
+`prune-plan.json` (override with `--output`). The broken-tag scan runs in
+parallel (`--max-workers`, default 16).
+
+Set `GH_TOKEN`/`GITHUB_TOKEN` or pass `--token`. A classic PAT needs
+`read:packages` and `delete:packages`; a fine-grained token needs Packages
+read/write and Pull requests read.
+
+Do **not** delete untagged versions directly. Every tagged multi-arch image
+references platform child manifests that have no tags, so an "untagged"
+cleanup would break the tagged images. The script therefore:
+
+- never deletes untagged versions;
+- keeps `latest`, `main`, `develop`, semver releases, and their `-profiling`
+  variants;
+- keeps images for currently open pull requests;
+- deletes only tagged versions whose tags are all disposable (`sha-*`,
+  legacy `sha256-*`, closed `pr-*`);
+- defers recent sha-only versions, skips digests referenced by kept indexes,
+  and re-verifies tags immediately before deletion.
+
+Deletions are capped per run (`--max-deletions`, default 500). Transient API
+errors (`500/502/503/504`) are retried with backoff; if a delete still fails,
+the run stops cleanly and `prune-plan.json` records `deleted`, `missing`,
+`remaining`, and `failed_version_id`. Rerun to continue. Use `--report-broken`
+to list tagged indexes whose children are already missing.
+
+CI runs `.github/workflows/cleanup-images.yml`: a manual dispatch workflow
+with a `dry_run` input that defaults to `true`, plus automatic runs when a
+same-repository PR is closed. Manual and automatic
+runs upload the plan as an artifact; manual runs delete only when
+`dry_run=false`. Automatic runs pass `--yes` and check out the base/default
+branch, never pull-request code. Fork PR closes are skipped because their
+`pull_request` token is read-only; a later same-repository or manual run
+catches anything they produced. Keep `max_deletions` modest (default 500) to
+avoid the `GITHUB_TOKEN` hourly rate limit and rerun to continue. Protected
+tags are never touched.
+
+Broken old releases are repaired with the manual
+`.github/workflows/repair-release.yml` workflow, which rebuilds a specific git
+tag and publishes explicit tags only (it never moves `latest` or the major
+alias). It defaults to a build-only dry run.
+
 ## Security hardening
 
 Both nginx and caddy configurations include the following security hardening out of the box:

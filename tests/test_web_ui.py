@@ -869,7 +869,7 @@ class TestChatEndpoint:
                                 "visualizations": [],
                                 "metadata": {
                                     "n_papers": 0,
-                                    "guard": {"blocked": True, "label": "B", "probability": 0.94},
+                                    "guard": {"blocked": True, "label": "B", "scope_probability": 0.94},
                                 },
                             }
                         ]
@@ -2797,6 +2797,121 @@ class TestSessionScopedChatHistory:
         assert chats[1].query_stream.called
         assert chats[0].close.called
         assert chats[1].close.called
+
+    def test_chat_stream_sets_session_cookie_without_prior_cookie(self):
+        """The streamed /api/chat response must set the session cookie."""
+        from abstracts_explorer.web_ui.app import app
+        from abstracts_explorer.web_ui.request_services import (
+            _chat_sessions,
+            _reset_rag_chat_local,
+        )
+
+        _reset_rag_chat_local()
+        _chat_sessions.clear()
+
+        def factory(*args, message_history=None, **kwargs):
+            chat = Mock()
+            chat.message_history = list(message_history or [])
+            chat.query_stream.return_value = iter(
+                [{"event": "final", "response": "ok", "papers": [], "visualizations": [], "metadata": {}}]
+            )
+            return chat
+
+        with (
+            patch("abstracts_explorer.web_ui.request_services.get_rag_chat", side_effect=factory),
+            patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db,
+        ):
+            mock_get_db.return_value.get_conferences.return_value = []
+            with app.test_client() as client:
+                response = client.post("/api/chat", json={"message": "hello"})
+                response.get_data(as_text=True)
+
+        assert response.status_code == 200
+        assert "session=" in response.headers.get("Set-Cookie", "")
+
+    def test_chat_stream_preserves_history_across_requests(self):
+        """Two cookie-less turns must share one session and retain history."""
+        from abstracts_explorer.web_ui.app import app
+        from abstracts_explorer.web_ui.request_services import (
+            _chat_sessions,
+            _reset_rag_chat_local,
+        )
+
+        _reset_rag_chat_local()
+        _chat_sessions.clear()
+
+        chats = []
+
+        def factory(*args, message_history=None, **kwargs):
+            chat = Mock()
+            chat.message_history = list(message_history or [])
+
+            def stream(*_args, **_kwargs):
+                chat.message_history = chat.message_history + ["question", "answer"]
+                return iter(
+                    [{"event": "final", "response": "ok", "papers": [], "visualizations": [], "metadata": {}}]
+                )
+
+            chat.query_stream.side_effect = stream
+            chats.append(chat)
+            return chat
+
+        with (
+            patch("abstracts_explorer.web_ui.request_services.get_rag_chat", side_effect=factory),
+            patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db,
+        ):
+            mock_get_db.return_value.get_conferences.return_value = []
+            with app.test_client() as client:
+                first = client.post("/api/chat", json={"message": "one"})
+                first.get_data(as_text=True)
+                second = client.post("/api/chat", json={"message": "two"})
+                second.get_data(as_text=True)
+
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert len(_chat_sessions) == 1, "both turns should map to one browser session"
+        assert chats[1].message_history == ["question", "answer"]
+
+    def test_chat_stream_persists_monitoring_conversation_id(self):
+        """The monitoring conversation id must be stable across streamed turns."""
+        from abstracts_explorer.web_ui.app import app
+        from abstracts_explorer.web_ui.request_services import (
+            _chat_sessions,
+            _reset_rag_chat_local,
+        )
+
+        _reset_rag_chat_local()
+        _chat_sessions.clear()
+
+        def factory(*args, message_history=None, **kwargs):
+            chat = Mock()
+            chat.message_history = list(message_history or [])
+            chat.query_stream.return_value = iter(
+                [{"event": "final", "response": "ok", "papers": [], "visualizations": [], "metadata": {}}]
+            )
+            return chat
+
+        captured = []
+
+        def fake_persist(_database, conversation_id, **_kwargs):
+            captured.append(conversation_id)
+            return 0
+
+        with (
+            patch("abstracts_explorer.web_ui.request_services.get_rag_chat", side_effect=factory),
+            patch("abstracts_explorer.web_ui.request_services.get_database") as mock_get_db,
+            patch("abstracts_explorer.web_ui.app._monitoring_enabled", return_value=True),
+            patch("abstracts_explorer.web_ui.app._monitoring_consent_granted", return_value=True),
+            patch("abstracts_explorer.web_ui.app.persist_chat_turn", side_effect=fake_persist),
+        ):
+            mock_get_db.return_value.get_conferences.return_value = []
+            with app.test_client() as client:
+                for message in ("one", "two"):
+                    response = client.post("/api/chat", json={"message": message})
+                    response.get_data(as_text=True)
+
+        assert len(captured) == 2
+        assert captured[0] == captured[1]
 
 
 class TestClusteringEndpoint:

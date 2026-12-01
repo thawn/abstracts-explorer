@@ -86,7 +86,7 @@ def test_abuse_message_is_blocked():
     assert decision.blocked is True
     assert decision.checked is True
     assert decision.label == "B"
-    assert decision.probability == pytest.approx(0.93)
+    assert decision.scope_probability == pytest.approx(0.93)
 
 
 def test_high_jailbreak_probability_is_blocked():

@@ -36,6 +36,8 @@ _WRITE_COMMAND_PATHS: frozenset[tuple[str, ...]] = frozenset(
         ("eval", "clear-pairs"),
         ("eval", "clear-results"),
         ("feedback", "clear"),
+        ("monitoring", "review"),
+        ("monitoring", "purge"),
     }
 )
 
@@ -273,7 +275,6 @@ def _resolve_conference_arg(conference: Optional[str]) -> Optional[str]:
     from abstracts_explorer.db import DatabaseManager
 
     with DatabaseManager() as db:
-        db.create_tables()
         resolved_conference = db.resolve_conference_name(conference)
     if resolved_conference is not None and resolved_conference != conference:
         print(f"ℹ️  Resolved conference '{conference}' → '{resolved_conference}'")
