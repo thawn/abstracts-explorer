@@ -526,7 +526,11 @@ class ChatMonitoringMessage(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     conversation_id = Column(
         String(36),
-        ForeignKey("chat_monitoring_conversations.id", ondelete="CASCADE"),
+        ForeignKey(
+            "chat_monitoring_conversations.id",
+            name="fk_chat_monitoring_messages_conversation",
+            ondelete="CASCADE",
+        ),
         nullable=False,
         index=True,
     )

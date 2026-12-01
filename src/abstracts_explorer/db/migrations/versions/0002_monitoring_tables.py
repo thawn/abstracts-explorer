@@ -53,7 +53,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["conversation_id"],
             ["chat_monitoring_conversations.id"],
-            name="fk_chat_monitoring_messages_conversation_id_chat_monitoring_conversations",
+            name="fk_chat_monitoring_messages_conversation",
             ondelete="CASCADE",
         ),
         sa.UniqueConstraint(
