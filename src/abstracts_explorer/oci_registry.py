@@ -427,7 +427,6 @@ class RegistryClient:
         from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
-            db.create_tables()
             return db.get_years(conference=conference)
 
     @staticmethod
@@ -443,7 +442,6 @@ class RegistryClient:
         from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
-            db.create_tables()
             return db.get_embedding_model()
 
     @staticmethod
@@ -642,7 +640,6 @@ class RegistryClient:
 
         # 1. Clear EmbeddingsMetadata and clustering cache from SQLite
         with DatabaseManager() as db:
-            db.create_tables()
             db.session.execute(sa_delete(EmbeddingsMetadata))
             db.clear_clustering_cache()
             db.session.commit()
@@ -673,7 +670,6 @@ class RegistryClient:
         paper_db_path = temp_dir / f"papers-{year}.db"
         hash_overrides: Dict[str, str] = {}
         with DatabaseManager() as db:
-            db.create_tables()
             exported_rows = db.export_papers_to_sqlite(
                 paper_db_path,
                 conference,
@@ -712,7 +708,6 @@ class RegistryClient:
         # --- clustering cache (separate layer) ---
         progress(f"Exporting clustering cache for {conference}/{year}...")
         with DatabaseManager() as db:
-            db.create_tables()
             cache_data = db.export_clustering_cache_to_json(conference, year)
         clustering_cache_count = len(cache_data.get("entries", []))
 
@@ -999,7 +994,6 @@ class RegistryClient:
 
         try:
             with DatabaseManager() as db:
-                db.create_tables()
                 old_papers = db.find_papers({"conference": conference, "year": year}, limit=0)
                 old_uids = [str(paper["uid"]) for paper in old_papers]
                 old_cache_backup = db.export_clustering_cache_to_json(conference, year)
@@ -1022,7 +1016,6 @@ class RegistryClient:
             restore_errors: List[str] = []
             try:
                 with DatabaseManager() as db:
-                    db.create_tables()
                     db.delete_papers_by_conference_year(conference, year)
                     if old_papers:
                         restored = []
@@ -1050,7 +1043,6 @@ class RegistryClient:
 
             try:
                 with DatabaseManager() as db:
-                    db.create_tables()
                     db.import_clustering_cache_from_json(
                         old_cache_backup,
                         conference,
@@ -1073,7 +1065,6 @@ class RegistryClient:
         hash_overrides: Dict[str, str] = {}
         try:
             with DatabaseManager() as db:
-                db.create_tables()
                 db.import_papers_from_sqlite(
                     paper_db_file,
                     conference,
@@ -1114,7 +1105,6 @@ class RegistryClient:
         try:
             cache_data = json.loads(clustering_cache_file.read_text())  # type: ignore[union-attr]
             with DatabaseManager() as db:
-                db.create_tables()
                 clustering_cache_count = db.import_clustering_cache_from_json(
                     cache_data,
                     conference,
@@ -2043,7 +2033,6 @@ class RegistryClient:
         from abstracts_explorer.db import DatabaseManager
 
         with DatabaseManager() as db:
-            db.create_tables()
             filters = db.get_conferences()
             conferences = sorted(filters)
         if not conferences:

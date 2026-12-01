@@ -57,7 +57,6 @@ def monitoring_stats_command(args: argparse.Namespace) -> int:
     """
     try:
         with closing(DatabaseManager()) as db:
-            db.create_tables()
             stats = db.get_monitoring_stats()
             _print_header("Monitoring Dataset", f"Database: {get_config().masked_database_url}")
             print(f"Conversations: {stats['conversations']}")
@@ -99,7 +98,6 @@ def monitoring_list_command(args: argparse.Namespace) -> int:
     """
     try:
         with closing(DatabaseManager()) as db:
-            db.create_tables()
             conversations = _load_conversations(db, args)
             if not conversations:
                 print("No monitoring conversations found.")
@@ -134,7 +132,6 @@ def monitoring_review_command(args: argparse.Namespace) -> int:
     """
     try:
         with closing(DatabaseManager()) as db:
-            db.create_tables()
             conversations = _load_conversations(db, args)
             pending = [c for c in conversations if c["review_status"] == "pending"]
             if args.status is None:
@@ -194,7 +191,6 @@ def monitoring_export_command(args: argparse.Namespace) -> int:
     """
     try:
         with closing(DatabaseManager()) as db:
-            db.create_tables()
             only_approved = bool(args.only_approved)
             if not only_approved and args.include_unreviewed is False:
                 only_approved = True
@@ -239,7 +235,6 @@ def monitoring_purge_command(args: argparse.Namespace) -> int:
             older_than = get_config().monitoring_retention_days or DEFAULT_MONITORING_RETENTION_DAYS
 
         with closing(DatabaseManager()) as db:
-            db.create_tables()
             conversations = db.get_monitoring_conversations(include_all=True)
             cutoff = older_than
             candidates = [c for c in conversations if c["started_at"] and _age_days(c["started_at"]) >= cutoff]

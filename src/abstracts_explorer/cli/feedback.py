@@ -36,8 +36,6 @@ def feedback_stats_command(args: argparse.Namespace) -> int:
     """
     try:
         with DatabaseManager() as db:
-            db.create_tables()
-
             chat_stats = db.get_chat_donation_stats()
             val_stats = db.get_validation_data_stats()
 
@@ -88,8 +86,6 @@ def feedback_list_command(args: argparse.Namespace) -> int:
     """
     try:
         with DatabaseManager() as db:
-            db.create_tables()
-
             fb_type = getattr(args, "type", "all")
             rating_filter = getattr(args, "rating", None)
             limit = getattr(args, "limit", 20)
@@ -148,8 +144,6 @@ def feedback_browse_command(args: argparse.Namespace) -> int:
     """
     try:
         with DatabaseManager() as db:
-            db.create_tables()
-
             fb_type = getattr(args, "type", "chat")
             rating_filter = getattr(args, "rating", None)
             sample_size = getattr(args, "sample", None)
@@ -246,8 +240,6 @@ def feedback_clear_command(args: argparse.Namespace) -> int:
     """
     try:
         with DatabaseManager() as db:
-            db.create_tables()
-
             fb_type = getattr(args, "type", "all")
 
             chat_stats = db.get_chat_donation_stats() if fb_type in ("chat", "all") else {"total": 0}

@@ -2468,7 +2468,9 @@ class TestCLICommands:
         from abstracts_explorer.cli import _registry_download_has_existing_data
 
         with patch("abstracts_explorer.cli.registry_commands.DatabaseManager") as MockDatabase:
-            MockDatabase.return_value.__enter__.return_value.create_tables.side_effect = DatabaseError("boom")
+            MockDatabase.return_value.__enter__.return_value.get_conference_years_from_db.side_effect = DatabaseError(
+                "boom"
+            )
 
             assert _registry_download_has_existing_data("neurips", 2024) is True
 

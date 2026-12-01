@@ -71,8 +71,6 @@ def eval_generate_command(args: argparse.Namespace) -> int:
             )
         ) as em:
             with DatabaseManager() as db:
-                db.create_tables()
-
                 total_papers = db.get_paper_count()
                 if total_papers == 0:
                     print("\n❌ No papers in database. Download papers first.", file=sys.stderr)
@@ -128,8 +126,6 @@ def eval_verify_command(args: argparse.Namespace) -> int:
     """
     try:
         with DatabaseManager() as db:
-            db.create_tables()
-
             pairs = db.get_eval_qa_pairs(verified_only=False, include_rejected=args.all)
             if not pairs:
                 print("No Q/A pairs found. Generate pairs first with 'eval generate'.")
@@ -292,8 +288,6 @@ def eval_run_command(args: argparse.Namespace) -> int:
                 return 1
 
             with DatabaseManager() as db:
-                db.create_tables()
-
                 pair_count = db.get_eval_qa_pair_count(verified_only=not args.include_unverified)
                 if pair_count == 0:
                     print("\n❌ No Q/A pairs found. Generate and verify pairs first.", file=sys.stderr)
@@ -342,8 +336,6 @@ def eval_results_command(args: argparse.Namespace) -> int:
     """
     try:
         with DatabaseManager() as db:
-            db.create_tables()
-
             run_ids = db.get_eval_run_ids()
             if not run_ids:
                 print("No evaluation results found. Run 'eval run' first.")
@@ -422,8 +414,6 @@ def eval_clear_results_command(args: argparse.Namespace) -> int:
     """
     try:
         with DatabaseManager() as db:
-            db.create_tables()
-
             run_ids = db.get_eval_run_ids()
             if not run_ids:
                 print("No evaluation results found — nothing to clear.")
@@ -471,8 +461,6 @@ def eval_clear_command(args: argparse.Namespace) -> int:
     """
     try:
         with DatabaseManager() as db:
-            db.create_tables()
-
             count = db.get_eval_qa_pair_count(verified_only=True)
             if count == 0:
                 print("No accepted Q/A pairs found — nothing to clear.")

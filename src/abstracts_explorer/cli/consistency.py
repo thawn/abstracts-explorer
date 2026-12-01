@@ -108,7 +108,6 @@ def consistency_check_command(args: argparse.Namespace) -> int:
 
     try:
         with DatabaseManager() as db, EmbeddingsManager() as em:
-            db.create_tables()
             report = check_consistency(
                 db,
                 em,

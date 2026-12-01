@@ -84,7 +84,6 @@ def delete_data_command(args: argparse.Namespace) -> int:
     paper_uids: List[str] = []
     try:
         with DatabaseManager() as db:
-            db.create_tables()
             filters = {"conference": conference, "year": year}
             paper_uids = db.get_paper_uids(filters)
             paper_count = db.get_paper_count(filters)
