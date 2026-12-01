@@ -140,3 +140,45 @@ class TestStampAndDowngrade:
         assert current_revision(migrated_db.engine) is None
         with migrated_db.engine.connect() as connection:
             assert not inspect(connection).has_table("papers")
+
+
+class TestPostgresIdentifierLimits:
+    """PostgreSQL rejects identifiers longer than 63 characters."""
+
+    def test_model_identifiers_fit_postgres_limit(self):
+        from sqlalchemy.dialects import postgresql
+        from sqlalchemy.schema import CreateTable
+
+        dialect = postgresql.dialect()
+        max_len = dialect.max_identifier_length
+        offenders = []
+
+        for table in Base.metadata.sorted_tables:
+            if len(table.name) > max_len:
+                offenders.append((table.name, len(table.name)))
+            for constraint in table.constraints:
+                if constraint.name and len(constraint.name) > max_len:
+                    offenders.append((constraint.name, len(constraint.name)))
+            for index in table.indexes:
+                if index.name and len(index.name) > max_len:
+                    offenders.append((index.name, len(index.name)))
+            str(CreateTable(table).compile(dialect=dialect))
+
+        assert offenders == [], f"Identifiers exceed {max_len} chars: {offenders}"
+
+    def test_migration_identifiers_fit_postgres_limit(self):
+        import re
+        from pathlib import Path
+
+        versions = Path(__file__).resolve().parent.parent / "src" / "abstracts_explorer"
+        versions = versions / "db" / "migrations" / "versions"
+        offenders = []
+
+        for path in sorted(versions.glob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            for match in re.finditer(r'name="([^"]+)"', text):
+                name = match.group(1)
+                if len(name) > 63:
+                    offenders.append((path.name, name, len(name)))
+
+        assert offenders == [], f"Migration identifiers exceed 63 chars: {offenders}"
