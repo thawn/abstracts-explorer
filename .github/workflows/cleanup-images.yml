@@ -1,9 +1,11 @@
 name: Clean up deployment images
 
-# Manual dispatch defaults to a read-only dry run. Closed pull requests run
-# the cleanup automatically when the CLEANUP_IMAGES_ENABLED repository
-# variable is set to "true"; those runs pass --yes and delete eligible
-# versions. The workflow never checks out pull-request code.
+# Manual dispatch defaults to a read-only dry run. The cleanup also runs
+# automatically when a same-repository PR is closed; those runs pass --yes and
+# delete eligible versions. Fork PRs are skipped because they receive a
+# read-only token; they will be caught by a later same-repository or manual
+# run. The workflow always checks out the base/default branch, never
+# pull-request code.
 
 on:
   workflow_dispatch:
@@ -20,7 +22,7 @@ on:
         description: "Maximum versions to delete per run, oldest first"
         type: string
         default: "500"
-  pull_request_target:
+  pull_request:
     types: [closed]
 
 permissions:
@@ -35,11 +37,16 @@ concurrency:
 jobs:
   cleanup:
     name: Run deployment image cleanup
-    if: github.event_name == 'workflow_dispatch' || vars.CLEANUP_IMAGES_ENABLED == 'true'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout trusted code
         uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref || github.ref }}
 
       - name: Install uv
         uses: astral-sh/setup-uv@cec208311dfd045dd5311c1add060b2062131d57

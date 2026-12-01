@@ -96,12 +96,11 @@ disposable:
    workflow with `dry_run=false` to pass `--yes`; the workflow has
    `packages: write`. Keep `max_deletions` modest (default 500) to avoid the
    `GITHUB_TOKEN` hourly rate limit; rerun to continue if it stops early.
-4. **Phase 4 (current)**: the workflow also runs automatically on
-   `pull_request_target: closed`. Set the repository variable
-   `CLEANUP_IMAGES_ENABLED=true` to enable it; when unset or any other value,
-   automatic runs are skipped. Automatic runs pass `--yes` and never check
-   out pull-request code. The workflow file must be on the repository's
-   default branch for `pull_request_target` to fire.
+4. **Phase 4 (current)**: the workflow runs automatically when a
+   same-repository PR is closed.
+   Automatic runs pass `--yes` and check out the base/default branch, never
+   pull-request code. Fork PRs are skipped because their `pull_request` token
+   is read-only; they will be caught by a later same-repository or manual run.
 
 For long-term reproducibility, use release version tags (`v*.*.*`); `sha-*`
 tags are primarily for debugging.
