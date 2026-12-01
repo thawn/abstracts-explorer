@@ -223,6 +223,35 @@ def stop_chat_history_cleanup() -> None:
         thread.join(timeout=5)
 
 
+def init_chat_session(reset: bool = False) -> _ChatSessionState:
+    """
+    Establish the current chat session before a streamed response starts.
+
+    Flask serializes the signed session cookie before a streamed response body
+    is iterated.  Creating the session id inside the response generator would
+    therefore never reach the browser, so every request would start a fresh
+    session and lose its conversation history.  Call this from the route body so
+    the ``Set-Cookie`` header is emitted with the streaming response.
+
+    Parameters
+    ----------
+    reset : bool, optional
+        Clear the session's conversation history and citations (default:
+        ``False``).
+
+    Returns
+    -------
+    _ChatSessionState
+        State for the current browser session.
+    """
+    state = _get_chat_session_state(_get_session_id())
+    if reset:
+        with state.lock:
+            state.history = []
+            state.citations.clear()
+    return state
+
+
 def get_rag_chat() -> RAGManager:
     """
     Create a RAG chat instance for the current browser session.
