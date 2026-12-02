@@ -1,0 +1,17 @@
+# Daily JSONL export of monitoring and user-feedback data.
+# Documentation: https://abstracts-explorer.readthedocs.io/en/latest/docker.html
+#
+# Runs the export commands inside the running application container so the
+# files are written to /app/data/exports, which is the persistent
+# abstracts-data volume.
+
+[Unit]
+Description=Export Abstracts Explorer monitoring and feedback data to JSONL
+Documentation=https://abstracts-explorer.readthedocs.io/en/latest/docker.html
+After=abstracts-explorer.service
+Requires=abstracts-explorer.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/podman exec abstracts-explorer abstracts-explorer monitoring export --include-unreviewed
+ExecStart=/usr/bin/podman exec abstracts-explorer abstracts-explorer feedback export --type all

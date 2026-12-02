@@ -12,8 +12,39 @@ from typing import Any, Dict, Optional, Tuple
 
 
 from abstracts_explorer.config import Config, get_config
+from abstracts_explorer.data_export.constants import EXPORTS_DIR_NAME, TRAINING_DIR_NAME
 
 logger = logging.getLogger(__name__)
+
+
+def default_export_path(filename: str) -> Path:
+    """
+    Return the default export path under the configured data directory.
+
+    Parameters
+    ----------
+    filename : str
+        Export file name.
+
+    Returns
+    -------
+    Path
+        ``<DATA_DIR>/exports/<filename>`` as an absolute path.
+    """
+    data_dir = Path(get_config().data_dir).expanduser().absolute()
+    return data_dir / EXPORTS_DIR_NAME / filename
+
+
+def default_training_dir() -> Path:
+    """
+    Return the default Laya training export directory under the data directory.
+
+    Returns
+    -------
+    Path
+        ``<DATA_DIR>/exports/training`` as an absolute path.
+    """
+    return default_export_path(TRAINING_DIR_NAME)
 
 
 _WRITE_COMMAND_PATHS: frozenset[tuple[str, ...]] = frozenset(
@@ -36,8 +67,10 @@ _WRITE_COMMAND_PATHS: frozenset[tuple[str, ...]] = frozenset(
         ("eval", "clear-pairs"),
         ("eval", "clear-results"),
         ("feedback", "clear"),
+        ("feedback", "import"),
         ("monitoring", "review"),
         ("monitoring", "purge"),
+        ("monitoring", "import"),
     }
 )
 

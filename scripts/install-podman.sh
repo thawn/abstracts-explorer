@@ -199,7 +199,11 @@ done
 # Log-retention timer (regular user units, not Quadlet)
 SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 mkdir -p "$SYSTEMD_USER_DIR"
-for f in abstracts-log-cleanup.service abstracts-log-cleanup.timer; do
+for f in \
+    abstracts-log-cleanup.service \
+    abstracts-log-cleanup.timer \
+    abstracts-data-export.service \
+    abstracts-data-export.timer; do
     download "$BASE_URL/systemd/user/$f" "$SYSTEMD_USER_DIR/$f"
 done
 
@@ -292,6 +296,11 @@ info "Enabling log-retention timer (GDPR: 7-day vacuum)"
 systemctl --user daemon-reload
 systemctl --user enable --now abstracts-log-cleanup.timer
 ok "Log-retention timer enabled"
+
+# ── 5b. Enable daily data-export timer ──────────────────────────────────────
+info "Enabling daily monitoring/feedback JSONL export timer"
+systemctl --user enable --now abstracts-data-export.timer
+ok "Data-export timer enabled"
 
 # ── 6. Prompt for remaining configuration ────────────────────────────────────
 echo ""

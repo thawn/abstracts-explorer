@@ -55,6 +55,11 @@ Container logs are automatically deleted after 7 days to comply with GDPR.
 The install script sets up a daily systemd user timer (`abstracts-log-cleanup.timer`)
 that vacuums journal entries older than 7 days.
 
+The install script also enables `abstracts-data-export.timer`, which runs the
+monitoring and user-feedback JSONL exports inside the application container
+once a day. The files are written to `/app/data/exports/`, inside the
+persistent `abstracts-data` volume.
+
 ### Optional chat input guard (Ollaya)
 
 The optional guard runs a local decision model in a second CPU-only container.
@@ -628,6 +633,29 @@ All data is stored in named volumes:
 - `abstracts-data` - Application data directory
 - `abstracts-chromadb-data` - ChromaDB vector embeddings
 - `abstracts-postgres-data` - PostgreSQL database
+
+### JSONL monitoring and feedback exports
+
+The daily `abstracts-data-export.timer` writes raw JSONL backups to the
+persistent data volume:
+
+```text
+/app/data/exports/monitoring.jsonl
+/app/data/exports/feedback.jsonl
+/app/data/exports/monitoring.meta.json
+/app/data/exports/feedback.meta.json
+```
+
+Run them on demand with `abstracts-explorer monitoring export` and
+`abstracts-explorer feedback export` inside the container, and restore with the
+matching `import` commands (duplicates are skipped). Laya fine-tuning exports
+are manual only; see `monitoring export-training` and `feedback export-training`.
+
+Check the timer with:
+
+```bash
+systemctl --user status abstracts-data-export.timer
+```
 
 ### Backup
 

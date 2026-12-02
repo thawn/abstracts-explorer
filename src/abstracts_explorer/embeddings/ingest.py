@@ -132,7 +132,7 @@ class IngestMixin:
 
         return texts, representatives, duplicates, representative_of
 
-    def _embed_uids(self, uids: list[str], texts: dict[str, str]) -> int:
+    def _embed_uids(self, uids: list[str], texts: dict[str, str], *, strict: bool = False) -> int:
         """
         Embed *uids*, sending each unique text once per batch.
 
@@ -145,11 +145,19 @@ class IngestMixin:
             UIDs to embed.
         texts : dict
             Mapping of UID to embedding text.
+        strict : bool, optional
+            When ``True``, propagate embedding failures instead of logging and
+            continuing with a partial result.
 
         Returns
         -------
         int
             Number of UIDs successfully embedded.
+
+        Raises
+        ------
+        Exception
+            The original embedding error when *strict* is ``True``.
         """
         embedded = 0
         for batch in iter_batches(uids, EMBED_BATCH_SIZE):
@@ -174,6 +182,9 @@ class IngestMixin:
                         batch_error,
                     )
                     raise
+                if strict:
+                    logger.error("Failed to embed batch (%s)", batch_error)
+                    raise
                 logger.error("Failed to embed batch (%s); retrying papers individually", batch_error)
                 unique_vectors: dict[str, list[float]] = {}
                 for uid in batch:
@@ -186,6 +197,8 @@ class IngestMixin:
                         self._store_embeddings(ids=[uid], documents=[hash_text(text)], embeddings=[vector])
                         embedded += 1
                     except Exception as e:
+                        if strict:
+                            raise
                         logger.error("Failed to embed paper %s: %s", uid, e)
         return embedded
 
@@ -291,6 +304,7 @@ class IngestMixin:
         where_filters: Optional[dict[str, Any]] = None,
         progress_callback: Optional[Callable[[int, int], None]] = None,
         force_recreate: bool = False,
+        strict: bool = False,
     ) -> int:
         """
         Embed papers from the database.
@@ -307,6 +321,9 @@ class IngestMixin:
             Callback function to report progress. Called with (current, total) number of papers processed.
         force_recreate : bool, optional
             If True, skip checking for existing embeddings and recreate all, by default False
+        strict : bool, optional
+            If True, propagate embedding failures instead of returning a partial
+            count. Defaults to False.
 
         Returns
         -------
@@ -349,7 +366,7 @@ class IngestMixin:
                     )
                     skipped_count += len(batch) - len(update_uids)
                     if update_uids:
-                        embedded_count += self._embed_uids(update_uids, texts)
+                        embedded_count += self._embed_uids(update_uids, texts, strict=strict)
                     processed += len(batch)
                     if progress_callback:
                         progress_callback(processed, total)

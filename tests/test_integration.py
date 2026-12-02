@@ -553,7 +553,7 @@ class TestIntegration:
             em.create_collection()
 
             # Embed only papers with non-empty abstracts
-            embedded_count = em.embed_from_database(where_filters={"abstract": {"$ne": None}})
+            embedded_count = em.embed_from_database(where_filters={"abstract": {"$ne": None}}, strict=True)
 
             # All 7 papers should have abstracts
             assert embedded_count == 7
@@ -680,7 +680,7 @@ class TestIntegration:
         set_test_embedding_db(chroma_path)  # Ensure chroma path is clean before test
         with EmbeddingsManager(collection_name="semantic_test") as em:
             em.create_collection(reset=True)
-            em.embed_from_database()
+            em.embed_from_database(strict=True)
 
             # Test 1: Search without filters - should return all papers
             with DatabaseManager() as db:
