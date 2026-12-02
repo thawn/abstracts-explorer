@@ -629,6 +629,35 @@ class TestEmbeddingsManager:
 
         embeddings_manager.close()
 
+    def test_embed_from_database_strict_propagates_errors(self, embeddings_manager, test_database, monkeypatch):
+        """Strict mode propagates embedding failures instead of returning a partial count."""
+        embeddings_manager.create_collection()
+
+        def fail(*args, **kwargs):
+            raise RuntimeError("Request timed out")
+
+        monkeypatch.setattr(embeddings_manager, "generate_embeddings", fail)
+        monkeypatch.setattr(embeddings_manager, "generate_embedding", fail)
+
+        with pytest.raises(EmbeddingsError, match="Request timed out"):
+            embeddings_manager.embed_from_database(strict=True)
+
+        embeddings_manager.close()
+
+    def test_embed_from_database_non_strict_returns_partial(self, embeddings_manager, test_database, monkeypatch):
+        """Non-strict mode keeps the best-effort partial-count behaviour."""
+        embeddings_manager.create_collection()
+
+        def fail(*args, **kwargs):
+            raise RuntimeError("Request timed out")
+
+        monkeypatch.setattr(embeddings_manager, "generate_embeddings", fail)
+        monkeypatch.setattr(embeddings_manager, "generate_embedding", fail)
+
+        assert embeddings_manager.embed_from_database() == 0
+
+        embeddings_manager.close()
+
     def test_embed_from_database_without_metadata(self, embeddings_manager, test_database, mock_lm_studio):
         """Embedding a database stores hashes and no metadata."""
         embeddings_manager.create_collection()
