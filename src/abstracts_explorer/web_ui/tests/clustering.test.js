@@ -1409,6 +1409,12 @@ describe('Clustering Module', () => {
                 call => call[0] && call[0].id === 'topic-evolution-plot'
             );
             expect(newPlotCalls.length).toBe(1);
+
+            const layout = newPlotCalls[0][2];
+            expect(layout.showlegend).toBe(false);
+            const legend = document.getElementById('topic-evolution-plot-legend');
+            expect(legend).not.toBeNull();
+            expect(legend.classList.contains('hidden')).toBe(true);
         });
 
         it('should add trace to the same chart on a second query instead of creating a new chart', async () => {
@@ -1482,7 +1488,21 @@ describe('Clustering Module', () => {
             // react should have been called with all accumulated traces and updated title
             const reactCall = reactCalls[0];
             expect(reactCall[1]).toHaveLength(2);  // both traces
-            expect(reactCall[2]).toMatchObject({ title: { text: 'Topic Evolution: topic A, topic B' }, showlegend: true });
+            expect(reactCall[2]).toMatchObject({ title: { text: 'Topic Evolution: topic A, topic B' }, showlegend: false });
+
+            const legend = document.getElementById('topic-evolution-plot-legend');
+            expect(legend.classList.contains('hidden')).toBe(false);
+            const legendItems = legend.querySelectorAll('button');
+            expect(legendItems).toHaveLength(2);
+            expect(legendItems[0].textContent).toContain('topic A');
+            expect(legendItems[1].textContent).toContain('topic B');
+
+            legendItems[0].click();
+            expect(global.Plotly.restyle).toHaveBeenLastCalledWith(
+                document.getElementById('topic-evolution-plot'),
+                { visible: 'legendonly' },
+                [0]
+            );
         });
 
         it('should handle topic evolution fetch error gracefully', async () => {

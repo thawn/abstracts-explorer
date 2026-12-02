@@ -324,7 +324,7 @@ describe('Chat Module', () => {
 
     describe('renderChatVisualizations', () => {
         beforeEach(() => {
-            global.Plotly = { newPlot: jest.fn() };
+            global.Plotly = { newPlot: jest.fn(), restyle: jest.fn() };
         });
 
         it('should render topic evolution chart', () => {
@@ -357,6 +357,10 @@ describe('Chat Module', () => {
             expect(layout.xaxis.title.text).toContain('Year');
             expect(layout.xaxis.type).toBe('linear');
             expect(layout.yaxis.title.text).toContain('Percentage');
+
+            const legend = document.getElementById(`${plotId}-legend`);
+            expect(legend).not.toBeNull();
+            expect(legend.classList.contains('hidden')).toBe(true);
         });
 
         it('should render multiple topics in the same chart', () => {
@@ -392,7 +396,14 @@ describe('Chat Module', () => {
             expect(traces[1].y).toEqual([6.0, 3.2]);
             expect(layout.title.text).toContain('transformers');
             expect(layout.title.text).toContain('reinforcement learning');
-            expect(layout.showlegend).toBe(true);
+            expect(layout.showlegend).toBe(false);
+
+            const legend = document.getElementById(`${plotId}-legend`);
+            expect(legend.classList.contains('hidden')).toBe(false);
+            const items = legend.querySelectorAll('button');
+            expect(items).toHaveLength(2);
+            expect(items[0].textContent).toContain('transformers');
+            expect(items[1].textContent).toContain('reinforcement learning');
         });
 
         it('should render multiple topics across multiple conferences', () => {
@@ -437,7 +448,39 @@ describe('Chat Module', () => {
             expect(layout.title.text).toContain('reinforcement learning');
             expect(layout.title.text).toContain('NeurIPS');
             expect(layout.title.text).toContain('ICLR');
-            expect(layout.showlegend).toBe(true);
+            expect(layout.showlegend).toBe(false);
+
+            const legend = document.getElementById(`${plotId}-legend`);
+            expect(legend.querySelectorAll('button')).toHaveLength(4);
+        });
+
+        it('should toggle traces from the HTML legend', () => {
+            const visualizations = [{
+                type: 'topic_evolution',
+                topics: ['transformers', 'reinforcement learning'],
+                conference_data: {
+                    'transformers': {
+                        'NeurIPS': { year_relative: { '2022': 2.5, '2023': 4.0 } }
+                    },
+                    'reinforcement learning': {
+                        'NeurIPS': { year_relative: { '2022': 6.0, '2023': 3.2 } }
+                    }
+                }
+            }];
+
+            renderChatVisualizations(visualizations);
+
+            const [plotId, traces] = global.Plotly.newPlot.mock.calls[0];
+            const legend = document.getElementById(`${plotId}-legend`);
+            const firstItem = legend.querySelectorAll('button')[0];
+
+            firstItem.click();
+            expect(traces[0].visible).toBe('legendonly');
+            expect(global.Plotly.restyle).toHaveBeenLastCalledWith(plotId, { visible: 'legendonly' }, [0]);
+
+            firstItem.click();
+            expect(traces[0].visible).toBe(true);
+            expect(global.Plotly.restyle).toHaveBeenLastCalledWith(plotId, { visible: true }, [0]);
         });
 
         it('should render cluster visualization chart', () => {
