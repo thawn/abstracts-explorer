@@ -1309,6 +1309,83 @@ def build_parser(config: Config) -> tuple[argparse.ArgumentParser, dict[str, arg
         help="Show summary statistics for all user feedback",
     )
 
+    feedback_export_parser = _add_leaf(
+        feedback_subparsers,
+        "export",
+        "feedback_export_command",
+        ("feedback", "export"),
+        help="Export user feedback as JSON lines",
+    )
+    feedback_export_parser.add_argument(
+        "--type",
+        choices=["chat", "data", "all"],
+        default="all",
+        help="Type of feedback to export (default: all)",
+    )
+    feedback_export_parser.add_argument(
+        "--output",
+        "-o",
+        type=str,
+        default=None,
+        help="Output file path (default: <DATA_DIR>/exports/feedback.jsonl; use - for stdout)",
+    )
+    feedback_export_parser.add_argument(
+        "--stdout",
+        action="store_true",
+        help="Print JSON lines to stdout instead of writing a file",
+    )
+
+    feedback_import_parser = _add_leaf(
+        feedback_subparsers,
+        "import",
+        "feedback_import_command",
+        ("feedback", "import"),
+        help="Import user feedback from a JSON lines export, merging without duplicates",
+    )
+    feedback_import_parser.add_argument(
+        "--type",
+        choices=["chat", "data", "all"],
+        default="all",
+        help="Type of feedback to import (default: all)",
+    )
+    feedback_import_parser.add_argument(
+        "--input",
+        "-i",
+        type=str,
+        default=None,
+        help="Input file path (default: <DATA_DIR>/exports/feedback.jsonl)",
+    )
+    feedback_import_parser.add_argument(
+        "--skip-invalid",
+        action="store_true",
+        help="Skip malformed lines instead of failing",
+    )
+
+    feedback_export_training_parser = _add_leaf(
+        feedback_subparsers,
+        "export-training",
+        "feedback_export_training_command",
+        ("feedback", "export-training"),
+        help="Export user feedback as Laya fine-tuning JSON lines",
+    )
+    feedback_export_training_parser.add_argument(
+        "--type",
+        choices=["chat", "data", "all"],
+        default="all",
+        help="Type of feedback to export (default: all)",
+    )
+    feedback_export_training_parser.add_argument(
+        "--output-dir",
+        type=str,
+        default=None,
+        help="Output directory (default: <DATA_DIR>/exports/training)",
+    )
+    feedback_export_training_parser.add_argument(
+        "--include-papers",
+        action="store_true",
+        help="Also export interesting-paper ratings (requires paper text in the database)",
+    )
+
     feedback_list_parser = _add_leaf(
         feedback_subparsers,
         "list",
@@ -1616,14 +1693,19 @@ def build_parser(config: Config) -> tuple[argparse.ArgumentParser, dict[str, arg
         "export",
         "monitoring_export_command",
         ("monitoring", "export"),
-        help="Export monitoring conversations as JSON lines",
+        help="Export monitoring conversations and guard telemetry as JSON lines",
     )
     monitoring_export_parser.add_argument(
         "--output",
         "-o",
         type=str,
         default=None,
-        help="Output file path (default: print JSON lines to stdout)",
+        help="Output file path (default: <DATA_DIR>/exports/monitoring.jsonl; use - for stdout)",
+    )
+    monitoring_export_parser.add_argument(
+        "--stdout",
+        action="store_true",
+        help="Print JSON lines to stdout instead of writing a file",
     )
     monitoring_export_parser.add_argument(
         "--only-approved",
@@ -1642,6 +1724,52 @@ def build_parser(config: Config) -> tuple[argparse.ArgumentParser, dict[str, arg
         type=int,
         default=None,
         help="Maximum number of conversations to export",
+    )
+
+    monitoring_import_parser = _add_leaf(
+        monitoring_subparsers,
+        "import",
+        "monitoring_import_command",
+        ("monitoring", "import"),
+        help="Import monitoring data from a JSON lines export, merging without duplicates",
+    )
+    monitoring_import_parser.add_argument(
+        "--input",
+        "-i",
+        type=str,
+        default=None,
+        help="Input file path (default: <DATA_DIR>/exports/monitoring.jsonl)",
+    )
+    monitoring_import_parser.add_argument(
+        "--skip-invalid",
+        action="store_true",
+        help="Skip malformed lines instead of failing",
+    )
+
+    monitoring_export_training_parser = _add_leaf(
+        monitoring_subparsers,
+        "export-training",
+        "monitoring_export_training_command",
+        ("monitoring", "export-training"),
+        help="Export monitoring data as Laya fine-tuning JSON lines",
+    )
+    monitoring_export_training_parser.add_argument(
+        "--output-dir",
+        type=str,
+        default=None,
+        help="Output directory (default: <DATA_DIR>/exports/training)",
+    )
+    monitoring_export_training_parser.add_argument(
+        "--include-unreviewed",
+        dest="include_unreviewed",
+        action="store_true",
+        default=False,
+        help="Include pending and rejected conversations (default: approved only)",
+    )
+    monitoring_export_training_parser.add_argument(
+        "--no-ratings",
+        action="store_true",
+        help="Skip the rated-answer helpfulness file",
     )
 
     monitoring_purge_parser = _add_leaf(

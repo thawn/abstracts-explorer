@@ -5328,3 +5328,86 @@ class TestAllCommandDispatch:
         """The command tree should not bind two paths to the same handler."""
         handlers = [handler for _, handler in _LEAF_COMMANDS]
         assert len(handlers) == len(set(handlers))
+
+
+class TestDataExportCommands:
+    """Tests for JSONL data export/import CLI commands."""
+
+    def _seed_feedback(self, db_path):
+        set_test_db(db_path)
+        with DatabaseManager() as db:
+            db.create_tables()
+            db.donate_chat_transcript("up", [{"role": "user", "text": "q"}, {"role": "assistant", "text": "a"}])
+            db.donate_validation_data({"uid1": {"priority": 5, "searchTerm": "ml"}})
+
+    def test_feedback_export_writes_default_path(self, tmp_path, monkeypatch, capsys):
+        """feedback export writes to <DATA_DIR>/exports/feedback.jsonl by default."""
+        data_dir = tmp_path / "data"
+        monkeypatch.setenv("DATA_DIR", str(data_dir))
+        self._seed_feedback(tmp_path / "test.db")
+
+        with patch.object(sys, "argv", ["abstracts-explorer", "feedback", "export"]):
+            exit_code = main()
+
+        assert exit_code == 0
+        path = data_dir / "exports" / "feedback.jsonl"
+        assert path.exists()
+        assert path.with_name("feedback.meta.json").exists()
+        assert "feedback.jsonl" in capsys.readouterr().out
+
+    def test_feedback_export_stdout(self, tmp_path, monkeypatch, capsys):
+        """feedback export --stdout prints JSON lines instead of writing a file."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        self._seed_feedback(tmp_path / "test.db")
+
+        with patch.object(sys, "argv", ["abstracts-explorer", "feedback", "export", "--stdout"]):
+            exit_code = main()
+
+        assert exit_code == 0
+        out = capsys.readouterr().out
+        assert '"type":"chat_donation"' in out
+        assert not (tmp_path / "data" / "exports" / "feedback.jsonl").exists()
+
+    def test_feedback_import_reports_skipped(self, tmp_path, monkeypatch, capsys):
+        """Importing the same export twice skips existing records."""
+        data_dir = tmp_path / "data"
+        monkeypatch.setenv("DATA_DIR", str(data_dir))
+        self._seed_feedback(tmp_path / "test.db")
+
+        with patch.object(sys, "argv", ["abstracts-explorer", "feedback", "export"]):
+            assert main() == 0
+        capsys.readouterr()
+
+        with patch.object(sys, "argv", ["abstracts-explorer", "feedback", "import"]):
+            exit_code = main()
+
+        assert exit_code == 0
+        assert "skipped=2" in capsys.readouterr().out
+
+    def test_feedback_export_training(self, tmp_path, monkeypatch, capsys):
+        """feedback export-training writes Laya rows."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        self._seed_feedback(tmp_path / "test.db")
+        out_dir = tmp_path / "training"
+
+        with patch.object(
+            sys, "argv", ["abstracts-explorer", "feedback", "export-training", "--output-dir", str(out_dir)]
+        ):
+            exit_code = main()
+
+        assert exit_code == 0
+        assert (out_dir / "feedback-helpful.jsonl").exists()
+
+    def test_monitoring_export_writes_default_path(self, tmp_path, monkeypatch, capsys):
+        """monitoring export writes to <DATA_DIR>/exports/monitoring.jsonl by default."""
+        data_dir = tmp_path / "data"
+        monkeypatch.setenv("DATA_DIR", str(data_dir))
+        set_test_db(tmp_path / "test.db")
+        with DatabaseManager() as db:
+            db.create_tables()
+
+        with patch.object(sys, "argv", ["abstracts-explorer", "monitoring", "export"]):
+            exit_code = main()
+
+        assert exit_code == 0
+        assert (data_dir / "exports" / "monitoring.jsonl").exists()

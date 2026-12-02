@@ -47,13 +47,33 @@ other unstructured identifiers are only caught by the transformer model.
 abstracts-explorer monitoring stats
 abstracts-explorer monitoring list
 abstracts-explorer monitoring review                       # approve/reject
+abstracts-explorer monitoring export                       # JSONL backup
 abstracts-explorer monitoring export --only-approved -o approved.jsonl
-abstracts-explorer monitoring export --include-unreviewed -o all.jsonl
+abstracts-explorer monitoring import                       # merge a backup
 abstracts-explorer monitoring purge --older-than 730 --yes
 ```
 
+`monitoring export` writes `<DATA_DIR>/exports/monitoring.jsonl` plus a
+`monitoring.meta.json` sidecar by default. Each line is a `conversation`,
+`message`, or `guard_telemetry` record; `monitoring import` merges it back
+without duplicating conversations, messages, or telemetry buckets.
+
 Exports default to all conversations (including unreviewed); use
-`--only-approved` to train or evaluate on human-vetted data only.
+`--only-approved` to restrict the backup to human-vetted data only.
+
+### Laya fine-tuning export
+
+`monitoring export-training` (manual, not part of the daily timer) writes rows in
+Laya's fine-tuning format to `<DATA_DIR>/exports/training/`:
+
+- `monitoring-guard.jsonl` — one row per user turn with a guard label:
+  `state` is the redacted user text and the questions are `guard` (`choice`
+  A/B/C) and `blocked` (`noul`), with the stored guard result as `expected`.
+- `monitoring-helpful.jsonl` — one row per rated assistant turn: `state` is
+  `{"user": ..., "assistant": ...}` and the question is `helpful` (`noul`).
+
+The guard file uses approved conversations only unless `--include-unreviewed`
+is passed; `--no-ratings` skips the helpfulness file.
 
 ## GDPR / DPIA checklist
 
