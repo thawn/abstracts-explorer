@@ -320,6 +320,42 @@ describe('Chat Module', () => {
             const messages = document.getElementById('chat-messages');
             expect(messages.innerHTML).toContain('Conversation reset');
         });
+
+        it('should disable the chat input while reset is in flight', async () => {
+            let resolveReset;
+            global.fetch.mockImplementationOnce(() => new Promise((resolve) => { resolveReset = resolve; }));
+            const input = document.getElementById('chat-input');
+
+            const pendingReset = resetChat();
+            expect(input.disabled).toBe(true);
+
+            resolveReset({ ok: true });
+            await pendingReset;
+
+            expect(input.disabled).toBe(false);
+        });
+
+        it('should not overwrite a message sent while reset is in flight', async () => {
+            let resolveReset;
+            global.fetch.mockImplementationOnce(() => new Promise((resolve) => { resolveReset = resolve; }));
+            document.getElementById('chat-messages').innerHTML = '<div>Old message</div>';
+
+            const pendingReset = resetChat();
+
+            // Simulate a send that bypasses the disabled input (e.g. programmatic).
+            const input = document.getElementById('chat-input');
+            input.disabled = false;
+            input.value = 'new question';
+            global.fetch.mockResolvedValueOnce(finalResponse({ response: 'New answer', papers: [], metadata: {} }));
+            await sendChatMessage();
+
+            resolveReset({ ok: true });
+            await pendingReset;
+
+            const html = document.getElementById('chat-messages').innerHTML;
+            expect(html).toContain('New answer');
+            expect(html).not.toContain('Conversation reset');
+        });
     });
 
     describe('renderChatVisualizations', () => {
