@@ -29,7 +29,7 @@ nano .env
 
 - **CHAT_MODEL**: The LLM model to use for RAG chat (default: `diffbot-small-xl-2508`)
 - **CHAT_TEMPERATURE**: Temperature for LLM responses, 0.0-2.0 (default: `0.7`)
-- **CHAT_MAX_TOKENS**: Maximum tokens in LLM responses (default: `4000`)
+- **CHAT_MAX_TOKENS**: Maximum tokens in LLM responses (default: `16000`). Multi-paper summaries benefit from the higher budget; smaller local models can lower this (for example, `4000` in `.env.local`) and will receive a friendly error instead of a raw token-limit failure if the budget is exhausted.
 - **CLUSTER_LABEL_MODEL**: Chat model used to auto-generate cluster labels during clustering (default: `alias-fast`)
 - **CLUSTER_LABEL_MAX_WORKERS**: Maximum number of cluster-label LLM requests submitted in parallel per labeling batch (default: `8`). Set to `1` to label sequentially. Throughput remains bounded by `REQUESTS_PER_MINUTE`, so parallelism only hides per-request latency.
 - **LLM_MAX_ATTEMPTS**: Total HTTP attempts for any LLM request, including cluster labels, embeddings, evaluation, ORCID, and RAG chat (default: `6`). Set to `1` to disable retries. This maps to the OpenAI SDK's `max_retries = LLM_MAX_ATTEMPTS - 1`; the SDK owns retryable status classification, `Retry-After` handling, and exponential backoff.
@@ -408,7 +408,7 @@ DATA_DIR=data
 
 CHAT_MODEL=diffbot-small-xl-2508
 CHAT_TEMPERATURE=0.7
-CHAT_MAX_TOKENS=2000
+CHAT_MAX_TOKENS=4000
 
 EMBEDDING_MODEL=text-embedding-qwen3-embedding-4b
 EMBEDDING_MAX_INPUT_TOKENS=8192
@@ -435,7 +435,7 @@ DATA_DIR=data
 
 CHAT_MODEL=diffbot-small-xl-2508
 CHAT_TEMPERATURE=0.7
-CHAT_MAX_TOKENS=2000
+CHAT_MAX_TOKENS=16000
 
 EMBEDDING_MODEL=text-embedding-qwen3-embedding-4b
 EMBEDDING_MAX_INPUT_TOKENS=8192

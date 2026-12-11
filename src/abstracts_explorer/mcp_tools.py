@@ -658,11 +658,23 @@ def _format_summarize_interesting_papers_result(
             "Sessions: " + ", ".join(f"{item.get('session')} ({item.get('count')})" for item in sessions[:8])
         )
 
-    lines.append("\nHighest-rated papers:")
-    for paper in data.get("top_rated_papers", [])[:5]:
-        label = _paper_citation_label(paper, paper_numbers)
-        prefix = f"{label}: " if label else ""
-        lines.append(f"  - {prefix}{paper.get('title')} ({paper.get('priority')}/5)")
+    summary_papers = data.get("top_rated_papers", [])
+    if summary_papers:
+        grouped: Dict[str, List[Dict[str, Any]]] = {}
+        for paper in summary_papers:
+            term = str(paper.get("searchTerm") or "Unknown")
+            grouped.setdefault(term, []).append(paper)
+
+        lines.append("\nTop papers per search term (up to 3 each):")
+        for term, term_papers in grouped.items():
+            lines.append(f"  {term}:")
+            for paper in term_papers:
+                label = _paper_citation_label(paper, paper_numbers)
+                prefix = f"{label}: " if label else ""
+                lines.append(f"    - {prefix}{paper.get('title')} ({paper.get('priority')}/5)")
+                abstract = paper.get("abstract_snippet", "")
+                if abstract:
+                    lines.append(f"      Abstract: {abstract}")
 
     papers = data.get("papers", [])
     if papers:

@@ -8,7 +8,7 @@ The public API is re-exported here so ``from abstracts_explorer.rag import
 
 from abstracts_explorer.rag.agent import RAGQueryOptions, shutdown_tool_executor
 from abstracts_explorer.rag.citations import PaperCitationRegistry
-from abstracts_explorer.rag.errors import RAGError
+from abstracts_explorer.rag.errors import RAGError, RAGResponseTooLongError
 from abstracts_explorer.rag.manager import RAGManager
 from abstracts_explorer.rag.tool_context import RAGToolContext
 from abstracts_explorer.rag.tools import (  # noqa: F401
@@ -29,6 +29,7 @@ __all__ = [
     "RAGManager",
     "RAGQueryOptions",
     "RAGError",
+    "RAGResponseTooLongError",
     "RAGToolContext",
     "PaperCitationRegistry",
     "shutdown_tool_executor",
