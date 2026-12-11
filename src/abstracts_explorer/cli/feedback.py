@@ -6,15 +6,26 @@
 import argparse
 import logging
 import sys
+from pathlib import Path
 
 
 from abstracts_explorer.db import DatabaseManager
 from abstracts_explorer.utils.time_utils import format_timestamp
+from abstracts_explorer.data_export import (
+    export_feedback_jsonl,
+    export_feedback_training,
+    import_feedback_jsonl,
+)
+from abstracts_explorer.data_export.constants import FEEDBACK_EXPORT_FILENAME
+from abstracts_explorer.data_export.feedback import collect_feedback_records
+from abstracts_explorer.data_export.jsonl import dumps_jsonl
 
 
 from abstracts_explorer.cli._common import (
     _confirm,
     _unexpected_error,
+    default_export_path,
+    default_training_dir,
 )
 
 logger = logging.getLogger(__name__)
@@ -60,6 +71,103 @@ def feedback_stats_command(args: argparse.Namespace) -> int:
                     for priority in sorted(dist.keys()):
                         print(f"      {priority}: {dist[priority]}")
 
+        return 0
+
+    except Exception as e:
+        return _unexpected_error(e, label="Error")
+
+
+def feedback_export_command(args: argparse.Namespace) -> int:
+    """
+    Export user feedback as JSON lines.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Command-line arguments containing ``type``, ``output`` and ``stdout``.
+
+    Returns
+    -------
+    int
+        Exit code (0 for success, non-zero for failure).
+    """
+    try:
+        to_stdout = bool(getattr(args, "stdout", False)) or getattr(args, "output", None) == "-"
+        with DatabaseManager() as db:
+            if to_stdout:
+                records = collect_feedback_records(db, types=getattr(args, "type", "all"))
+                print(dumps_jsonl(records), end="")
+                return 0
+
+            path = Path(args.output) if args.output else default_export_path(FEEDBACK_EXPORT_FILENAME)
+            count, counts = export_feedback_jsonl(db, path, types=getattr(args, "type", "all"))
+        detail = ", ".join(f"{name}={value}" for name, value in sorted(counts.items()))
+        print(f"Wrote {count} record(s) to {path}" + (f" ({detail})" if detail else ""))
+        return 0
+
+    except Exception as e:
+        return _unexpected_error(e, label="Error")
+
+
+def feedback_import_command(args: argparse.Namespace) -> int:
+    """
+    Import user feedback from a JSONL export, merging without duplicates.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Command-line arguments containing ``type``, ``input`` and ``skip_invalid``.
+
+    Returns
+    -------
+    int
+        Exit code (0 for success, non-zero for failure).
+    """
+    try:
+        path = Path(args.input) if args.input else default_export_path(FEEDBACK_EXPORT_FILENAME)
+        with DatabaseManager() as db:
+            counts = import_feedback_jsonl(
+                db,
+                path,
+                types=getattr(args, "type", "all"),
+                skip_invalid=bool(args.skip_invalid),
+            )
+        print(
+            f"Imported from {path}: chat_donations={counts['chat_donations']}, "
+            f"validation_data={counts['validation_data']}, skipped={counts['skipped']}"
+        )
+        return 0
+
+    except Exception as e:
+        return _unexpected_error(e, label="Error")
+
+
+def feedback_export_training_command(args: argparse.Namespace) -> int:
+    """
+    Export user feedback as Laya fine-tuning JSONL files.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Command-line arguments containing ``output_dir``, ``type`` and
+        ``include_papers``.
+
+    Returns
+    -------
+    int
+        Exit code (0 for success, non-zero for failure).
+    """
+    try:
+        output_dir = Path(args.output_dir) if args.output_dir else default_training_dir()
+        with DatabaseManager() as db:
+            counts = export_feedback_training(
+                db,
+                output_dir,
+                types=getattr(args, "type", "all"),
+                include_papers=bool(args.include_papers),
+            )
+        for filename, count in sorted(counts.items()):
+            print(f"Wrote {count} training row(s) to {output_dir / filename}")
         return 0
 
     except Exception as e:

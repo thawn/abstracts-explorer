@@ -25,8 +25,8 @@ resource. Every top-level command is a noun group; subcommands are verbs.
 | `serve mcp` | Start the MCP server for cluster analysis |
 | `registry push/pull/list/update-conference-image/delete` | Push/pull data to/from OCI-compatible container registries |
 | `eval generate/verify/run/list/clear-pairs/clear-results` | Automatic evaluation of the RAG system |
-| `feedback stats/list/browse/clear` | Explore user feedback |
-| `monitoring stats/list/review/export/purge` | Manage the consent-gated monitoring dataset |
+| `feedback stats/list/browse/export/import/export-training/clear` | Explore and back up user feedback |
+| `monitoring stats/list/review/export/import/export-training/purge` | Manage the consent-gated monitoring dataset |
 
 ## Global options
 
@@ -821,7 +821,8 @@ Explore user feedback collected by the web UI. Two types are tracked:
 **data donations** (anonymized interesting-paper ratings, 1–5).
 
 ```text
-usage: abstracts-explorer feedback [-h] {stats,list,browse,clear} ...
+usage: abstracts-explorer feedback [-h]
+                                   {stats,list,browse,export,import,export-training,clear} ...
 ```
 
 ### feedback stats
@@ -863,6 +864,37 @@ usage: abstracts-explorer feedback browse [-h] [--type {chat,data}]
 | `--rating {up,down}` | Filter chat donations by rating (only with `--type chat`) |
 | `--sample SAMPLE` | Randomly sample N entries to browse |
 
+### feedback export
+
+```text
+usage: abstracts-explorer feedback export [-h] [--type {chat,data,all}]
+                                          [--output OUTPUT] [--stdout]
+```
+
+Writes a JSONL backup to `<DATA_DIR>/exports/feedback.jsonl` by default, plus a
+`feedback.meta.json` sidecar. Use `--output -` or `--stdout` to print instead.
+
+### feedback import
+
+```text
+usage: abstracts-explorer feedback import [-h] [--type {chat,data,all}]
+                                          [--input INPUT] [--skip-invalid]
+```
+
+Merges a JSONL export into the database without creating duplicates.
+
+### feedback export-training
+
+```text
+usage: abstracts-explorer feedback export-training [-h] [--type {chat,data,all}]
+                                                   [--output-dir OUTPUT_DIR]
+                                                   [--include-papers]
+```
+
+Writes Laya fine-tuning rows to `<DATA_DIR>/exports/training/`. The
+interesting-paper file requires `--include-papers` and paper text in the
+database. This is a manual command and is not run by the daily timer.
+
 ### feedback clear
 
 ```text
@@ -885,7 +917,8 @@ Manage the consent-gated monitoring dataset (chat conversations, Ollaya guard
 classifications, and thumbs ratings). All stored text is PII-redacted.
 
 ```text
-usage: abstracts-explorer monitoring [-h] {stats,list,review,export,purge} ...
+usage: abstracts-explorer monitoring [-h]
+                                     {stats,list,review,export,import,export-training,purge} ...
 ```
 
 ### monitoring stats
@@ -913,14 +946,39 @@ abstracts-explorer monitoring review --status pending
 ### monitoring export
 
 ```text
-usage: abstracts-explorer monitoring export [-h] [--output OUTPUT] [--only-approved]
-                                           [--include-unreviewed] [--limit LIMIT]
+usage: abstracts-explorer monitoring export [-h] [--output OUTPUT] [--stdout]
+                                           [--only-approved] [--include-unreviewed]
+                                           [--limit LIMIT]
 ```
 
+Writes a JSONL backup to `<DATA_DIR>/exports/monitoring.jsonl` by default, plus a
+`monitoring.meta.json` sidecar. Each line is a `conversation`, `message`, or
+`guard_telemetry` record. Use `--output -` or `--stdout` to print instead.
+
 ```bash
+abstracts-explorer monitoring export --include-unreviewed
 abstracts-explorer monitoring export --only-approved -o approved.jsonl
-abstracts-explorer monitoring export --include-unreviewed -o all.jsonl
 ```
+
+### monitoring import
+
+```text
+usage: abstracts-explorer monitoring import [-h] [--input INPUT] [--skip-invalid]
+```
+
+Merges a JSONL export into the database without creating duplicates.
+
+### monitoring export-training
+
+```text
+usage: abstracts-explorer monitoring export-training [-h] [--output-dir OUTPUT_DIR]
+                                                     [--include-unreviewed] [--no-ratings]
+```
+
+Writes Laya fine-tuning rows to `<DATA_DIR>/exports/training/`:
+`monitoring-guard.jsonl` (input-guard classification) and, unless
+`--no-ratings` is given, `monitoring-helpful.jsonl` (rated answers). This is a
+manual command and is not run by the daily timer.
 
 ### monitoring purge
 

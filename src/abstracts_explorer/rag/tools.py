@@ -427,7 +427,8 @@ def _tool_get_paper_details(
     title : str, optional
         Title or partial title to search for (case-insensitive).
     paper_id : str, optional
-        Unique paper identifier (uid or original conference/OpenReview ID).
+        Paper identifier. Accepts a ``Paper-N`` citation label from an earlier
+        tool result, a uid, or an original conference/OpenReview ID.
     conference : str, optional
         Filter by conference name (e.g. "NeurIPS", "ICLR").
         When omitted, the default conference from the current session is used.
@@ -441,6 +442,9 @@ def _tool_get_paper_details(
     if title:
         kwargs["title"] = title
     if paper_id:
+        resolved = ctx.deps.citations.resolve_reference(paper_id)
+        if resolved is not None:
+            paper_id = resolved.get("uid") or paper_id
         kwargs["paper_id"] = paper_id
 
     explicit_conferences = [conference] if conference else None

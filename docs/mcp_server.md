@@ -118,7 +118,7 @@ parameters; no ratings are persisted server-side.
 
 - Total interesting papers and rating distribution/average
 - Conferences, years, sessions, search terms, and top keywords
-- Highest-rated papers and compact paper records
+- Highest-rated papers (up to three per stored search term, with abstract snippets) and compact paper records
 
 **Example use case:** "Give me a summary about the papers I marked as interesting for ICLR'26!"
 

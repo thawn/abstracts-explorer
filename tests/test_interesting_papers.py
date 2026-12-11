@@ -1,5 +1,6 @@
 """Tests for interesting-paper summaries and recommendations."""
 
+from collections import Counter
 from unittest.mock import Mock, patch
 
 import pytest
@@ -112,8 +113,34 @@ class TestSummarizeInterestingPapers:
         assert summary["conferences"] == {"ICLR": 2}
         assert summary["years"] == {"2026": 2}
         assert summary["top_rated_papers"][0]["uid"] == "p1"
+        assert summary["top_rated_papers"][0]["abstract_snippet"]
         assert "alignment" in summary["top_keywords"]
         assert [paper["uid"] for paper in summary["papers"]] == ["p1", "p2"]
+
+    def test_summary_selects_up_to_three_papers_per_search_term(self):
+        papers = []
+        priorities = {}
+        terms = [f"topic-{index}" for index in range(4)]
+        for term_index, term in enumerate(terms):
+            for paper_index in range(4):
+                uid = f"p{term_index}-{paper_index}"
+                papers.append(_paper(uid, title=f"{term} paper {paper_index}"))
+                priorities[uid] = {"priority": 5 - paper_index, "searchTerm": term}
+
+        summary = summarize_interesting_papers(_mock_db(papers), priorities=priorities)
+
+        selected = summary["top_rated_papers"]
+        counts = Counter(paper["searchTerm"] for paper in selected)
+        assert len(selected) == 12
+        assert counts == {term: 3 for term in terms}
+        for term_index, term in enumerate(terms):
+            term_papers = [paper for paper in selected if paper["searchTerm"] == term]
+            assert [paper["uid"] for paper in term_papers] == [
+                f"p{term_index}-0",
+                f"p{term_index}-1",
+                f"p{term_index}-2",
+            ]
+            assert all(paper["abstract_snippet"] for paper in term_papers)
 
     def test_empty_summary_has_warning(self):
         db = _mock_db([])

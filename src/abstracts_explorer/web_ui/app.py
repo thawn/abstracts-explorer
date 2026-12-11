@@ -887,7 +887,8 @@ def chat():
                         event.setdefault("message", message)
                         _persist_monitoring_turn(config, database, message, event)
                     elif event_name == "error":
-                        event["message"] = "The chat request could not be completed. Please try again."
+                        if event.get("code") != "response_too_long":
+                            event["message"] = "The chat request could not be completed. Please try again."
                     yield _sse_event(event_name, event)
         except Exception:
             logger.exception("Streaming chat failed")

@@ -26,6 +26,23 @@ def _normalize_text(value: Any) -> str:
     return " ".join(str(value).split()).strip("\"'*").strip()
 
 
+def has_description(value: Any) -> bool:
+    """
+    Return whether a description contains non-whitespace text.
+
+    Parameters
+    ----------
+    value : Any
+        Description value to inspect.
+
+    Returns
+    -------
+    bool
+        ``True`` when the value contains non-whitespace text.
+    """
+    return bool(str(value or "").strip())
+
+
 def clean_label(value: Any) -> str:
     """
     Normalize and truncate a short cluster label.

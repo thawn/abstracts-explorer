@@ -16,6 +16,7 @@ import { getClusterLabelWithCount } from '../static/modules/utils/cluster-utils.
 import { renderMarkdownWithLatex, configureMarkedWithKatex, renderInlineMarkdownWithLatex } from '../static/modules/utils/markdown-utils.js';
 import { ApiRequestError, parseJsonResponse } from '../static/modules/utils/api-utils.js';
 import { API_BASE, PLOTLY_COLORS } from '../static/modules/utils/constants.js';
+import { renderTraceLegend } from '../static/modules/utils/plot-utils.js';
 
 describe('Utility Modules', () => {
     describe('DOM Utils', () => {
@@ -324,6 +325,58 @@ describe('Utility Modules', () => {
                     expect(error.status).toBe(429);
                 }
             });
+        });
+    });
+
+    describe('Plot Utils', () => {
+        let container;
+
+        beforeEach(() => {
+            document.body.innerHTML = '<div id="legend"></div>';
+            container = document.getElementById('legend');
+        });
+
+        it('hides the legend when there are fewer than two traces', () => {
+            renderTraceLegend(container, [{ name: 'only', line: { color: '#111111' } }]);
+
+            expect(container.classList.contains('hidden')).toBe(true);
+            expect(container.innerHTML).toBe('');
+        });
+
+        it('renders a clickable item per trace with escaped names and colours', () => {
+            renderTraceLegend(container, [
+                { name: '<b>topic</b>', line: { color: '#111111' } },
+                { name: 'topic two', line: { color: '#222222' } }
+            ]);
+
+            expect(container.classList.contains('hidden')).toBe(false);
+            const items = container.querySelectorAll('button');
+            expect(items).toHaveLength(2);
+            expect(items[0].textContent).toContain('<b>topic</b>');
+            expect(items[0].innerHTML).not.toContain('<b>topic</b>');
+            expect(items[0].innerHTML).toContain('#111111');
+            expect(items[1].textContent).toContain('topic two');
+        });
+
+        it('toggles trace visibility when an item is clicked', () => {
+            const traces = [
+                { name: 'topic A', line: { color: '#111111' } },
+                { name: 'topic B', line: { color: '#222222' } }
+            ];
+            const onToggle = jest.fn();
+
+            renderTraceLegend(container, traces, onToggle);
+
+            const item = container.querySelectorAll('button')[0];
+            item.click();
+            expect(traces[0].visible).toBe('legendonly');
+            expect(onToggle).toHaveBeenLastCalledWith(0, false);
+            expect(item.getAttribute('aria-pressed')).toBe('false');
+
+            item.click();
+            expect(traces[0].visible).toBe(true);
+            expect(onToggle).toHaveBeenLastCalledWith(0, true);
+            expect(item.getAttribute('aria-pressed')).toBe('true');
         });
     });
 

@@ -55,17 +55,33 @@ Container logs are automatically deleted after 7 days to comply with GDPR.
 The install script sets up a daily systemd user timer (`abstracts-log-cleanup.timer`)
 that vacuums journal entries older than 7 days.
 
+The install script also enables `abstracts-data-export.timer`, which runs the
+monitoring and user-feedback JSONL exports inside the application container
+once a day. The files are written to `/app/data/exports/`, inside the
+persistent `abstracts-data` volume.
+
 ### Optional chat input guard (Ollaya)
 
 The optional guard runs a local decision model in a second CPU-only container.
 It is reachable only on `abstracts.network`; no host port is published. The
-model is stored in the `abstracts-ollaya` volume. After the services are up,
-pull it once:
+model is stored in the `abstracts-ollaya` volume. The install script pulls it
+by default. If you skipped that (`--no-pull-ollaya`), start Ollaya and pull it
+once:
 
 ```bash
+systemctl --user start abstracts-ollaya
 podman exec abstracts-ollaya ollaya pull laya:multilingual
 systemctl --user restart abstracts-ollaya
+systemctl --user start abstracts-explorer
 ```
+
+Ollaya's healthcheck is a readiness probe: it posts to `POST /v1/systemone`,
+the same endpoint the guard uses, and only reports healthy once the configured
+model can answer. The `abstracts-ollaya-ready` gate waits up to 120 seconds for
+that probe before starting the application. The wait is bounded and the gate
+always succeeds, so a stopped or misconfigured guard cannot prevent the app
+from starting; chat then stays available and simply runs without the guard.
+When `GUARD_ENABLED=false` the gate is skipped.
 
 The install script also creates the `ollaya-api-key` Podman secret. It is
 injected into both containers (as `OLLAYA_API_KEY` and `GUARD_API_KEY`).
@@ -80,10 +96,11 @@ GUARD_TOPIC_THRESHOLD=0.8
 GUARD_JAILBREAK_THRESHOLD=0.8
 ```
 
-The guard is fail-open: if the Ollaya container is stopped, unavailable, or too
-slow, chat continues normally. Tune `OLLAYA_THREADS` in the
-`abstracts-ollaya.container` unit to the number of physical cores; values above
-that can regress CPU throughput.
+`OLLAYA_HEALTH_MODEL` in `abstracts-ollaya.container` must match
+`GUARD_MODEL` above. The guard is fail-open: if the Ollaya container is
+stopped, unavailable, or too slow, chat continues normally. Tune
+`OLLAYA_THREADS` in the `abstracts-ollaya.container` unit to the number of
+physical cores; values above that can regress CPU throughput.
 
 **macOS development note:** the image is Linux (`linux/amd64` and
 `linux/arm64`), so it runs inside Podman’s Linux VM on macOS. Give that VM at
@@ -110,6 +127,10 @@ curl -fsSL https://raw.githubusercontent.com/thawn/abstracts-explorer/main/scrip
 # Refresh files/config later without root (after the initial install):
 curl -fsSL https://raw.githubusercontent.com/thawn/abstracts-explorer/main/scripts/install-podman.sh \
   | bash -s -- --reinstall
+
+# Skip the default Ollaya guard model pull:
+curl -fsSL https://raw.githubusercontent.com/thawn/abstracts-explorer/main/scripts/install-podman.sh \
+  | bash -s -- --no-pull-ollaya
 ```
 
 The `--reinstall` flag re-downloads quadlet and configuration files, creates any
@@ -117,6 +138,10 @@ missing Podman secrets, and reloads the user systemd daemon without requiring
 `sudo`. It skips the root-owned system socket units (already installed by the
 initial run) and preserves the existing `abstracts-explorer.env` by merging it
 with the new template.
+
+The installer pulls the Ollaya guard model (`laya:multilingual`) by default,
+then restarts Ollaya and waits for the `/v1/systemone` readiness check. Use
+`--no-pull-ollaya` to skip the download and pull it manually later.
 
 The script:
 
@@ -129,7 +154,10 @@ The script:
 4. Enables lingering for your user
 5. Generates a secure database password and stores it as a Podman secret
    (skipped if the secret already exists)
-6. Prints the remaining manual steps
+6. Generates the `ollaya-api-key` Podman secret
+7. Pulls the Ollaya guard model, restarts Ollaya, and waits for readiness
+   (skipped with `--no-pull-ollaya` or when `GUARD_ENABLED` is false)
+8. Prints the remaining manual steps
 
 The configured tag is used by both Quadlet and the update script. To change it
 later, update `ABSTRACTS_EXPLORER_TAG` in
@@ -469,6 +497,11 @@ deployment. The container health checks are sized for this:
 - The `abstracts-explorer` unit uses `Notify=healthy`, so systemd only marks the
   service started once the container is healthy. The nginx and Caddy units
   depend on that, so they do not route traffic before the app is ready.
+- The optional Ollaya container uses a model-aware readiness probe
+  (`POST /v1/systemone`) instead of the image's liveness-only `GET /` check.
+  `abstracts-ollaya-ready.service` waits for it (bounded to 120 seconds) before
+  `abstracts-explorer` starts. The gate exits successfully even on timeout, so
+  a missing or stopped guard cannot block the application.
 - Startup health checks use an infinite retry count (`HealthStartupRetries=0`)
   and `TimeoutStartSec=0`. Podman never restarts the container and systemd never
   kills the unit while a migration is still running. The startup grace period is
@@ -629,6 +662,29 @@ All data is stored in named volumes:
 - `abstracts-chromadb-data` - ChromaDB vector embeddings
 - `abstracts-postgres-data` - PostgreSQL database
 
+### JSONL monitoring and feedback exports
+
+The daily `abstracts-data-export.timer` writes raw JSONL backups to the
+persistent data volume:
+
+```text
+/app/data/exports/monitoring.jsonl
+/app/data/exports/feedback.jsonl
+/app/data/exports/monitoring.meta.json
+/app/data/exports/feedback.meta.json
+```
+
+Run them on demand with `abstracts-explorer monitoring export` and
+`abstracts-explorer feedback export` inside the container, and restore with the
+matching `import` commands (duplicates are skipped). Laya fine-tuning exports
+are manual only; see `monitoring export-training` and `feedback export-training`.
+
+Check the timer with:
+
+```bash
+systemctl --user status abstracts-data-export.timer
+```
+
 ### Backup
 
 ```bash
@@ -677,6 +733,10 @@ LLM_BACKEND_AUTH_TOKEN=your_blablador_token_here
 
 ```bash
 curl -L https://github.com/thawn/abstracts-explorer/raw/main/docker-compose.yml -o docker-compose.yml
+mkdir -p scripts
+curl -L https://github.com/thawn/abstracts-explorer/raw/main/scripts/ollaya-guard-healthcheck.sh \
+  -o scripts/ollaya-guard-healthcheck.sh
+chmod +x scripts/ollaya-guard-healthcheck.sh
 ```
 
 > **HTTPS certificates required** — the default `docker-compose.yml` uses nginx with
@@ -685,8 +745,14 @@ curl -L https://github.com/thawn/abstracts-explorer/raw/main/docker-compose.yml 
 
 ### 3. Start Services
 
+The Ollaya healthcheck posts to `/v1/systemone`, so the application waits until
+the guard model can answer. Pull the model before starting the full stack:
+
 ```bash
 # Podman
+podman-compose up -d ollaya
+podman-compose exec ollaya ollaya pull laya:multilingual
+podman-compose restart ollaya
 podman-compose up -d
 ```
 

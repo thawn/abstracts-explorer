@@ -9,7 +9,11 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from bertopic.representation import BaseRepresentation
 from tqdm import tqdm
 
-from abstracts_explorer.clustering.labels import combine_label_description, parse_llm_label_response
+from abstracts_explorer.clustering.labels import (
+    combine_label_description,
+    has_description,
+    parse_llm_label_response,
+)
 from abstracts_explorer.clustering.constants import DEFAULT_LABEL_MAX_TOKENS
 from abstracts_explorer.clustering.llm import _status_code, generate_llm_label
 from abstracts_explorer.config import get_config
@@ -376,3 +380,94 @@ class ProjectLLMRepresentation(BaseRepresentation):
         if not label:
             label = " & ".join(keywords[:3])
         return combine_label_description(label, description)
+
+
+class CachedLabelRepresentation(ProjectLLMRepresentation):
+    """Reuse existing labels and generate only missing cluster descriptions."""
+
+    def __init__(
+        self,
+        embeddings_manager: Any,
+        *,
+        flat_labels: Mapping[int, str],
+        flat_descriptions: Mapping[int, str],
+        hierarchy_labels: Mapping[frozenset[int], str],
+        flat_topics: Sequence[int],
+        target_flat_ids: set[int] | None = None,
+        target_hierarchy_members: set[frozenset[int]] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """
+        Initialize the cached-label representation model.
+
+        Parameters
+        ----------
+        embeddings_manager : EmbeddingsManager
+            Embeddings manager exposing an OpenAI-compatible client.
+        flat_labels : mapping
+            Flat cluster IDs mapped to their existing labels.
+        flat_descriptions : mapping
+            Flat cluster IDs mapped to their existing descriptions.
+        hierarchy_labels : mapping
+            Hierarchy member sets mapped to their encoded labels.
+        flat_topics : sequence of int
+            Flat topic assignment per document.
+        target_flat_ids : set of int or None, optional
+            Flat cluster IDs that may generate new labels (default ``None``
+            allows all).
+        target_hierarchy_members : set of frozenset or None, optional
+            Hierarchy member sets that may generate new labels (default
+            ``None`` allows all).
+        **kwargs : Any
+            Additional arguments passed to
+            :class:`ProjectLLMRepresentation`.
+        """
+        super().__init__(embeddings_manager, **kwargs)
+        self._flat_labels = dict(flat_labels)
+        self._flat_descriptions = dict(flat_descriptions)
+        self._hierarchy_labels = dict(hierarchy_labels)
+        self._flat_topics = list(flat_topics)
+        self._target_flat_ids = None if target_flat_ids is None else set(target_flat_ids)
+        self._target_hierarchy_members = None if target_hierarchy_members is None else set(target_hierarchy_members)
+
+    def _resolve_cached_label(self, topic: Any, documents: Any) -> str | None:
+        """Return a cached label, or ``None`` when the label must be generated."""
+        if int(topic) == -1:
+            return combine_label_description("Outliers", "")
+
+        try:
+            selection = documents.loc[documents["Topic"] == topic, :]
+            if "ID" in selection.columns:
+                document_ids = [int(index) for index in selection["ID"].tolist()]
+            else:
+                document_ids = [int(index) for index in selection.index.tolist()]
+        except Exception:
+            return None
+
+        members = frozenset(
+            self._flat_topics[document_id]
+            for document_id in document_ids
+            if 0 <= document_id < len(self._flat_topics)
+        )
+        if not members:
+            return combine_label_description("Merged cluster", "")
+        if members == frozenset({-1}):
+            return combine_label_description("Outliers", "")
+
+        if len(members) == 1:
+            cluster_id = next(iter(members))
+            description = self._flat_descriptions.get(cluster_id)
+            if has_description(description):
+                label = self._flat_labels.get(cluster_id) or f"Topic {cluster_id}"
+                return combine_label_description(label, description)
+            if self._target_flat_ids is None or cluster_id in self._target_flat_ids:
+                return None
+            label = self._flat_labels.get(cluster_id) or f"Topic {cluster_id}"
+            return combine_label_description(label, "")
+
+        cached = self._hierarchy_labels.get(members)
+        if cached is not None:
+            return cached
+        if self._target_hierarchy_members is None or members in self._target_hierarchy_members:
+            return None
+        return combine_label_description("Merged cluster", "")

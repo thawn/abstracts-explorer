@@ -11,6 +11,7 @@ import { parseJsonResponse } from './utils/api-utils.js';
 import { getSelectedConference, getSelectedLocation, getSelectedYears, escapeHtml, escapeAttr } from './utils/dom-utils.js';
 import { formatPaperCard } from './paper-card.js';
 import { renderInlineMarkdownWithLatex } from './utils/markdown-utils.js';
+import { renderTraceLegend } from './utils/plot-utils.js';
 import { ensurePlotly, getPlotly } from './plotly-loader.js';
 
 // Plotly is loaded lazily (and tests inject a global mock). The proxy defers
@@ -1719,6 +1720,7 @@ async function fetchAndDisplayTopicEvolution(topic, distance, conference) {
                     <p class="text-sm">Loading topic evolution for "${escapeHtml(topic)}"...</p>
                 </div>
                 <div id="${TOPIC_EVOLUTION_PLOT_ID}" style="width: 100%; height: 350px;"></div>
+                <div id="${TOPIC_EVOLUTION_PLOT_ID}-legend" class="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-gray-600 dark:text-gray-300 hidden"></div>
             </div>
         `;
         container.classList.remove('hidden');
@@ -1838,7 +1840,7 @@ function _addTopicEvolutionTrace(data) {
         paper_bgcolor: plotColors.paper_bgcolor,
         plot_bgcolor: plotColors.plot_bgcolor,
         font: plotColors.font,
-        showlegend: topicEvolutionTraces.length > 1
+        showlegend: false
     };
     const config = { responsive: true, displayModeBar: false };
 
@@ -1851,6 +1853,15 @@ function _addTopicEvolutionTrace(data) {
         // quirk where the new trace would appear twice in the legend.
         Plotly.react(plotEl, topicEvolutionTraces, layout, config);
     }
+
+    renderTraceLegend(
+        document.getElementById(`${TOPIC_EVOLUTION_PLOT_ID}-legend`),
+        topicEvolutionTraces,
+        (index, isVisible) => {
+            if (typeof Plotly === 'undefined') return;
+            Plotly.restyle(plotEl, { visible: isVisible ? true : 'legendonly' }, [index]);
+        }
+    );
 }
 
 /**

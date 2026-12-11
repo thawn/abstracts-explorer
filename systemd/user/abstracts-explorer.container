@@ -8,9 +8,9 @@
 
 [Unit]
 Description=Abstracts Explorer application
-After=abstracts-postgres.service abstracts-chromadb.service abstracts-data-volume.service abstracts-ollaya.service
+After=abstracts-postgres.service abstracts-chromadb.service abstracts-data-volume.service abstracts-ollaya.service abstracts-ollaya-ready.service
 Requires=abstracts-postgres.service abstracts-chromadb.service abstracts-data-volume.service
-Wants=abstracts-ollaya.service
+Wants=abstracts-ollaya.service abstracts-ollaya-ready.service
 
 [Container]
 Image=ghcr.io/thawn/abstracts-explorer:${ABSTRACTS_EXPLORER_TAG}

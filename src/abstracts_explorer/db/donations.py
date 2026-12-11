@@ -21,8 +21,20 @@ from abstracts_explorer.db.errors import DatabaseError
 from abstracts_explorer.db.session import SessionMixin
 
 from abstracts_explorer.utils.read_only import require_writable
+from abstracts_explorer.utils.text_utils import sanitize_json_strings
 
 logger = logging.getLogger(__name__)
+
+
+def _canonical_transcript(value: Any) -> str:
+    """Return a stable JSON representation of a chat transcript for dedupe."""
+    parsed = value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            parsed = value
+    return json.dumps(parsed, sort_keys=True, ensure_ascii=False, default=str)
 
 
 class DonationsMixin(SessionMixin):
@@ -376,6 +388,86 @@ class DonationsMixin(SessionMixin):
         except Exception as e:
             logger.error(f"Error retrieving validation data stats: {e}", exc_info=True)
             raise self._db_error("Failed to retrieve validation data stats", e)
+
+    @require_writable()
+    def import_feedback_records(self, records: List[Dict[str, Any]]) -> Dict[str, int]:
+        """
+        Merge validated user-feedback records into the database.
+
+        Parameters
+        ----------
+        records : list of dict
+            Records with a ``type`` key (``chat_donation`` or
+            ``validation_data``).
+
+        Returns
+        -------
+        dict
+            Counts of inserted records by type and the number skipped.
+        """
+        counts = {"chat_donations": 0, "validation_data": 0, "skipped": 0}
+        signature: tuple[Any, ...]
+        try:
+            existing_chat: set[tuple[Any, ...]] = {
+                (
+                    str(entry.rating),
+                    _canonical_transcript(str(entry.transcript)),
+                    entry.donated_at,
+                )
+                for entry in self.session.execute(select(ChatDonation)).scalars().all()
+            }
+            existing_validation: set[tuple[Any, ...]] = {
+                (str(entry.paper_uid), int(entry.priority), entry.search_term, entry.donated_at)
+                for entry in self.session.execute(select(ValidationData)).scalars().all()
+            }
+
+            for record in records:
+                if record.get("type") == "chat_donation":
+                    transcript = sanitize_json_strings(record["transcript"])
+                    signature = (
+                        str(record["rating"]),
+                        _canonical_transcript(transcript),
+                        record["donated_at"],
+                    )
+                    if signature in existing_chat:
+                        counts["skipped"] += 1
+                        continue
+                    self.session.add(
+                        ChatDonation(
+                            rating=str(record["rating"]),
+                            transcript=json.dumps(transcript, ensure_ascii=False),
+                            donated_at=record["donated_at"],
+                        )
+                    )
+                    existing_chat.add(signature)
+                    counts["chat_donations"] += 1
+                elif record.get("type") == "validation_data":
+                    signature = (
+                        str(record["paper_uid"]),
+                        int(record["priority"]),
+                        record.get("search_term"),
+                        record["donated_at"],
+                    )
+                    if signature in existing_validation:
+                        counts["skipped"] += 1
+                        continue
+                    self.session.add(
+                        ValidationData(
+                            paper_uid=str(record["paper_uid"]),
+                            priority=int(record["priority"]),
+                            search_term=sanitize_json_strings(record.get("search_term")),
+                            donated_at=record["donated_at"],
+                        )
+                    )
+                    existing_validation.add(signature)
+                    counts["validation_data"] += 1
+
+            self.session.commit()
+            return counts
+        except Exception as e:
+            self._rollback()
+            logger.error(f"Error importing feedback records: {e}", exc_info=True)
+            raise self._db_error("Failed to import feedback records", e)
 
     @require_writable()
     def delete_chat_donations(self, ids: Optional[List[int]] = None) -> int:

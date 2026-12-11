@@ -8,13 +8,13 @@ import pandas as pd
 import pytest
 
 from abstracts_explorer.clustering.backfill import (
-    CachedLabelRepresentation,
     backfill_missing_labels,
     find_flat_clusters_missing_descriptions,
     find_hierarchy_clusters_missing_descriptions,
 )
 from abstracts_explorer.clustering.errors import ClusteringError
 from abstracts_explorer.clustering.labels import combine_label_description
+from abstracts_explorer.clustering.representation import CachedLabelRepresentation
 
 
 def _flat_results():
@@ -223,7 +223,7 @@ class TestTreeBackfill:
                 }
             ]
         )
-        mocker.patch("abstracts_explorer.clustering.backfill.BERTopic", return_value=fake_model)
+        mocker.patch("bertopic.BERTopic", return_value=fake_model)
 
         report = backfill_missing_labels(results, mocker.Mock(), database)
 
@@ -278,11 +278,17 @@ class TestTreeBackfill:
 class TestBackfill:
     """Tests for the backfill orchestration."""
 
+    def test_backfill_module_defers_heavy_imports(self):
+        import abstracts_explorer.clustering.backfill as backfill_module
+
+        assert "BERTopic" not in vars(backfill_module)
+        assert "CachedLabelRepresentation" not in vars(backfill_module)
+
     def test_no_missing_is_a_noop(self, mocker):
         results = _flat_results()
         results["cluster_descriptions"] = {0: "A desc.", 1: "Good description."}
         load = mocker.patch("abstracts_explorer.clustering.backfill._load_documents")
-        bertopic = mocker.patch("abstracts_explorer.clustering.backfill.BERTopic")
+        bertopic = mocker.patch("bertopic.BERTopic")
 
         report = backfill_missing_labels(results, mocker.Mock(), mocker.Mock())
 
@@ -329,7 +335,7 @@ class TestBackfill:
                 }
             ]
         )
-        bertopic = mocker.patch("abstracts_explorer.clustering.backfill.BERTopic", return_value=fake_model)
+        bertopic = mocker.patch("bertopic.BERTopic", return_value=fake_model)
 
         report = backfill_missing_labels(results, mocker.Mock(), database)
 
@@ -352,7 +358,7 @@ class TestBackfill:
 
         fake_model = Mock()
         fake_model.get_topic.return_value = [("alpha", 1.0)]
-        mocker.patch("abstracts_explorer.clustering.backfill.BERTopic", return_value=fake_model)
+        mocker.patch("bertopic.BERTopic", return_value=fake_model)
 
         report = backfill_missing_labels(results, mocker.Mock(), database)
 
@@ -362,12 +368,22 @@ class TestBackfill:
         assert report["failed"] == 1
 
     def test_real_bertopic_reuses_cached_flat_labels(self, mocker):
+        from bertopic import BERTopic as RealBERTopic
+
         results = _flat_results()
         database = Mock()
         database.get_paper_summaries_by_uids.return_value = _papers("p0", "p1")
         llm = mocker.patch(
             "abstracts_explorer.clustering.representation.generate_llm_label",
             return_value="Label: New Flat\nDescription: New flat description.",
+        )
+        mocker.patch(
+            "bertopic.BERTopic",
+            side_effect=lambda **kwargs: RealBERTopic(
+                umap_model=mocker.Mock(),
+                hdbscan_model=mocker.Mock(),
+                **kwargs,
+            ),
         )
 
         report = backfill_missing_labels(results, mocker.Mock(), database)
@@ -383,10 +399,10 @@ class TestBackfill:
         results = _flat_results()
         database = Mock()
         database.get_paper_summaries_by_uids.return_value = _papers("p0", "p1")
-        representation = mocker.patch("abstracts_explorer.clustering.backfill.CachedLabelRepresentation")
+        representation = mocker.patch("abstracts_explorer.clustering.representation.CachedLabelRepresentation")
         fake_model = Mock()
         fake_model.get_topic.return_value = []
-        mocker.patch("abstracts_explorer.clustering.backfill.BERTopic", return_value=fake_model)
+        mocker.patch("bertopic.BERTopic", return_value=fake_model)
 
         backfill_missing_labels(results, mocker.Mock(), database, show_progress=True)
 
@@ -398,7 +414,7 @@ class TestBackfill:
         database = Mock()
         database.get_paper_summaries_by_uids.return_value = _papers("p0", "p1")
         llm = mocker.patch("abstracts_explorer.clustering.representation.generate_llm_label")
-        bertopic = mocker.patch("abstracts_explorer.clustering.backfill.BERTopic")
+        bertopic = mocker.patch("bertopic.BERTopic")
 
         report = backfill_missing_labels(results, mocker.Mock(), database)
 

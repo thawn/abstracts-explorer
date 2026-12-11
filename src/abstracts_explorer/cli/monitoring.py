@@ -6,7 +6,6 @@ classifications, and thumbs ratings).
 """
 
 import argparse
-import json
 import logging
 from contextlib import closing
 from datetime import datetime
@@ -14,8 +13,22 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from abstracts_explorer.monitoring.constants import REVIEW_STATUS_APPROVED, REVIEW_STATUS_REJECTED
-from abstracts_explorer.cli._common import _confirm, _print_header, _unexpected_error
+from abstracts_explorer.cli._common import (
+    _confirm,
+    _print_header,
+    _unexpected_error,
+    default_export_path,
+    default_training_dir,
+)
 from abstracts_explorer.config import get_config
+from abstracts_explorer.data_export import (
+    export_monitoring_jsonl,
+    export_monitoring_training,
+    import_monitoring_jsonl,
+)
+from abstracts_explorer.data_export.constants import MONITORING_EXPORT_FILENAME
+from abstracts_explorer.data_export.jsonl import dumps_jsonl
+from abstracts_explorer.data_export.monitoring import collect_monitoring_records
 from abstracts_explorer.db import DatabaseManager
 
 logger = logging.getLogger(__name__)
@@ -174,15 +187,25 @@ def monitoring_review_command(args: argparse.Namespace) -> int:
         return _unexpected_error(e, label="Error")
 
 
+def _monitoring_include_unreviewed(args: argparse.Namespace) -> bool:
+    """Resolve whether pending and rejected conversations should be included."""
+    if getattr(args, "only_approved", False):
+        return False
+    include = getattr(args, "include_unreviewed", None)
+    if include is None:
+        return bool(get_config().monitoring_include_unreviewed_default)
+    return bool(include)
+
+
 def monitoring_export_command(args: argparse.Namespace) -> int:
     """
-    Export monitoring conversations as JSON lines.
+    Export monitoring conversations and guard telemetry as JSON lines.
 
     Parameters
     ----------
     args : argparse.Namespace
         Parsed command arguments (``output``, ``only_approved``, ``limit``,
-        ``include_unreviewed``).
+        ``include_unreviewed``, ``stdout``).
 
     Returns
     -------
@@ -190,24 +213,82 @@ def monitoring_export_command(args: argparse.Namespace) -> int:
         Exit code.
     """
     try:
+        include_unreviewed = _monitoring_include_unreviewed(args)
+        to_stdout = bool(getattr(args, "stdout", False)) or getattr(args, "output", None) == "-"
         with closing(DatabaseManager()) as db:
-            only_approved = bool(args.only_approved)
-            if not only_approved and args.include_unreviewed is False:
-                only_approved = True
-            dataset = db.export_monitoring_dataset(only_approved=only_approved, limit=args.limit)
+            if to_stdout:
+                records = collect_monitoring_records(db, include_unreviewed=include_unreviewed, limit=args.limit)
+                print(dumps_jsonl(records), end="")
+                return 0
 
-        def _default(value: Any) -> str:
-            return value.isoformat() if isinstance(value, datetime) else str(value)
+            path = Path(args.output) if args.output else default_export_path(MONITORING_EXPORT_FILENAME)
+            count, counts = export_monitoring_jsonl(
+                db,
+                path,
+                include_unreviewed=include_unreviewed,
+                limit=args.limit,
+            )
+        detail = ", ".join(f"{name}={value}" for name, value in sorted(counts.items()))
+        print(f"Wrote {count} record(s) to {path}" + (f" ({detail})" if detail else ""))
+        return 0
+    except Exception as e:
+        return _unexpected_error(e, label="Error")
 
-        lines = [json.dumps(entry, default=_default) for entry in dataset]
-        if args.output:
-            path = Path(args.output)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
-            print(f"Wrote {len(lines)} conversation(s) to {path}")
-        else:
-            for line in lines:
-                print(line)
+
+def monitoring_import_command(args: argparse.Namespace) -> int:
+    """
+    Import monitoring data from a JSONL export, merging without duplicates.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed command arguments (``input``, ``skip_invalid``).
+
+    Returns
+    -------
+    int
+        Exit code.
+    """
+    try:
+        path = Path(args.input) if args.input else default_export_path(MONITORING_EXPORT_FILENAME)
+        with closing(DatabaseManager()) as db:
+            counts = import_monitoring_jsonl(db, path, skip_invalid=bool(args.skip_invalid))
+        print(
+            f"Imported from {path}: conversations={counts['conversations']}, "
+            f"messages={counts['messages']}, guard_telemetry={counts['guard_telemetry']}, "
+            f"skipped={counts['skipped']}"
+        )
+        return 0
+    except Exception as e:
+        return _unexpected_error(e, label="Error")
+
+
+def monitoring_export_training_command(args: argparse.Namespace) -> int:
+    """
+    Export monitoring data as Laya fine-tuning JSONL files.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed command arguments (``output_dir``, ``include_unreviewed``,
+        ``no_ratings``).
+
+    Returns
+    -------
+    int
+        Exit code.
+    """
+    try:
+        output_dir = Path(args.output_dir) if args.output_dir else default_training_dir()
+        with closing(DatabaseManager()) as db:
+            counts = export_monitoring_training(
+                db,
+                output_dir,
+                include_unreviewed=bool(args.include_unreviewed),
+                include_ratings=not bool(args.no_ratings),
+            )
+        for filename, count in sorted(counts.items()):
+            print(f"Wrote {count} training row(s) to {output_dir / filename}")
         return 0
     except Exception as e:
         return _unexpected_error(e, label="Error")

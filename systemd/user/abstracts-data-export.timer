@@ -1,0 +1,14 @@
+# Daily JSONL export of monitoring and user-feedback data.
+# Documentation: https://abstracts-explorer.readthedocs.io/en/latest/docker.html
+
+[Unit]
+Description=Daily monitoring and feedback JSONL export for Abstracts Explorer
+Documentation=https://abstracts-explorer.readthedocs.io/en/latest/docker.html
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+Unit=abstracts-data-export.service
+
+[Install]
+WantedBy=timers.target

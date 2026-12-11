@@ -19,6 +19,7 @@ from abstracts_explorer.db_models import (
 )
 from abstracts_explorer.db.session import SessionMixin
 from abstracts_explorer.utils.read_only import require_writable
+from abstracts_explorer.utils.text_utils import sanitize_json_strings
 from abstracts_explorer.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -481,6 +482,159 @@ class MonitoringMixin(SessionMixin):
             for conversation in conversations
         ]
 
+    def get_guard_telemetry_rows(self) -> List[Dict[str, Any]]:
+        """
+        Return raw guard telemetry buckets, including probability sums.
+
+        Returns
+        -------
+        list of dict
+            One dict per bucket with counts and raw probability sums.
+        """
+        try:
+            rows = (
+                self.session.execute(
+                    select(GuardTelemetryDaily).order_by(GuardTelemetryDaily.day, GuardTelemetryDaily.source)
+                )
+                .scalars()
+                .all()
+            )
+            return [
+                {
+                    "day": row.day,
+                    "source": row.source,
+                    "guard_model": row.guard_model,
+                    "guard_label": row.guard_label,
+                    "guard_reason": row.guard_reason,
+                    "guard_blocked": row.guard_blocked,
+                    "guard_checked": row.guard_checked,
+                    "count": int(getattr(row, "count", 0) or 0),
+                    "scope_probability_sum": float(getattr(row, "scope_probability_sum", 0.0) or 0.0),
+                    "jailbreak_probability_sum": float(getattr(row, "jailbreak_probability_sum", 0.0) or 0.0),
+                }
+                for row in rows
+            ]
+        except Exception as e:
+            raise self._db_error("Failed to read guard telemetry rows", e)
+
+    @require_writable()
+    def import_monitoring_records(
+        self,
+        records: List[Dict[str, Any]],
+        *,
+        skip_existing: bool = True,
+    ) -> Dict[str, int]:
+        """
+        Merge validated monitoring records into the database.
+
+        Parameters
+        ----------
+        records : list of dict
+            Records with a ``type`` key (``conversation``, ``message`` or
+            ``guard_telemetry``).
+        skip_existing : bool, optional
+            Skip conversations, messages, and telemetry buckets that already
+            exist instead of raising a constraint error.
+
+        Returns
+        -------
+        dict
+            Counts of inserted records by type and the number skipped.
+        """
+        counts = {"conversations": 0, "messages": 0, "guard_telemetry": 0, "skipped": 0}
+        try:
+            existing_conversations: set[str] = set()
+            conversation_ids = cast(
+                List[str], self.session.execute(select(ChatMonitoringConversation.id)).scalars().all()
+            )
+            for conversation_id in conversation_ids:
+                existing_conversations.add(str(conversation_id))
+            existing_message_keys: set[tuple[str, int, str]] = set()
+            message_rows = cast(
+                List[tuple[str, int, str]],
+                self.session.execute(
+                    select(
+                        ChatMonitoringMessage.conversation_id,
+                        ChatMonitoringMessage.turn_index,
+                        ChatMonitoringMessage.role,
+                    )
+                ).all(),
+            )
+            for cid, turn, role in message_rows:
+                existing_message_keys.add((str(cid), int(turn), str(role)))
+            existing_buckets: set[tuple[Any, ...]] = {
+                (
+                    row.day,
+                    row.source,
+                    row.guard_model,
+                    row.guard_label,
+                    row.guard_reason,
+                    bool(row.guard_blocked),
+                    bool(row.guard_checked),
+                )
+                for row in self.session.execute(select(GuardTelemetryDaily)).scalars().all()
+            }
+
+            available_conversations = set(existing_conversations)
+            for record in records:
+                if record.get("type") != "conversation":
+                    continue
+                conversation_id = str(record["id"])
+                if conversation_id in existing_conversations:
+                    if skip_existing:
+                        counts["skipped"] += 1
+                        continue
+                    raise ValueError(f"Monitoring conversation already exists: {conversation_id}")
+                fields = _filter_model_fields(ChatMonitoringConversation, sanitize_json_strings(record), drop=())
+                fields["id"] = conversation_id
+                self.session.add(ChatMonitoringConversation(**fields))
+                available_conversations.add(conversation_id)
+                counts["conversations"] += 1
+
+            for record in records:
+                if record.get("type") != "message":
+                    continue
+                conversation_id = str(record["conversation_id"])
+                key = (conversation_id, int(record["turn_index"]), str(record["role"]))
+                if key in existing_message_keys or conversation_id not in available_conversations:
+                    if skip_existing:
+                        counts["skipped"] += 1
+                        continue
+                    raise ValueError(f"Monitoring message already exists: {key}")
+                fields = _filter_model_fields(ChatMonitoringMessage, sanitize_json_strings(record), drop=("id",))
+                fields["conversation_id"] = conversation_id
+                self.session.add(ChatMonitoringMessage(**fields))
+                existing_message_keys.add(key)
+                counts["messages"] += 1
+
+            for record in records:
+                if record.get("type") != "guard_telemetry":
+                    continue
+                bucket = (
+                    record["day"],
+                    record["source"],
+                    record["guard_model"],
+                    record["guard_label"],
+                    record["guard_reason"],
+                    bool(record["guard_blocked"]),
+                    bool(record["guard_checked"]),
+                )
+                if bucket in existing_buckets:
+                    if skip_existing:
+                        counts["skipped"] += 1
+                        continue
+                    raise ValueError(f"Guard telemetry bucket already exists: {bucket}")
+                fields = _filter_model_fields(GuardTelemetryDaily, sanitize_json_strings(record), drop=())
+                self.session.add(GuardTelemetryDaily(**fields))
+                existing_buckets.add(bucket)
+                counts["guard_telemetry"] += 1
+
+            self.session.commit()
+            return counts
+        except Exception as e:
+            self._rollback()
+            raise self._db_error("Failed to import monitoring records", e)
+
     def get_monitoring_stats(self) -> Dict[str, Any]:
         """
         Return summary statistics for captured monitoring data.
@@ -659,6 +813,15 @@ class MonitoringMixin(SessionMixin):
             return summary
         except Exception as e:
             raise self._db_error("Failed to read guard telemetry", e)
+
+
+def _filter_model_fields(model: Any, data: Dict[str, Any], *, drop: tuple[str, ...] = ()) -> Dict[str, Any]:
+    """Return only the columns of *model* present in *data*."""
+    return {
+        column.name: data[column.name]
+        for column in model.__table__.columns
+        if column.name in data and column.name not in drop
+    }
 
 
 def _conversation_to_dict(row: ChatMonitoringConversation) -> Dict[str, Any]:

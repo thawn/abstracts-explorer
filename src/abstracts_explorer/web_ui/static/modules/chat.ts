@@ -13,6 +13,7 @@ import { renderEmptyState } from './utils/ui-utils.js';
 import { setCurrentSearchTerm, getAllPaperPriorities } from './state.js';
 import { formatPaperCard } from './paper-card.js';
 import { renderMarkdownWithLatex } from './utils/markdown-utils.js';
+import { renderTraceLegend } from './utils/plot-utils.js';
 import type { Paper, Visualization, ChatMetadata } from './types.js';
 import { ensurePlotly, getPlotly } from './plotly-loader.js';
 
@@ -757,6 +758,7 @@ export function renderChatVisualizations(visualizations: Visualization[]): void 
                 </div>
                 <div class="bg-white dark:bg-gray-800 rounded-lg p-4 shadow-sm w-full max-w-2xl">
                     <div id="${plotId}" style="width:100%;height:400px;"></div>
+                    <div id="${plotId}-legend" class="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-gray-600 dark:text-gray-300 hidden"></div>
                 </div>
             </div>
         `;
@@ -845,12 +847,17 @@ function _renderTopicEvolutionChart(plotId: string, viz: Visualization): void {
         paper_bgcolor: 'rgba(0,0,0,0)',
         plot_bgcolor: 'rgba(0,0,0,0)',
         font: { color: fontColor },
-        showlegend: traces.length > 1
+        showlegend: false
     };
 
     if (typeof Plotly !== 'undefined') {
         Plotly.newPlot(plotId, traces, layout, { responsive: true, displayModeBar: false });
     }
+
+    renderTraceLegend(document.getElementById(`${plotId}-legend`), traces, (index, isVisible) => {
+        if (typeof Plotly === 'undefined') return;
+        Plotly.restyle(plotId, { visible: isVisible ? true : 'legendonly' }, [index]);
+    });
 }
 
 /**

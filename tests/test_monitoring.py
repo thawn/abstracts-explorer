@@ -11,6 +11,7 @@ from abstracts_explorer.monitoring.constants import (
 )
 from abstracts_explorer.monitoring.service import persist_chat_turn, record_guard_telemetry
 from abstracts_explorer.config import get_config
+from abstracts_explorer.data_export import export_monitoring_jsonl, import_monitoring_jsonl
 
 _GUARD = {
     "blocked": False,
@@ -151,6 +152,47 @@ def test_delete_and_purge(connected_db, pii_regex_only):
     )
     assert connected_db.purge_monitoring_conversations(0) == 1
     assert connected_db.get_monitoring_conversation("conv-old") is None
+
+
+def test_jsonl_export_import_round_trip(connected_db, pii_regex_only, tmp_path):
+    persist_chat_turn(
+        connected_db,
+        conversation_id="conv-jsonl",
+        user_message="question",
+        assistant_message="answer",
+        guard=_GUARD,
+        config=pii_regex_only,
+    )
+    connected_db.record_guard_telemetry(
+        day=date(2026, 1, 1),
+        source="web",
+        guard_model="laya",
+        guard_label="A",
+        guard_reason="allowed",
+        guard_blocked=False,
+        guard_checked=True,
+        scope_probability=0.9,
+        jailbreak_probability=0.1,
+    )
+
+    path = tmp_path / "monitoring.jsonl"
+    count, counts = export_monitoring_jsonl(connected_db, path, include_unreviewed=True)
+    assert count == 4
+    assert counts == {"conversation": 1, "message": 2, "guard_telemetry": 1}
+    assert path.exists()
+
+    connected_db.purge_monitoring_conversations(0)
+    assert connected_db.get_monitoring_conversation("conv-jsonl") is None
+
+    result = import_monitoring_jsonl(connected_db, path)
+    assert result["conversations"] == 1
+    assert result["messages"] == 2
+    assert len(connected_db.get_monitoring_messages("conv-jsonl")) == 2
+
+    again = import_monitoring_jsonl(connected_db, path)
+    assert again["conversations"] == 0
+    assert again["messages"] == 0
+    assert again["skipped"] >= 1
 
 
 def test_guard_telemetry_aggregates(connected_db):
