@@ -6,12 +6,14 @@ import logging
 from typing import Any, Dict, List, Mapping, Sequence
 
 import numpy as np
-from bertopic import BERTopic
 from sklearn.metrics.pairwise import cosine_similarity
 
 from abstracts_explorer.clustering.errors import ClusteringError
-from abstracts_explorer.clustering.labels import combine_label_description, split_label_description
-from abstracts_explorer.clustering.representation import ProjectLLMRepresentation
+from abstracts_explorer.clustering.labels import (
+    combine_label_description,
+    has_description,
+    split_label_description,
+)
 from abstracts_explorer.embeddings import EmbeddingsManager
 
 logger = logging.getLogger(__name__)
@@ -22,11 +24,6 @@ def _normalize_int_map(values: Mapping[Any, Any] | None) -> Dict[int, Any]:
     if not values:
         return {}
     return {int(key): value for key, value in values.items()}
-
-
-def _has_description(value: Any) -> bool:
-    """Return whether a description contains non-whitespace text."""
-    return bool(str(value or "").strip())
 
 
 def _set_map_value(mapping: Dict[Any, Any], cluster_id: int, value: Any) -> None:
@@ -62,7 +59,7 @@ def find_flat_clusters_missing_descriptions(results: Mapping[str, Any]) -> List[
 
     cluster_ids = {cluster_id for cluster_id in sizes if cluster_id >= 0}
     cluster_ids.update(cluster_id for cluster_id in labels if cluster_id >= 0)
-    return sorted(cluster_id for cluster_id in cluster_ids if not _has_description(descriptions.get(cluster_id)))
+    return sorted(cluster_id for cluster_id in cluster_ids if not has_description(descriptions.get(cluster_id)))
 
 
 def find_hierarchy_clusters_missing_descriptions(results: Mapping[str, Any]) -> Dict[int, frozenset[int]]:
@@ -96,7 +93,7 @@ def find_hierarchy_clusters_missing_descriptions(results: Mapping[str, Any]) -> 
         members = frozenset(int(topic) for topic in node.get("topics") or [] if int(topic) >= 0)
         if len(members) <= 1:
             continue
-        if _has_description(node.get("description")):
+        if has_description(node.get("description")):
             continue
         missing.setdefault(int(node.get("id", -1)), members)
     return missing
@@ -157,75 +154,10 @@ def _tree_labels_by_members(results: Mapping[str, Any]) -> Dict[frozenset[int], 
         members = frozenset(int(topic) for topic in node.get("topics") or [] if int(topic) >= 0)
         if len(members) <= 1:
             continue
-        if not _has_description(node.get("description")):
+        if not has_description(node.get("description")):
             continue
         labels[members] = combine_label_description(node.get("label", ""), node.get("description"))
     return labels
-
-
-class CachedLabelRepresentation(ProjectLLMRepresentation):
-    """Reuse existing labels and generate only missing cluster descriptions."""
-
-    def __init__(
-        self,
-        embeddings_manager: Any,
-        *,
-        flat_labels: Mapping[int, str],
-        flat_descriptions: Mapping[int, str],
-        hierarchy_labels: Mapping[frozenset[int], str],
-        flat_topics: Sequence[int],
-        target_flat_ids: set[int] | None = None,
-        target_hierarchy_members: set[frozenset[int]] | None = None,
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(embeddings_manager, **kwargs)
-        self._flat_labels = dict(flat_labels)
-        self._flat_descriptions = dict(flat_descriptions)
-        self._hierarchy_labels = dict(hierarchy_labels)
-        self._flat_topics = list(flat_topics)
-        self._target_flat_ids = None if target_flat_ids is None else set(target_flat_ids)
-        self._target_hierarchy_members = None if target_hierarchy_members is None else set(target_hierarchy_members)
-
-    def _resolve_cached_label(self, topic: Any, documents: Any) -> str | None:
-        if int(topic) == -1:
-            return combine_label_description("Outliers", "")
-
-        try:
-            selection = documents.loc[documents["Topic"] == topic, :]
-            if "ID" in selection.columns:
-                document_ids = [int(index) for index in selection["ID"].tolist()]
-            else:
-                document_ids = [int(index) for index in selection.index.tolist()]
-        except Exception:
-            return None
-
-        members = frozenset(
-            self._flat_topics[document_id]
-            for document_id in document_ids
-            if 0 <= document_id < len(self._flat_topics)
-        )
-        if not members:
-            return combine_label_description("Merged cluster", "")
-        if members == frozenset({-1}):
-            return combine_label_description("Outliers", "")
-
-        if len(members) == 1:
-            cluster_id = next(iter(members))
-            description = self._flat_descriptions.get(cluster_id)
-            if _has_description(description):
-                label = self._flat_labels.get(cluster_id) or f"Topic {cluster_id}"
-                return combine_label_description(label, description)
-            if self._target_flat_ids is None or cluster_id in self._target_flat_ids:
-                return None
-            label = self._flat_labels.get(cluster_id) or f"Topic {cluster_id}"
-            return combine_label_description(label, "")
-
-        cached = self._hierarchy_labels.get(members)
-        if cached is not None:
-            return cached
-        if self._target_hierarchy_members is None or members in self._target_hierarchy_members:
-            return None
-        return combine_label_description("Merged cluster", "")
 
 
 def _new_flat_labels(
@@ -243,7 +175,7 @@ def _new_flat_labels(
         if not entries:
             continue
         label, description = split_label_description(entries[0][0])
-        if _has_description(description):
+        if has_description(description):
             labels[cluster_id] = (label or f"Topic {cluster_id}", description)
     return labels
 
@@ -256,7 +188,7 @@ def _hierarchy_labels_from_topics(hierarchical_topics: Any) -> Dict[frozenset[in
     for row in hierarchical_topics.itertuples(index=False):
         members = frozenset(int(topic) for topic in row.Topics)
         label, description = split_label_description(row.Parent_Name)
-        if _has_description(description):
+        if has_description(description):
             labels[members] = combine_label_description(label, description)
     return labels
 
@@ -297,10 +229,10 @@ def _apply_hierarchy_labels(
         node = nodes_by_members.get(members)
         if node is None:
             continue
-        if _has_description(node.get("description")):
+        if has_description(node.get("description")):
             continue
         label, description = split_label_description(encoded)
-        if not _has_description(description):
+        if not has_description(description):
             continue
         node["label"] = label or node.get("label", "")
         node["description"] = description
@@ -367,21 +299,25 @@ def backfill_missing_labels(
     flat_labels = _normalize_int_map(results.get("cluster_labels"))
     flat_descriptions = _normalize_int_map(results.get("cluster_descriptions"))
 
-    representation = CachedLabelRepresentation(
-        embeddings_manager,
-        flat_labels=flat_labels,
-        flat_descriptions=flat_descriptions,
-        hierarchy_labels=_hierarchy_labels_by_members(results),
-        flat_topics=topics,
-        target_flat_ids=set(flat_missing),
-        target_hierarchy_members=set(hierarchy_missing.values()),
-        nr_docs=nr_docs,
-        diversity=diversity,
-        doc_length=doc_length,
-        show_progress=show_progress,
-    )
-
     try:
+        from bertopic import BERTopic
+
+        from abstracts_explorer.clustering.representation import CachedLabelRepresentation
+
+        representation = CachedLabelRepresentation(
+            embeddings_manager,
+            flat_labels=flat_labels,
+            flat_descriptions=flat_descriptions,
+            hierarchy_labels=_hierarchy_labels_by_members(results),
+            flat_topics=topics,
+            target_flat_ids=set(flat_missing),
+            target_hierarchy_members=set(hierarchy_missing.values()),
+            nr_docs=nr_docs,
+            diversity=diversity,
+            doc_length=doc_length,
+            show_progress=show_progress,
+        )
+
         topic_model = BERTopic(
             embedding_model=None,
             representation_model=representation,
