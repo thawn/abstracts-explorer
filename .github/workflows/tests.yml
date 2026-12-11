@@ -31,7 +31,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: [ubuntu-latest, macos-latest, windows-latest]
+                os: ${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')) && fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "macos-latest"]') }}
                 python-version: ["3.12", "3.13", "3.14"]
 
         steps:
@@ -69,4 +69,4 @@ jobs:
             - name: Run tests
               if: matrix.os != 'ubuntu-latest' || matrix.python-version != '3.12'
               run: |
-                  uv run pytest tests/ -v ${{ matrix.os == 'windows-latest' && '-n2' || '' }} -p no:playwright --ignore=tests/test_web_e2e.py --ignore=tests/test_stress.py --ignore=tests/test_staging_e2e.py --durations=50 -m "not slow and not e2e and not stress"
+                  uv run pytest tests/ -v -p no:playwright --ignore=tests/test_web_e2e.py --ignore=tests/test_stress.py --ignore=tests/test_staging_e2e.py --durations=50 -m "not slow and not e2e and not stress"
