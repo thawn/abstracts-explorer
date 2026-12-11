@@ -550,6 +550,63 @@ class TestCitationRegistry:
         assert chat._citations.papers == []
 
 
+class TestGetPaperDetailsTool:
+    """Test citation-label resolution in the get_paper_details wrapper."""
+
+    def test_paper_label_is_resolved_to_uid(self):
+        """A Paper-N label is translated to the real uid before the MCP call."""
+        from abstracts_explorer.rag import _tool_get_paper_details, RAGToolContext
+
+        ctx = Mock()
+        ctx.deps = RAGToolContext()
+        ctx.deps.conferences = ["NeurIPS"]
+        ctx.deps.citations.register(
+            "search_papers",
+            {"papers": [{"uid": "real-uid", "title": "A Paper"}]},
+        )
+
+        with patch("abstracts_explorer.rag.tools.mcp_get_paper_details") as mock_details:
+            mock_details.return_value = json.dumps({"papers_found": 1, "papers": []})
+
+            _tool_get_paper_details(ctx, paper_id="Paper-1")
+
+        mock_details.assert_called_once_with(paper_id="real-uid", conference="NeurIPS", limit=5)
+
+    def test_unknown_label_is_passed_through(self):
+        """An unresolved label is forwarded unchanged so real ids still work."""
+        from abstracts_explorer.rag import _tool_get_paper_details, RAGToolContext
+
+        ctx = Mock()
+        ctx.deps = RAGToolContext()
+        ctx.deps.conferences = ["NeurIPS"]
+
+        with patch("abstracts_explorer.rag.tools.mcp_get_paper_details") as mock_details:
+            mock_details.return_value = json.dumps({"papers_found": 0, "papers": []})
+
+            _tool_get_paper_details(ctx, paper_id="Paper-99")
+
+        mock_details.assert_called_once_with(paper_id="Paper-99", conference="NeurIPS", limit=5)
+
+    def test_raw_uid_is_passed_through(self):
+        """A raw uid that is not in the registry is forwarded unchanged."""
+        from abstracts_explorer.rag import _tool_get_paper_details, RAGToolContext
+
+        ctx = Mock()
+        ctx.deps = RAGToolContext()
+        ctx.deps.conferences = ["NeurIPS"]
+        ctx.deps.citations.register(
+            "search_papers",
+            {"papers": [{"uid": "real-uid", "title": "A Paper"}]},
+        )
+
+        with patch("abstracts_explorer.rag.tools.mcp_get_paper_details") as mock_details:
+            mock_details.return_value = json.dumps({"papers_found": 1, "papers": []})
+
+            _tool_get_paper_details(ctx, paper_id="other-uid")
+
+        mock_details.assert_called_once_with(paper_id="other-uid", conference="NeurIPS", limit=5)
+
+
 class TestRAGManagerQuery:
     """Test RAGManager query method."""
 

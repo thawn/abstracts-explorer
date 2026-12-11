@@ -2,10 +2,13 @@
 Stable citation numbering for papers returned by RAG tools.
 """
 
+import re
 import threading
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from abstracts_explorer.paper_utils import paper_citation_key
+
+_CITATION_LABEL_RE = re.compile(r"paper[\s_-]*(\d+)", re.IGNORECASE)
 
 _CITATION_PAPER_FIELDS: Dict[str, tuple[str, ...]] = {
     "search_papers": ("papers",),
@@ -90,3 +93,56 @@ class PaperCitationRegistry:
         with self._lock:
             self._papers.clear()
             self._numbers.clear()
+
+    def resolve_reference(self, reference: Optional[str]) -> Optional[Dict[str, Any]]:
+        """
+        Resolve a citation label, uid, or original_id to a registered paper.
+
+        LLMs see papers as ``Paper-N`` labels (see
+        :func:`~abstracts_explorer.mcp_tools.format_tool_result_for_llm`), but
+        some tools accept a real paper identifier.  This method bridges the two
+        by accepting any of the following:
+
+        - a citation label such as ``Paper-3``, ``paper 3`` or ``#Paper-3``,
+        - a bare citation number such as ``"3"``,
+        - a registered ``uid`` or ``original_id``.
+
+        Parameters
+        ----------
+        reference : str or None
+            The identifier supplied by the model or caller.
+
+        Returns
+        -------
+        dict or None
+            A copy of the matching paper record, or ``None`` when nothing
+            matches.
+        """
+        if not isinstance(reference, str):
+            return None
+
+        text = reference.strip()
+        if text.startswith("#"):
+            text = text[1:].strip()
+        if not text:
+            return None
+
+        match = _CITATION_LABEL_RE.fullmatch(text)
+        if match:
+            number = int(match.group(1))
+        elif text.isdigit():
+            number = int(text)
+        else:
+            number = None
+
+        with self._lock:
+            if number is not None:
+                for paper in self._papers:
+                    if paper.get("citation_number") == number:
+                        return dict(paper)
+
+            for paper in self._papers:
+                if paper.get("uid") == text or paper.get("original_id") == text:
+                    return dict(paper)
+
+        return None
