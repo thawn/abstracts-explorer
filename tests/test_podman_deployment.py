@@ -1,9 +1,11 @@
 """Static checks for the Podman/Compose Ollaya readiness wiring."""
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -14,6 +16,21 @@ HEALTHCHECK_SCRIPT = ROOT / "scripts" / "ollaya-guard-healthcheck.sh"
 def _read(path: Path) -> str:
     """Return a deployment file's text."""
     return path.read_text(encoding="utf-8")
+
+
+def _usable_bash() -> str | None:
+    """Return a working bash path, or ``None`` when bash is unavailable.
+
+    The deployment scripts target Linux/Podman. Windows runners only expose a
+    WSL launcher that cannot parse these scripts, so skip there.
+    """
+    if os.name == "nt":
+        return None
+    bash = shutil.which("bash")
+    if bash is None:
+        return None
+    probe = subprocess.run([bash, "-c", "exit 0"], capture_output=True, check=False)
+    return bash if probe.returncode == 0 else None
 
 
 def _directive(text: str, name: str) -> str:
@@ -37,8 +54,11 @@ def test_healthcheck_probes_systemone_endpoint():
 
 def test_healthcheck_script_parses():
     """The probe has valid bash syntax."""
+    bash = _usable_bash()
+    if bash is None:
+        pytest.skip("bash is not available")
     result = subprocess.run(
-        ["bash", "-n", str(HEALTHCHECK_SCRIPT)],
+        [bash, "-n", str(HEALTHCHECK_SCRIPT)],
         capture_output=True,
         text=True,
         check=False,
