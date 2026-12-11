@@ -1,9 +1,10 @@
 # Ollaya decision-model server used by the optional chat input guard.
 # Documentation: https://ollaya.dev/
 #
-# The container is CPU-only and is not published to the host. After the
-# service is running, pull the guard model into the volume once:
+# The container is CPU-only and is not published to the host. The install
+# script pulls the guard model by default. To pull it manually:
 #
+#   systemctl --user start abstracts-ollaya
 #   podman exec abstracts-ollaya ollaya pull laya:multilingual
 #   systemctl --user restart abstracts-ollaya
 #

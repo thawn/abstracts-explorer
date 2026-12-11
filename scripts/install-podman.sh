@@ -3,8 +3,9 @@
 # Abstracts Explorer — Podman quadlet installer
 # https://abstracts-explorer.readthedocs.io/en/latest/docker.html
 #
-# Downloads configuration files, generates secrets, and installs systemd units
-# so that Abstracts Explorer starts automatically on boot.
+# Downloads configuration files, generates secrets, installs systemd units,
+# and pulls the Ollaya guard model by default so that Abstracts Explorer starts
+# automatically on boot.
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/thawn/abstracts-explorer/main/scripts/install-podman.sh | bash -s -- [OPTIONS]
@@ -13,6 +14,7 @@
 #   --variant caddy|nginx   TLS variant (default: caddy)
 #   --branch  BRANCH        Git branch to download from (default: main)
 #   --reinstall             Refresh files without root (skips system socket units)
+#   --no-pull-ollaya        Skip pulling the Ollaya guard model (default: pull)
 #   --help                  Show this help message
 # ──────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
@@ -21,6 +23,8 @@ set -euo pipefail
 VARIANT="caddy"
 BRANCH="main"
 REINSTALL=false
+PULL_OLLAYA=true
+OLLAYA_GUARD_MODEL="laya:multilingual"
 ABSTRACTS_EXPLORER_TAG="${ABSTRACTS_EXPLORER_TAG:-latest}"
 BASE_URL=""  # set after parsing args
 DEPLOY_DIR="$HOME/abstracts-explorer"
@@ -39,6 +43,7 @@ Usage: install-podman.sh [OPTIONS]
   --variant caddy|nginx   TLS variant (default: caddy)
   --branch  BRANCH        Git branch to download from (default: main)
   --reinstall             Refresh files without root (skips system socket units)
+  --no-pull-ollaya        Skip pulling the Ollaya guard model (default: pull)
   --help                  Show this help message
 EOF
     exit 0
@@ -119,12 +124,52 @@ generate_password() {
     head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32
 }
 
+pull_ollaya_model() {
+    # Start Ollaya, pull the guard model, reload it, and wait for readiness.
+    # Returns nonzero on failure so the installer can continue with a warning.
+    local deadline
+
+    info "Starting Ollaya and pulling the guard model ($OLLAYA_GUARD_MODEL)"
+    if ! systemctl --user start abstracts-ollaya; then
+        warn "Could not start abstracts-ollaya; pull the guard model manually later:"
+        warn "  podman exec abstracts-ollaya ollaya pull $OLLAYA_GUARD_MODEL"
+        return 1
+    fi
+
+    if ! podman exec abstracts-ollaya ollaya pull "$OLLAYA_GUARD_MODEL"; then
+        warn "Failed to pull $OLLAYA_GUARD_MODEL; retry manually later:"
+        warn "  podman exec abstracts-ollaya ollaya pull $OLLAYA_GUARD_MODEL"
+        return 1
+    fi
+
+    info "Reloading Ollaya with the guard model"
+    if ! systemctl --user restart abstracts-ollaya; then
+        warn "Pulled $OLLAYA_GUARD_MODEL but could not restart abstracts-ollaya."
+        return 1
+    fi
+
+    info "Waiting for Ollaya readiness"
+    deadline=$((SECONDS + 120))
+    while (( SECONDS < deadline )); do
+        if podman healthcheck run abstracts-ollaya >/dev/null 2>&1; then
+            ok "Ollaya guard model is ready"
+            return 0
+        fi
+        sleep 2
+    done
+
+    warn "Ollaya did not become healthy within 120s; check 'podman healthcheck run abstracts-ollaya'."
+    return 1
+}
+
 # ── parse arguments ──────────────────────────────────────────────────────────
 while [ $# -gt 0 ]; do
     case "$1" in
         --variant) VARIANT="${2:?--variant requires a value}"; shift 2 ;;
         --branch)  BRANCH="${2:?--branch requires a value}";   shift 2 ;;
         --reinstall) REINSTALL=true; shift ;;
+        --pull-ollaya) PULL_OLLAYA=true; shift ;;
+        --no-pull-ollaya) PULL_OLLAYA=false; shift ;;
         --help)    usage ;;
         *)         die "Unknown option: $1" ;;
     esac
@@ -294,6 +339,21 @@ else
     ok "Podman secret 'ollaya-api-key' created"
 fi
 
+# ── 4c. Pull the Ollaya guard model (default on) ────────────────────────────
+GUARD_ENABLED_IN_ENV=0
+if grep -Eiq '^GUARD_ENABLED=(true|1|yes|on)' "$DEPLOY_DIR/abstracts-explorer.env" 2>/dev/null; then
+    GUARD_ENABLED_IN_ENV=1
+fi
+
+OLLAYA_MODEL_READY=0
+if [ "$PULL_OLLAYA" != true ]; then
+    info "Skipping Ollaya model pull (--no-pull-ollaya)"
+elif [ "$GUARD_ENABLED_IN_ENV" != "1" ]; then
+    info "Skipping Ollaya model pull (GUARD_ENABLED is not true)"
+elif pull_ollaya_model; then
+    OLLAYA_MODEL_READY=1
+fi
+
 # ── 5. Enable log-retention timer (GDPR: 7 days) ────────────────────────────
 info "Enabling log-retention timer (GDPR: 7-day vacuum)"
 # The timer runs 'journalctl --user --vacuum-time=7d' daily so container logs
@@ -336,11 +396,10 @@ echo ""
 warn "Review and edit the environment file:"
 echo "  $DEPLOY_DIR/abstracts-explorer.env"
 echo ""
-warn "The Ollaya guard model must be pulled before abstracts-explorer starts:"
-echo "  systemctl --user start abstracts-postgres abstracts-chromadb abstracts-ollaya"
-echo "  podman exec abstracts-ollaya ollaya pull laya:multilingual"
-echo "  systemctl --user restart abstracts-ollaya"
-echo ""
+if [ "$GUARD_ENABLED_IN_ENV" = "1" ] && [ "$OLLAYA_MODEL_READY" != "1" ]; then
+    warn "The Ollaya guard model is not ready; pull it before starting the app (see next steps)."
+    echo ""
+fi
 
 # ── 7. Print next steps ──────────────────────────────────────────────────────
 if [ "$LLM_TOKEN_EXISTS" = "1" ]; then
@@ -348,6 +407,25 @@ if [ "$LLM_TOKEN_EXISTS" = "1" ]; then
 else
     TOKEN_STEP="  1. Create the LLM backend API token secret:
        printf '%s' 'YOUR_TOKEN' | podman secret create llm-backend-auth-token -"
+fi
+
+if [ "$GUARD_ENABLED_IN_ENV" = "1" ] && [ "$OLLAYA_MODEL_READY" != "1" ]; then
+    START_STEP="  4. Start the data services and Ollaya:
+       systemctl --user start abstracts-postgres abstracts-chromadb abstracts-ollaya
+
+  5. Pull the Ollaya guard model and reload it:
+       podman exec abstracts-ollaya ollaya pull $OLLAYA_GUARD_MODEL
+       systemctl --user restart abstracts-ollaya
+
+  6. Start the application (it waits up to 120s for Ollaya readiness, then starts fail-open):
+       systemctl --user start abstracts-explorer"
+    PROXY_STEP=7
+    STATUS_STEP=8
+else
+    START_STEP="  4. Start all services:
+       systemctl --user start abstracts-postgres abstracts-chromadb abstracts-ollaya abstracts-explorer"
+    PROXY_STEP=5
+    STATUS_STEP=6
 fi
 
 cat <<EOF
@@ -382,26 +460,22 @@ fi
 
 cat <<EOF
 
-  4. Start the data services and Ollaya:
-       systemctl --user start abstracts-postgres abstracts-chromadb abstracts-ollaya
-
-  5. Pull the Ollaya guard model (once) and reload it:
-       podman exec abstracts-ollaya ollaya pull laya:multilingual
-       systemctl --user restart abstracts-ollaya
-
-  6. Start the application (it waits up to 120s for Ollaya readiness, then starts fail-open):
-       systemctl --user start abstracts-explorer
+$START_STEP
 EOF
 
 if [ "$VARIANT" = "nginx" ]; then
+    echo ""
+    echo "  $PROXY_STEP. Start the reverse proxy:"
     echo "       systemctl --user start abstracts-nginx"
 else
+    echo ""
+    echo "  $PROXY_STEP. Start the reverse proxy:"
     echo "       systemctl --user start abstracts-caddy"
 fi
 
 cat <<EOF
 
-  7. Check status:
+  $STATUS_STEP. Check status:
        systemctl --user status 'abstracts-*'
 
   Optional — enable GitHub token (only required for OCI registry uploads, downloads work without):

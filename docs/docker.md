@@ -64,11 +64,12 @@ persistent `abstracts-data` volume.
 
 The optional guard runs a local decision model in a second CPU-only container.
 It is reachable only on `abstracts.network`; no host port is published. The
-model is stored in the `abstracts-ollaya` volume. Pull it before starting the
-application:
+model is stored in the `abstracts-ollaya` volume. The install script pulls it
+by default. If you skipped that (`--no-pull-ollaya`), start Ollaya and pull it
+once:
 
 ```bash
-systemctl --user start abstracts-postgres abstracts-chromadb abstracts-ollaya
+systemctl --user start abstracts-ollaya
 podman exec abstracts-ollaya ollaya pull laya:multilingual
 systemctl --user restart abstracts-ollaya
 systemctl --user start abstracts-explorer
@@ -126,6 +127,10 @@ curl -fsSL https://raw.githubusercontent.com/thawn/abstracts-explorer/main/scrip
 # Refresh files/config later without root (after the initial install):
 curl -fsSL https://raw.githubusercontent.com/thawn/abstracts-explorer/main/scripts/install-podman.sh \
   | bash -s -- --reinstall
+
+# Skip the default Ollaya guard model pull:
+curl -fsSL https://raw.githubusercontent.com/thawn/abstracts-explorer/main/scripts/install-podman.sh \
+  | bash -s -- --no-pull-ollaya
 ```
 
 The `--reinstall` flag re-downloads quadlet and configuration files, creates any
@@ -133,6 +138,10 @@ missing Podman secrets, and reloads the user systemd daemon without requiring
 `sudo`. It skips the root-owned system socket units (already installed by the
 initial run) and preserves the existing `abstracts-explorer.env` by merging it
 with the new template.
+
+The installer pulls the Ollaya guard model (`laya:multilingual`) by default,
+then restarts Ollaya and waits for the `/v1/systemone` readiness check. Use
+`--no-pull-ollaya` to skip the download and pull it manually later.
 
 The script:
 
@@ -145,7 +154,10 @@ The script:
 4. Enables lingering for your user
 5. Generates a secure database password and stores it as a Podman secret
    (skipped if the secret already exists)
-6. Prints the remaining manual steps
+6. Generates the `ollaya-api-key` Podman secret
+7. Pulls the Ollaya guard model, restarts Ollaya, and waits for readiness
+   (skipped with `--no-pull-ollaya` or when `GUARD_ENABLED` is false)
+8. Prints the remaining manual steps
 
 The configured tag is used by both Quadlet and the update script. To change it
 later, update `ABSTRACTS_EXPLORER_TAG` in
