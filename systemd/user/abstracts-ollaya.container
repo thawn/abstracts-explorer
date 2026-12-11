@@ -21,9 +21,13 @@ ContainerName=abstracts-ollaya
 Network=abstracts.network
 
 Volume=abstracts-ollaya.volume:/home/ollaya/.ollaya
+# Probe the same POST /v1/systemone endpoint the chat guard uses.
+Volume=%h/abstracts-explorer/ollaya-guard-healthcheck.sh:/usr/local/bin/ollaya-guard-healthcheck:ro
 
 Environment=OLLAYA_HOST=0.0.0.0:11435
 Environment=OLLAYA_PRELOAD=laya:multilingual
+# Must match GUARD_MODEL in abstracts-explorer.env.
+Environment=OLLAYA_HEALTH_MODEL=laya:multilingual
 Environment=OLLAYA_KEEP_ALIVE=-1
 Environment=OLLAYA_MAX_LOADED_MODELS=1
 Environment=OLLAYA_THREADS=4
@@ -32,13 +36,15 @@ Environment=OLLAYA_LOG=info
 # Optional bearer token. Created by scripts/install-podman.sh.
 Secret=ollaya-api-key,type=env,target=OLLAYA_API_KEY
 
-HealthCmd=/usr/local/bin/ollaya-healthcheck
-HealthInterval=30s
-HealthTimeout=5s
+# Readiness (not just liveness): the model must answer /v1/systemone.
+HealthCmd=/usr/local/bin/ollaya-guard-healthcheck
+HealthInterval=5m
+HealthTimeout=30s
 HealthRetries=3
 HealthStartPeriod=15s
-HealthStartupCmd=/usr/local/bin/ollaya-healthcheck
+HealthStartupCmd=/usr/local/bin/ollaya-guard-healthcheck
 HealthStartupInterval=15s
+HealthStartupTimeout=30s
 HealthStartupRetries=0
 HealthStartupSuccess=1
 

@@ -64,13 +64,23 @@ persistent `abstracts-data` volume.
 
 The optional guard runs a local decision model in a second CPU-only container.
 It is reachable only on `abstracts.network`; no host port is published. The
-model is stored in the `abstracts-ollaya` volume. After the services are up,
-pull it once:
+model is stored in the `abstracts-ollaya` volume. Pull it before starting the
+application:
 
 ```bash
+systemctl --user start abstracts-postgres abstracts-chromadb abstracts-ollaya
 podman exec abstracts-ollaya ollaya pull laya:multilingual
 systemctl --user restart abstracts-ollaya
+systemctl --user start abstracts-explorer
 ```
+
+Ollaya's healthcheck is a readiness probe: it posts to `POST /v1/systemone`,
+the same endpoint the guard uses, and only reports healthy once the configured
+model can answer. The `abstracts-ollaya-ready` gate waits up to 120 seconds for
+that probe before starting the application. The wait is bounded and the gate
+always succeeds, so a stopped or misconfigured guard cannot prevent the app
+from starting; chat then stays available and simply runs without the guard.
+When `GUARD_ENABLED=false` the gate is skipped.
 
 The install script also creates the `ollaya-api-key` Podman secret. It is
 injected into both containers (as `OLLAYA_API_KEY` and `GUARD_API_KEY`).
@@ -85,10 +95,11 @@ GUARD_TOPIC_THRESHOLD=0.8
 GUARD_JAILBREAK_THRESHOLD=0.8
 ```
 
-The guard is fail-open: if the Ollaya container is stopped, unavailable, or too
-slow, chat continues normally. Tune `OLLAYA_THREADS` in the
-`abstracts-ollaya.container` unit to the number of physical cores; values above
-that can regress CPU throughput.
+`OLLAYA_HEALTH_MODEL` in `abstracts-ollaya.container` must match
+`GUARD_MODEL` above. The guard is fail-open: if the Ollaya container is
+stopped, unavailable, or too slow, chat continues normally. Tune
+`OLLAYA_THREADS` in the `abstracts-ollaya.container` unit to the number of
+physical cores; values above that can regress CPU throughput.
 
 **macOS development note:** the image is Linux (`linux/amd64` and
 `linux/arm64`), so it runs inside Podman’s Linux VM on macOS. Give that VM at
@@ -474,6 +485,11 @@ deployment. The container health checks are sized for this:
 - The `abstracts-explorer` unit uses `Notify=healthy`, so systemd only marks the
   service started once the container is healthy. The nginx and Caddy units
   depend on that, so they do not route traffic before the app is ready.
+- The optional Ollaya container uses a model-aware readiness probe
+  (`POST /v1/systemone`) instead of the image's liveness-only `GET /` check.
+  `abstracts-ollaya-ready.service` waits for it (bounded to 120 seconds) before
+  `abstracts-explorer` starts. The gate exits successfully even on timeout, so
+  a missing or stopped guard cannot block the application.
 - Startup health checks use an infinite retry count (`HealthStartupRetries=0`)
   and `TimeoutStartSec=0`. Podman never restarts the container and systemd never
   kills the unit while a migration is still running. The startup grace period is
@@ -705,6 +721,10 @@ LLM_BACKEND_AUTH_TOKEN=your_blablador_token_here
 
 ```bash
 curl -L https://github.com/thawn/abstracts-explorer/raw/main/docker-compose.yml -o docker-compose.yml
+mkdir -p scripts
+curl -L https://github.com/thawn/abstracts-explorer/raw/main/scripts/ollaya-guard-healthcheck.sh \
+  -o scripts/ollaya-guard-healthcheck.sh
+chmod +x scripts/ollaya-guard-healthcheck.sh
 ```
 
 > **HTTPS certificates required** — the default `docker-compose.yml` uses nginx with
@@ -713,8 +733,14 @@ curl -L https://github.com/thawn/abstracts-explorer/raw/main/docker-compose.yml 
 
 ### 3. Start Services
 
+The Ollaya healthcheck posts to `/v1/systemone`, so the application waits until
+the guard model can answer. Pull the model before starting the full stack:
+
 ```bash
 # Podman
+podman-compose up -d ollaya
+podman-compose exec ollaya ollaya pull laya:multilingual
+podman-compose restart ollaya
 podman-compose up -d
 ```
 

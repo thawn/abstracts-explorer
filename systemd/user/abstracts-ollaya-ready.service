@@ -1,0 +1,19 @@
+# Bounded readiness gate for the optional Ollaya chat input guard.
+#
+# Waits until the Ollaya healthcheck (POST /v1/systemone) passes before
+# abstracts-explorer starts. The wait is capped and always succeeds so an
+# unavailable guard cannot prevent the app from starting (the guard itself is
+# fail-open). Skipped when GUARD_ENABLED is false.
+
+[Unit]
+Description=Wait for the Ollaya guard to become ready
+After=abstracts-ollaya.service
+Wants=abstracts-ollaya.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c 'grep -Eiq "^GUARD_ENABLED=(true|1|yes|on)" "$HOME/abstracts-explorer/abstracts-explorer.env" || exit 0; deadline=$((SECONDS+120)); while (( SECONDS < deadline )); do podman healthcheck run abstracts-ollaya >/dev/null 2>&1 && exit 0; sleep 2; done; exit 0'
+TimeoutStartSec=150s
+
+[Install]
+WantedBy=default.target

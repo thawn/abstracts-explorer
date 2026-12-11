@@ -106,7 +106,7 @@ services:
       postgres:
         condition: service_healthy
       ollaya:
-        condition: service_started
+        condition: service_healthy
     
     restart: unless-stopped
     
@@ -119,16 +119,25 @@ services:
       start_interval: 10s
 
   # Ollaya decision-model server used by the optional chat input guard.
-  # CPU only, internal network only. Pull the model once after first start:
-  #   podman exec abstracts-ollaya ollaya pull laya:multilingual
+  # CPU only, internal network only. Pull the model before starting the app:
+  #   podman-compose up -d ollaya
+  #   podman-compose exec ollaya ollaya pull laya:multilingual
+  #   podman-compose restart ollaya
+  #   podman-compose up -d
+  # The healthcheck below posts to /v1/systemone, so abstracts-explorer waits
+  # until the guard model can actually answer.
   ollaya:
     image: ghcr.io/ollaya-dev/ollaya:latest
     container_name: abstracts-ollaya
     volumes:
       - ollaya-data:/home/ollaya/.ollaya
+      # Readiness probe posts to /v1/systemone, the endpoint the chat guard uses.
+      - ./scripts/ollaya-guard-healthcheck.sh:/usr/local/bin/ollaya-guard-healthcheck:ro
     environment:
       - OLLAYA_HOST=0.0.0.0:11435
       - OLLAYA_PRELOAD=laya:multilingual
+      # Must match GUARD_MODEL above.
+      - OLLAYA_HEALTH_MODEL=laya:multilingual
       - OLLAYA_KEEP_ALIVE=-1
       - OLLAYA_MAX_LOADED_MODELS=1
       - OLLAYA_THREADS=${OLLAYA_THREADS:-4}
@@ -136,9 +145,9 @@ services:
       - OLLAYA_API_KEY=${OLLAYA_API_KEY:-}
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "/usr/local/bin/ollaya-healthcheck"]
-      interval: 30s
-      timeout: 5s
+      test: ["CMD", "/usr/local/bin/ollaya-guard-healthcheck"]
+      interval: 5m
+      timeout: 30s
       retries: 3
       start_period: 15s
       start_interval: 15s

@@ -182,6 +182,11 @@ download "$BASE_URL/scripts/update-podman.sh" \
          "$DEPLOY_DIR/update-podman.sh"
 chmod +x "$DEPLOY_DIR/update-podman.sh"
 
+# Readiness probe mounted into the Ollaya container.
+download "$BASE_URL/scripts/ollaya-guard-healthcheck.sh" \
+         "$DEPLOY_DIR/ollaya-guard-healthcheck.sh"
+chmod 755 "$DEPLOY_DIR/ollaya-guard-healthcheck.sh"
+
 # Shared quadlet files
 for f in \
     abstracts-explorer.container \
@@ -203,7 +208,8 @@ for f in \
     abstracts-log-cleanup.service \
     abstracts-log-cleanup.timer \
     abstracts-data-export.service \
-    abstracts-data-export.timer; do
+    abstracts-data-export.timer \
+    abstracts-ollaya-ready.service; do
     download "$BASE_URL/systemd/user/$f" "$SYSTEMD_USER_DIR/$f"
 done
 
@@ -330,8 +336,10 @@ echo ""
 warn "Review and edit the environment file:"
 echo "  $DEPLOY_DIR/abstracts-explorer.env"
 echo ""
-warn "After starting the services, pull the Ollaya guard model:"
+warn "The Ollaya guard model must be pulled before abstracts-explorer starts:"
+echo "  systemctl --user start abstracts-postgres abstracts-chromadb abstracts-ollaya"
 echo "  podman exec abstracts-ollaya ollaya pull laya:multilingual"
+echo "  systemctl --user restart abstracts-ollaya"
 echo ""
 
 # ── 7. Print next steps ──────────────────────────────────────────────────────
@@ -374,8 +382,15 @@ fi
 
 cat <<EOF
 
-  4. Start all services:
-       systemctl --user start abstracts-postgres abstracts-chromadb abstracts-ollaya abstracts-explorer
+  4. Start the data services and Ollaya:
+       systemctl --user start abstracts-postgres abstracts-chromadb abstracts-ollaya
+
+  5. Pull the Ollaya guard model (once) and reload it:
+       podman exec abstracts-ollaya ollaya pull laya:multilingual
+       systemctl --user restart abstracts-ollaya
+
+  6. Start the application (it waits up to 120s for Ollaya readiness, then starts fail-open):
+       systemctl --user start abstracts-explorer
 EOF
 
 if [ "$VARIANT" = "nginx" ]; then
@@ -386,7 +401,7 @@ fi
 
 cat <<EOF
 
-  5. Check status:
+  7. Check status:
        systemctl --user status 'abstracts-*'
 
   Optional — enable GitHub token (only required for OCI registry uploads, downloads work without):
