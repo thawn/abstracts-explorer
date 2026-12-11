@@ -1033,10 +1033,35 @@ class TestMCPToolSmokeTests:
         # Reset server-side conversation so previous test results don't
         # prevent the LLM from calling MCP tools (it might skip tool calls
         # when it already has cached context from an earlier exchange).
+        #
+        # resetChat() is asynchronous: it clears the thread only after the
+        # reset response arrives.  Wait for both the response and the rendered
+        # reset message so a late reset cannot wipe the query sent below.
         reset_buttons = staging_page.locator("button[onclick*='resetChat']")
         if reset_buttons.count():
-            reset_buttons.first.click()
-            staging_page.wait_for_timeout(500)
+            with staging_page.expect_response(
+                lambda response: response.request.method == "POST" and response.url.endswith("/api/chat/reset"),
+                timeout=30_000,
+            ) as reset_info:
+                reset_buttons.first.click()
+            if reset_info.value.status != 200:
+                pytest.fail(f"Chat reset failed (HTTP {reset_info.value.status})")
+
+            staging_page.wait_for_function(
+                """() => {
+                    const msgs = document.querySelectorAll(".chat-message[data-role='assistant']");
+                    if (!msgs.length) {
+                        return false;
+                    }
+                    const last = msgs[msgs.length - 1];
+                    return last.innerText.includes("Conversation reset.")
+                        && last.querySelectorAll(".spinner").length === 0;
+                }""",
+                timeout=30_000,
+            )
+
+        assistant_msgs = staging_page.locator(".chat-message[data-role='assistant']")
+        baseline_assistant_messages = assistant_msgs.count()
 
         chat_input = staging_page.locator("#chat-input")
         chat_input.fill(query)
@@ -1070,15 +1095,20 @@ class TestMCPToolSmokeTests:
             pytest.fail(f"Chat request failed (HTTP {status}): {error_text}")
 
         try:
-            # Wait until the last assistant message has no spinner (response complete)
+            # Wait for a *new* assistant message (past the reset message) that
+            # is complete (no spinner).  Comparing against the baseline avoids
+            # mistaking a residual reset message for the answer.
             staging_page.wait_for_function(
-                """() => {
+                """baseline => {
                     const msgs = document.querySelectorAll(".chat-message[data-role='assistant']");
-                    if (!msgs.length) {
+                    if (msgs.length <= baseline) {
                         return false;
                     }
-                    return msgs[msgs.length - 1].querySelectorAll(".spinner").length === 0;
+                    const last = msgs[msgs.length - 1];
+                    return last.querySelectorAll(".spinner").length === 0
+                        && !last.innerText.includes("Conversation reset.");
                 }""",
+                arg=baseline_assistant_messages,
                 timeout=self._TIMEOUT * 1000,
             )
         except PlaywrightTimeoutError:
