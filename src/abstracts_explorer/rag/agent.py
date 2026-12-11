@@ -11,7 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple, cast
 
 import httpx2
 from pydantic_ai import Agent, CancellationToken, Tool, UsageLimits
@@ -19,11 +19,14 @@ from pydantic_ai.capabilities import UseThreadExecutor
 from pydantic_ai.messages import (
     FunctionToolCallEvent,
     FunctionToolResultEvent,
+    ModelRequest,
     PartDeltaEvent,
     PartStartEvent,
     TextPart,
     TextPartDelta,
+    ToolReturnPart,
 )
+from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.models import create_async_httpx2_client
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.providers.openai import OpenAIProvider
@@ -32,10 +35,16 @@ from pydantic_ai.run import AgentRunResultEvent
 from abstracts_explorer.config import get_config
 from abstracts_explorer.rate_limiter import CooldownAwareTransport, RateLimitedTransport
 from abstracts_explorer.rag.citations import PaperCitationRegistry
-from abstracts_explorer.rag.constants import SLOW_QUERY_WARNING_SECONDS
+from abstracts_explorer.rag.constants import (
+    HISTORY_COMPACTION_KEEP_RECENT_MESSAGES,
+    HISTORY_COMPACTION_MARKER,
+    RAG_RESPONSE_TOO_LONG_MESSAGE,
+    SLOW_QUERY_WARNING_SECONDS,
+    TOKEN_LIMIT_RETRY_INSTRUCTION,
+)
 from abstracts_explorer.rag.guard import GuardDecision, InputGuard
 from abstracts_explorer.rag.tool_context import RAGToolContext
-from abstracts_explorer.rag.errors import RAGError
+from abstracts_explorer.rag.errors import RAGError, RAGResponseTooLongError
 from abstracts_explorer.rag.tools import (
     _tool_analyze_topic_relevance,
     _tool_get_cluster_visualization,
@@ -130,6 +139,11 @@ def _map_stream_event(event: Any) -> Optional[Dict[str, Any]]:
         if event.delta.content_delta:
             return {"event": "token", "text": event.delta.content_delta}
     return None
+
+
+def _is_token_limit_error(exc: BaseException) -> bool:
+    """Return whether *exc* is a model token-limit failure."""
+    return isinstance(exc, UnexpectedModelBehavior) and "token limit" in str(exc).lower()
 
 
 def _get_tool_executor(max_workers: int) -> ThreadPoolExecutor:
@@ -247,6 +261,9 @@ class AgentMixin:
             "When the user asks about papers they marked, starred, liked, or rated as interesting, "
             "use the summarize_interesting_papers or recommend_related_papers tools; their ratings "
             "are provided automatically by the web UI, so do not ask for paper IDs. "
+            "For summaries of interesting papers, rely on the summary output and its abstract "
+            "snippets; fetch full details for at most about five papers unless the user explicitly "
+            "asks for more. "
             "When the user asks who to meet, talk to, or network with, use suggest_authors_to_meet. "
             "When the user provides an ORCID iD or asks for search terms based on their ORCID record, "
             "use suggest_search_terms_from_orcid; do not guess an ORCID iD. "
@@ -450,7 +467,7 @@ class AgentMixin:
             assert deps is not None
 
             with profile_span("rag.agent", "rag"):
-                result = self.agent.run_sync(question, timeout=self.query_timeout, **run_kwargs)
+                result = self._run_sync_with_token_retry(question, run_kwargs)
 
             return self._build_query_result(result.output, result.all_messages(), deps, guard_decision)
 
@@ -559,6 +576,85 @@ class AgentMixin:
 
         return guard_decision, deps, run_kwargs, None
 
+    def _compact_message_history(self, history: List[Any], keep_recent: Optional[int] = None) -> List[Any]:
+        """
+        Compact older tool results in the message history.
+
+        Parameters
+        ----------
+        history : list of Any
+            Pydantic AI message history to compact.
+        keep_recent : int, optional
+            Number of most recent messages whose tool results stay intact.
+            Defaults to ``HISTORY_COMPACTION_KEEP_RECENT_MESSAGES``.
+
+        Returns
+        -------
+        list of Any
+            A new history list with older tool results replaced by a short
+            marker.  Message order, tool call/return IDs, and instructions are
+            preserved.  When no request remains, the original history is
+            returned unchanged.
+        """
+        if not history:
+            return []
+
+        keep = HISTORY_COMPACTION_KEEP_RECENT_MESSAGES if keep_recent is None else keep_recent
+        cutoff = max(0, len(history) - keep)
+        compacted: List[Any] = []
+        for index, message in enumerate(history):
+            if index >= cutoff or not isinstance(message, ModelRequest):
+                compacted.append(message)
+                continue
+
+            parts: List[Any] = []
+            changed = False
+            for part in message.parts:
+                if isinstance(part, ToolReturnPart):
+                    parts.append(replace(cast(Any, part), content=HISTORY_COMPACTION_MARKER))
+                    changed = True
+                else:
+                    parts.append(part)
+            compacted.append(replace(message, parts=parts) if changed else message)
+
+        if not any(isinstance(message, ModelRequest) for message in compacted):
+            return list(history)
+        return compacted
+
+    def _build_retry_run_kwargs(self, run_kwargs: Dict[str, Any]) -> Dict[str, Any]:
+        """Build compacted run arguments for a one-shot token-limit retry."""
+        retry_kwargs = dict(run_kwargs)
+        history = retry_kwargs.get("message_history")
+        if history:
+            retry_kwargs["message_history"] = self._compact_message_history(history)
+
+        instructions = str(retry_kwargs.get("instructions") or "")
+        retry_kwargs["instructions"] = f"{instructions} {TOKEN_LIMIT_RETRY_INSTRUCTION}".strip()
+
+        deps = retry_kwargs.get("deps")
+        if deps is not None:
+            deps.tool_results.clear()
+            with deps.tool_cache_lock:
+                deps.tool_cache.clear()
+        return retry_kwargs
+
+    def _run_sync_with_token_retry(self, question: str, run_kwargs: Dict[str, Any]) -> Any:
+        """Run the agent synchronously, retrying once after a token-limit failure."""
+        try:
+            return self.agent.run_sync(question, timeout=self.query_timeout, **run_kwargs)
+        except Exception as exc:
+            if not _is_token_limit_error(exc):
+                raise
+            logger.warning("RAG query hit the model token limit; retrying once with compacted context")
+
+        retry_kwargs = self._build_retry_run_kwargs(run_kwargs)
+        try:
+            return self.agent.run_sync(question, timeout=self.query_timeout, **retry_kwargs)
+        except Exception as exc:
+            if _is_token_limit_error(exc):
+                raise RAGResponseTooLongError(RAG_RESPONSE_TOO_LONG_MESSAGE) from exc
+            raise
+
     def _blocked_query_result(self, guard_decision: GuardDecision) -> Dict[str, Any]:
         return {
             "response": self._input_guard.refusal_message,
@@ -614,24 +710,45 @@ class AgentMixin:
             context = contextvars.copy_context()
 
             def worker() -> None:
+                result_holder: List[Any] = []
+                emitted_text = False
+
+                async def consume_attempt(attempt_kwargs: Dict[str, Any]) -> None:
+                    nonlocal emitted_text
+                    async with self.agent.run_stream_events(
+                        question,
+                        timeout=self.query_timeout,
+                        cancellation_token=cancel_token,
+                        **attempt_kwargs,
+                    ) as events:
+                        async for event in events:
+                            if isinstance(event, AgentRunResultEvent):
+                                result_holder.append(event.result)
+                                continue
+                            mapped = _map_stream_event(event)
+                            if mapped is not None:
+                                if mapped.get("event") == "token":
+                                    emitted_text = True
+                                event_queue.put(mapped)
+
+                async def consume() -> None:
+                    try:
+                        await consume_attempt(run_kwargs)
+                    except Exception as exc:
+                        if not _is_token_limit_error(exc) or emitted_text:
+                            raise
+                        logger.warning(
+                            "RAG streaming query hit the model token limit; " "retrying once with compacted context"
+                        )
+                        retry_kwargs = self._build_retry_run_kwargs(run_kwargs)
+                        try:
+                            await consume_attempt(retry_kwargs)
+                        except Exception as retry_exc:
+                            if _is_token_limit_error(retry_exc):
+                                raise RAGResponseTooLongError(RAG_RESPONSE_TOO_LONG_MESSAGE) from retry_exc
+                            raise
+
                 try:
-                    result_holder: List[Any] = []
-
-                    async def consume() -> None:
-                        async with self.agent.run_stream_events(
-                            question,
-                            timeout=self.query_timeout,
-                            cancellation_token=cancel_token,
-                            **run_kwargs,
-                        ) as events:
-                            async for event in events:
-                                if isinstance(event, AgentRunResultEvent):
-                                    result_holder.append(event.result)
-                                    continue
-                                mapped = _map_stream_event(event)
-                                if mapped is not None:
-                                    event_queue.put(mapped)
-
                     with profile_span("rag.agent", "rag"):
                         asyncio.run(consume())
 
@@ -645,6 +762,15 @@ class AgentMixin:
                         guard_decision,
                     )
                     event_queue.put({"event": "final", **final})
+                except RAGResponseTooLongError as exc:
+                    logger.warning("RAG streaming query exceeded the model token limit: %s", exc)
+                    event_queue.put(
+                        {
+                            "event": "error",
+                            "code": "response_too_long",
+                            "message": str(exc),
+                        }
+                    )
                 except BaseException as exc:
                     logger.exception("RAG streaming query failed: %s", exc)
                     event_queue.put({"event": "error", "message": f"Query failed: {exc}"})

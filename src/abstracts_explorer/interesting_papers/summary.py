@@ -9,7 +9,11 @@ from collections import Counter
 from typing import Any, Dict, List, Optional, Sequence
 
 from abstracts_explorer.db import DatabaseManager
-from abstracts_explorer.interesting_papers.constants import ABSTRACT_SNIPPET_LENGTH, MAX_SUMMARY_PAPERS
+from abstracts_explorer.interesting_papers.constants import (
+    ABSTRACT_SNIPPET_LENGTH,
+    MAX_SUMMARY_PAPERS,
+    SUMMARY_PAPERS_PER_SEARCH_TERM,
+)
 from abstracts_explorer.interesting_papers.loading import _as_int, load_interesting_papers
 from abstracts_explorer.keywords import extract_top_keywords, top_keywords_from_papers
 from abstracts_explorer.utils.paper_presentation import truncate_abstract
@@ -50,6 +54,50 @@ def _paper_record(paper: Dict[str, Any], include_abstract: bool = False) -> Dict
             record["abstract_snippet"] = truncate_abstract(abstract, ABSTRACT_SNIPPET_LENGTH)
 
     return record
+
+
+def _select_summary_papers(
+    papers: List[Dict[str, Any]],
+    per_search_term: int,
+    ordered_search_terms: Sequence[str],
+) -> List[Dict[str, Any]]:
+    """
+    Select the highest-rated papers for the LLM summary.
+
+    Parameters
+    ----------
+    papers : list of dict
+        Rated papers with ``priority``, ``year``, and ``searchTerm`` fields.
+    per_search_term : int
+        Maximum number of papers to select for each search term.
+    ordered_search_terms : sequence of str
+        Search-term order, typically derived from the frequency counts.
+
+    Returns
+    -------
+    list of dict
+        Selected papers, ordered by search term and then by rating and year.
+    """
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    for paper in papers:
+        term = str(paper.get("searchTerm") or "Unknown")
+        grouped.setdefault(term, []).append(paper)
+
+    selected: List[Dict[str, Any]] = []
+    for term in list(ordered_search_terms) or list(grouped):
+        term_papers = grouped.get(term)
+        if not term_papers:
+            continue
+        ranked = sorted(
+            term_papers,
+            key=lambda paper: (
+                _as_int(paper.get("priority")),
+                _as_int(paper.get("year")),
+            ),
+            reverse=True,
+        )
+        selected.extend(ranked[:per_search_term])
+    return selected
 
 
 def summarize_interesting_papers(
@@ -123,14 +171,11 @@ def summarize_interesting_papers(
     if not top_keywords:
         top_keywords = extract_top_keywords(papers, n_keywords=10)
 
-    top_rated = sorted(
+    summary_papers = _select_summary_papers(
         papers,
-        key=lambda paper: (
-            _as_int(paper.get("priority")),
-            _as_int(paper.get("year")),
-        ),
-        reverse=True,
-    )[:5]
+        SUMMARY_PAPERS_PER_SEARCH_TERM,
+        [term for term, _ in search_term_counts.most_common()],
+    )
 
     record_papers = [_paper_record(paper, include_abstract=True) for paper in papers[:max_papers]]
     truncated = len(papers) > len(record_papers)
@@ -146,7 +191,7 @@ def summarize_interesting_papers(
         "sessions": [{"session": session, "count": count} for session, count in session_counts.most_common(10)],
         "search_terms": [{"search_term": term, "count": count} for term, count in search_term_counts.most_common(10)],
         "top_keywords": top_keywords,
-        "top_rated_papers": [_paper_record(paper) for paper in top_rated],
+        "top_rated_papers": [_paper_record(paper, include_abstract=True) for paper in summary_papers],
         "papers": record_papers,
         "papers_truncated": truncated,
         "missing_uids": loaded["missing_uids"],

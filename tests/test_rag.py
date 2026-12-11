@@ -12,11 +12,13 @@ import warnings
 import pytest
 from unittest.mock import Mock, patch
 
+from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.messages import (
     FunctionToolCallEvent,
     FunctionToolResultEvent,
+    ModelRequest,
     ModelResponse,
     PartDeltaEvent,
     PartStartEvent,
@@ -24,10 +26,16 @@ from pydantic_ai.messages import (
     TextPartDelta,
     ToolCallPart,
     ToolReturnPart,
+    UserPromptPart,
 )
 from pydantic_ai.run import AgentRunResultEvent
 
-from abstracts_explorer.rag import RAGManager, RAGError
+from abstracts_explorer.rag import RAGError, RAGManager, RAGResponseTooLongError
+from abstracts_explorer.rag.constants import (
+    HISTORY_COMPACTION_MARKER,
+    RAG_RESPONSE_TOO_LONG_MESSAGE,
+    TOKEN_LIMIT_RETRY_INSTRUCTION,
+)
 from abstracts_explorer.rag.guard import GuardDecision, InputGuard
 from abstracts_explorer.embeddings import EmbeddingsManager
 from abstracts_explorer.config import get_config
@@ -285,6 +293,13 @@ class TestRAGManagerInstructions:
         instructions = chat._build_base_instructions()
         assert "suggest_search_terms_from_orcid" in instructions
         assert "do not guess an ORCID iD" in instructions
+
+    def test_build_base_instructions_limits_summary_detail_fanout(self, mock_embeddings_manager, mock_database):
+        """Summaries should reuse snippets instead of fetching every paper's details."""
+        chat = RAGManager(mock_embeddings_manager, mock_database)
+        instructions = chat._build_base_instructions()
+        assert "rely on the summary output" in instructions
+        assert "at most about five papers" in instructions
 
     def test_build_instructions_with_conference_and_year(self, mock_embeddings_manager, mock_database):
         """Test instructions include selected conference and year."""
@@ -2753,13 +2768,18 @@ class _FakeEvents:
 
 
 class _FakeStreamAgent:
-    def __init__(self, events, error=None):
+    def __init__(self, events, error=None, errors=None):
         self._events = events
         self._error = error
+        self._errors = list(errors or [])
         self.calls = []
 
     def run_stream_events(self, *args, **kwargs):
         self.calls.append((args, kwargs))
+        if self._errors:
+            error = self._errors.pop(0)
+            if error is not None:
+                return _FakeEvents([], error=error)
         return _FakeEvents(self._events, self._error)
 
 
@@ -2818,3 +2838,120 @@ class TestRAGManagerQueryStream:
 
         assert events[-1]["event"] == "error"
         assert "boom" in events[-1]["message"]
+
+
+class _FakeSyncAgent:
+    def __init__(self, results):
+        self._results = list(results)
+        self.calls = []
+
+    def run_sync(self, question, **kwargs):
+        self.calls.append((question, kwargs))
+        result = self._results.pop(0)
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+
+def _token_limit_error():
+    return UnexpectedModelBehavior("Model token limit (4000) exceeded before any response was generated")
+
+
+def _tool_history(turns=6):
+    history = []
+    for index in range(turns):
+        history.append(ModelRequest(parts=[UserPromptPart(content=f"user-{index}")], instructions="sys"))
+        history.append(
+            ModelResponse(parts=[ToolCallPart(tool_name="search_papers", args={}, tool_call_id=f"call-{index}")])
+        )
+        history.append(
+            ModelRequest(
+                parts=[
+                    ToolReturnPart(
+                        tool_name="search_papers",
+                        content=f"tool-content-{index}",
+                        tool_call_id=f"call-{index}",
+                    )
+                ],
+                instructions="sys",
+            )
+        )
+        history.append(ModelResponse(parts=[TextPart(content=f"answer-{index}")]))
+    return history
+
+
+class TestRAGManagerTokenLimit:
+    """Tests for token-limit retries and history compaction."""
+
+    def _make_chat(self, mock_embeddings_manager, mock_database):
+        chat = RAGManager(mock_embeddings_manager, mock_database)
+        chat._safe_guard_check = lambda question: GuardDecision(blocked=False, checked=True, reason="allowed")
+        return chat
+
+    def test_compact_message_history_preserves_pairing_and_recent_turns(self, mock_embeddings_manager, mock_database):
+        chat = self._make_chat(mock_embeddings_manager, mock_database)
+        history = _tool_history()
+
+        compacted = chat._compact_message_history(history, keep_recent=4)
+
+        assert len(compacted) == len(history)
+        assert compacted[2].parts[0].content == HISTORY_COMPACTION_MARKER
+        assert compacted[6].parts[0].content == HISTORY_COMPACTION_MARKER
+        assert compacted[-2].parts[0].content == "tool-content-5"
+        assert history[2].parts[0].content == "tool-content-0"
+        assert [type(message) for message in compacted] == [type(message) for message in history]
+        assert any(isinstance(message, ModelRequest) for message in compacted)
+        for index in range(6):
+            assert compacted[index * 4 + 1].parts[0].tool_call_id == f"call-{index}"
+            assert compacted[index * 4 + 2].parts[0].tool_call_id == f"call-{index}"
+
+    def test_query_retries_once_on_token_limit(self, mock_embeddings_manager, mock_database):
+        chat = self._make_chat(mock_embeddings_manager, mock_database)
+        chat._message_history = _tool_history()
+        chat.agent = _FakeSyncAgent([_token_limit_error(), _FakeStreamResult("ok", [])])
+
+        result = chat.query("summarize")
+
+        assert result["response"] == "ok"
+        assert len(chat.agent.calls) == 2
+        first_kwargs = chat.agent.calls[0][1]
+        second_kwargs = chat.agent.calls[1][1]
+        assert first_kwargs["message_history"][2].parts[0].content == "tool-content-0"
+        assert second_kwargs["message_history"][2].parts[0].content == HISTORY_COMPACTION_MARKER
+        assert TOKEN_LIMIT_RETRY_INSTRUCTION in second_kwargs["instructions"]
+        assert chat._message_history == []
+
+    def test_query_second_token_limit_raises_friendly_error(self, mock_embeddings_manager, mock_database):
+        chat = self._make_chat(mock_embeddings_manager, mock_database)
+        chat.agent = _FakeSyncAgent([_token_limit_error(), _token_limit_error()])
+
+        with pytest.raises(RAGResponseTooLongError, match=RAG_RESPONSE_TOO_LONG_MESSAGE):
+            chat.query("summarize")
+
+        assert len(chat.agent.calls) == 2
+
+    def test_stream_retries_once_on_token_limit(self, mock_embeddings_manager, mock_database):
+        chat = self._make_chat(mock_embeddings_manager, mock_database)
+        result = _FakeStreamResult("ok", [])
+        chat.agent = _FakeStreamAgent(
+            [AgentRunResultEvent(result=result)],
+            errors=[_token_limit_error()],
+        )
+
+        events = list(chat.query_stream("hi"))
+
+        assert events[-1]["event"] == "final"
+        assert events[-1]["response"] == "ok"
+        assert len(chat.agent.calls) == 2
+        assert TOKEN_LIMIT_RETRY_INSTRUCTION in chat.agent.calls[1][1]["instructions"]
+
+    def test_stream_second_token_limit_reports_friendly_error(self, mock_embeddings_manager, mock_database):
+        chat = self._make_chat(mock_embeddings_manager, mock_database)
+        chat.agent = _FakeStreamAgent([], errors=[_token_limit_error(), _token_limit_error()])
+
+        events = list(chat.query_stream("hi"))
+
+        assert events[-1]["event"] == "error"
+        assert events[-1]["code"] == "response_too_long"
+        assert events[-1]["message"] == RAG_RESPONSE_TOO_LONG_MESSAGE
+        assert len(chat.agent.calls) == 2

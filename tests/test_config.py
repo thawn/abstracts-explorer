@@ -184,7 +184,7 @@ class TestConfig:
         assert config.max_context_papers == 5
         assert config.metadata_cache_ttl == 86400
         assert config.chat_temperature == 0.7
-        assert config.chat_max_tokens == 4000
+        assert config.chat_max_tokens == 16000
         assert config.cluster_label_model == "alias-fast"
         assert config.cluster_label_max_workers == 8
         assert config.embedding_max_input_tokens == 8192
@@ -210,6 +210,10 @@ class TestConfig:
         assert config.guard_jailbreak_threshold == 0.8
         assert config.guard_max_chars == 1500
         assert config.guard_refusal_message == ""
+
+    def test_code_default_chat_max_tokens(self, tmp_path):
+        """The built-in default allows long multi-paper summaries."""
+        assert Config(env_path=tmp_path / "missing.env").chat_max_tokens == 16000
 
     def test_read_only_from_env(self, tmp_path):
         """READ_ONLY enables read-only mode."""

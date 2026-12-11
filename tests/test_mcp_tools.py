@@ -1540,7 +1540,7 @@ def test_format_summarize_interesting_papers_result():
         "top_keywords": ["transformers", "alignment"],
         "search_terms": [{"search_term": "llms", "count": 2}],
         "sessions": [{"session": "Oral", "count": 2}],
-        "top_rated_papers": [{"title": "Paper A", "priority": 5}],
+        "top_rated_papers": [{"title": "Paper A", "priority": 5, "abstract_snippet": "A short abstract."}],
         "papers": [
             {
                 "title": "Paper A",
@@ -1557,6 +1557,67 @@ def test_format_summarize_interesting_papers_result():
     assert "Interesting Papers Summary" in formatted
     assert "Paper A" in formatted
     assert "transformers" in formatted
+    assert "Abstract: A short abstract." in formatted
+
+
+def test_format_summarize_interesting_papers_groups_by_search_term():
+    """Top summary papers are grouped by search term without a global cap."""
+    top_rated = []
+    terms = [f"topic-{index}" for index in range(4)]
+    for term in terms:
+        for index in range(3):
+            top_rated.append(
+                {
+                    "uid": f"{term}-{index}",
+                    "title": f"{term} paper {index}",
+                    "priority": 5 - index,
+                    "searchTerm": term,
+                    "abstract_snippet": f"Abstract for {term} paper {index}",
+                }
+            )
+    data = {
+        "total_interesting": len(top_rated),
+        "rated_count": len(top_rated),
+        "average_rating": 4.0,
+        "top_rated_papers": top_rated,
+        "papers": [],
+    }
+
+    formatted = format_tool_result_for_llm("summarize_interesting_papers", json.dumps(data))
+
+    assert "Top papers per search term (up to 3 each):" in formatted
+    assert formatted.count("Abstract:") == 12
+    for term in terms:
+        assert f"  {term}:" in formatted
+        for index in range(3):
+            assert f"{term} paper {index}" in formatted
+
+
+def test_format_summarize_interesting_papers_renders_full_list():
+    """The LLM-facing summary renders every paper instead of truncating it."""
+    papers = [
+        {
+            "title": f"Paper {index}",
+            "conference": "ICLR",
+            "year": 2026,
+            "priority": 5,
+            "searchTerm": "llms",
+        }
+        for index in range(25)
+    ]
+    data = {
+        "total_interesting": len(papers),
+        "rated_count": len(papers),
+        "average_rating": 5.0,
+        "top_rated_papers": [],
+        "papers": papers,
+    }
+
+    formatted = format_tool_result_for_llm("summarize_interesting_papers", json.dumps(data))
+
+    for index in range(25):
+        assert f"Paper {index}" in formatted
+    assert "truncated" not in formatted.lower()
 
 
 def test_format_recommend_related_papers_result():

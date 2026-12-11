@@ -1738,6 +1738,38 @@ class TestWebUIChatExceptionLines:
                     assert events[-1][0] == "error"
                     assert "could not be completed" in events[-1][1]["message"]
 
+    def test_chat_response_too_long_preserves_friendly_message(self):
+        """A response-too-long error keeps its actionable message."""
+        from abstracts_explorer.rag.constants import RAG_RESPONSE_TOO_LONG_MESSAGE
+        from abstracts_explorer.web_ui.app import app
+
+        with app.test_client() as client:
+            with patch("abstracts_explorer.web_ui.request_services.get_rag_chat") as mock_get_rag:
+                with patch("abstracts_explorer.web_ui.request_services.get_config") as mock_get_config:
+                    mock_config = Mock()
+                    mock_config.max_context_papers = 3
+                    mock_get_config.return_value = mock_config
+
+                    mock_rag = Mock()
+                    mock_rag.query_stream.return_value = [
+                        {
+                            "event": "error",
+                            "code": "response_too_long",
+                            "message": RAG_RESPONSE_TOO_LONG_MESSAGE,
+                        }
+                    ]
+                    mock_get_rag.return_value = mock_rag
+
+                    response = client.post(
+                        "/api/chat",
+                        json={"message": "test"},
+                    )
+
+                    assert response.status_code == 200
+                    events = parse_sse_payloads(response.get_data(as_text=True))
+                    assert events[-1][0] == "error"
+                    assert events[-1][1]["message"] == RAG_RESPONSE_TOO_LONG_MESSAGE
+
 
 class TestWebUIGetPaperException:
     """Test get_paper exception handling."""
