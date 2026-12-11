@@ -129,7 +129,8 @@ def get_paper_details(
     title : str, optional
         Title or partial title to search for (case-insensitive).
     paper_id : str, optional
-        Unique paper identifier (uid or original conference/OpenReview ID).
+        Paper identifier. Accepts a ``Paper-N`` citation label from an earlier
+        tool result, a uid, or an original conference/OpenReview ID.
         When provided, performs an exact lookup and ignores *title*.
     conference : str, optional
         Filter results by conference name (e.g., "NeurIPS", "ICLR").
