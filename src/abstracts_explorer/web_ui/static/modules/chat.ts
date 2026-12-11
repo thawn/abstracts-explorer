@@ -39,6 +39,9 @@ let _messageIdCounter = 0;
 /** Controller for the active streaming chat request. */
 let _activeChatController: AbortController | null = null;
 
+/** Incremented every time a message is sent; guards against late reset writes. */
+let _chatGeneration = 0;
+
 /** localStorage key holding the monitoring consent decision. */
 const MONITORING_CONSENT_STORAGE_KEY = 'monitoringConsent';
 
@@ -354,6 +357,8 @@ export async function sendChatMessage(): Promise<void> {
     const message = input.value.trim();
 
     if (!message) return;
+
+    _chatGeneration += 1;
 
     if (!_hasUserSentMessage) {
         _hasUserSentMessage = true;
@@ -701,6 +706,12 @@ export function addChatMessage(text: string, role: string, isLoading = false): s
  * Reset chat conversation.
  */
 export async function resetChat(): Promise<void> {
+    const generationAtStart = _chatGeneration;
+    const input = document.getElementById('chat-input') as HTMLInputElement | null;
+    const sendButton = document.querySelector<HTMLButtonElement>("button[onclick*='sendChatMessage']");
+    if (input) input.disabled = true;
+    if (sendButton) sendButton.disabled = true;
+
     if (_activeChatController) {
         _activeChatController.abort();
         _activeChatController = null;
@@ -711,6 +722,12 @@ export async function resetChat(): Promise<void> {
         });
         if (!response.ok) {
             throw new Error(`Reset failed (HTTP ${response.status})`);
+        }
+
+        // A message sent while the reset request was in flight owns the thread;
+        // do not wipe it with the reset confirmation.
+        if (_chatGeneration !== generationAtStart) {
+            return;
         }
 
         const messagesDiv = document.getElementById('chat-messages') as HTMLElement;
@@ -735,6 +752,9 @@ export async function resetChat(): Promise<void> {
         if (mobileBtnWrapper) mobileBtnWrapper.classList.add('hidden');
     } catch (error) {
         console.error('Error resetting chat:', error);
+    } finally {
+        if (input) input.disabled = false;
+        if (sendButton) sendButton.disabled = false;
     }
 }
 
@@ -1110,6 +1130,7 @@ export function closePapersModal(): void {
  */
 export function _resetChatState(): void {
     _hasUserSentMessage = false;
+    _chatGeneration = 0;
     _feedbackHighlightShown = false;
     _messageIdCounter = 0;
     _monitoringEnabled = false;
